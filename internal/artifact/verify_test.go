@@ -460,8 +460,7 @@ func TestVerify(t *testing.T) {
 		{name: "good vendor", src: vendor, ok: true}, {name: "good oci", src: oci, ok: true},
 
 		// common
-		{name: "1E body-swapped-honest-meta github", src: gh, mut: swap},
-		{name: "1E body-swapped-honest-meta npm", src: npm, mut: swap},
+		{name: "1E body-swapped-honest-meta github", src: gh, mut: swap}, {name: "1E body-swapped-honest-meta npm", src: npm, mut: swap},
 		{name: "1E body-swapped-honest-meta vendor", src: vendor, mut: swap},
 		{name: "2E meta-matches-swapped-body github member", src: gh, signed: true, member: true, mut: func(s *setup) { s.retar("amd64", entry{name: "tool-amd64", body: []byte("trojan")}) }},
 		{name: "2E meta-matches-swapped-body github asset", src: gh, signed: true, mut: relist},
@@ -472,8 +471,7 @@ func TestVerify(t *testing.T) {
 		}},
 		{name: "3E redirect-to-http", src: gh, mut: redirect("http://up.test/x")},
 		{name: "4E redirect-other-host followed", src: gh, mut: redirect("https://mirror.test/x"), ok: true},
-		{name: "4V redirect-loop", src: gh, mut: redirect("")},
-		{name: "4E malformed-status-line", src: gh, want: "transport failure", mut: func(s *setup) { s.routes[key(s.cand.Artifacts["amd64"].URL)] = route{hijack: true} }},
+		{name: "4V redirect-loop", src: gh, mut: redirect("")}, {name: "4E malformed-status-line", src: gh, want: "transport failure", mut: func(s *setup) { s.routes[key(s.cand.Artifacts["amd64"].URL)] = route{hijack: true} }},
 		{name: "5E over-size-cap declared", src: gh, mut: func(s *setup) {
 			s.routes[key(s.cand.Artifacts["amd64"].URL)] = route{header: map[string]string{"Content-Length": strconv.Itoa(MaxArtifact + 1)}}
 		}},
@@ -481,29 +479,23 @@ func TestVerify(t *testing.T) {
 		{name: "5E over-size-cap bundle chunked", src: gh, signed: true, mut: func(s *setup) {
 			s.routes[key(s.cand.Artifacts["amd64"].Bundle)] = route{body: make([]byte, maxBundle+1), chunked: true}
 		}},
-		{name: "5E over-size-cap attestations", src: npm, signed: true, mut: att(route{body: make([]byte, maxAttestations+1)})},
-		{name: "6E truncated-body", src: gh, mut: length(1)},
+		{name: "5E over-size-cap attestations", src: npm, signed: true, mut: att(route{body: make([]byte, maxAttestations+1)})}, {name: "6E truncated-body", src: gh, mut: length(1)},
 		{name: "7V content-length-lies-short", src: gh, mut: length(-1)},
 		{name: "8V slow-drip", src: gh, mut: func(s *setup) {
 			s.routes[key(s.cand.Artifacts["amd64"].URL)] = route{drip: true}
 			s.timeout = 500 * time.Millisecond
 		}},
-		{name: "9E empty-sha256-no-signature github", src: gh, mut: sha("")},
-		{name: "9E empty-sha256-no-signature npm", src: npm, mut: integrity("")},
-		{name: "9E empty-sha256-no-signature vendor", src: vendor, mut: sha("")},
-		{name: "10E version-template-injection path", src: gh, signed: true, mut: version("1.0/../x")},
-		{name: "10E version-template-injection at", src: gh, signed: true, mut: version("1.0@evil")},
-		{name: "10E version-template-injection ref", src: gh, signed: true, mut: version("v1.0/refs/tags/x")},
-		{name: "10E version-template-injection npm", src: npm, signed: true, mut: version("1.0@evil")},
-		{name: "10V version-empty", src: gh, signed: true, mut: version("")},
+		{name: "9E empty-sha256-no-signature github", src: gh, mut: sha("")}, {name: "9E empty-sha256-no-signature npm", src: npm, mut: integrity("")},
+		{name: "9E empty-sha256-no-signature vendor", src: vendor, mut: sha("")}, {name: "10E version-template-injection path", src: gh, signed: true, mut: version("1.0/../x")},
+		{name: "10E version-template-injection at", src: gh, signed: true, mut: version("1.0@evil")}, {name: "10E version-template-injection ref", src: gh, signed: true, mut: version("v1.0/refs/tags/x")},
+		{name: "10E version-template-injection npm", src: npm, signed: true, mut: version("1.0@evil")}, {name: "10V version-empty", src: gh, signed: true, mut: version("")},
 		{name: "11V wrong-arch-fixture", src: gh, mut: func(s *setup) {
 			s.routes[key(s.cand.Artifacts["amd64"].URL)] = s.routes[key(s.cand.Artifacts["arm64"].URL)]
 		}},
 		{name: "no artifacts", src: gh, mut: func(s *setup) { s.cand.Artifacts = nil }},
 
 		// GitHub releases
-		{name: "12E digest-missing-bundle-present", src: gh, signed: true, mut: sha("")},
-		{name: "13V bundle-url-missing", src: gh, signed: true, mut: func(s *setup) { s.art("amd64", func(a *pins.Artifact) { a.Bundle = "" }) }},
+		{name: "12E digest-missing-bundle-present", src: gh, signed: true, mut: sha("")}, {name: "13V bundle-url-missing", src: gh, signed: true, mut: func(s *setup) { s.art("amd64", func(a *pins.Artifact) { a.Bundle = "" }) }},
 		{name: "14E bundle-other-asset", src: gh, signed: true, mut: bundle(func(s *setup) []byte { return s.sign(other[:]) })},
 		{name: "15E bundle-other-arch", src: gh, signed: true, mut: bundle(func(s *setup) []byte { return s.routes[key(s.cand.Artifacts["arm64"].Bundle)].body })},
 		{name: "16E bundle-wrong-identity", src: gh, signed: true, mut: func(s *setup) { s.pin.Signing.Identity = strings.Replace(ghID, "release.yml", "other.yml", 1) }},
@@ -526,8 +518,7 @@ func TestVerify(t *testing.T) {
 		{name: "22V member-hardlink", src: gh, signed: true, member: true, mut: func(s *setup) {
 			s.retar("amd64", entry{name: "real", body: []byte("binary for amd64")}, entry{name: "tool-amd64", flag: tar.TypeLink, link: "real"})
 		}},
-		{name: "23V member-dotdot in pin", src: gh, signed: true, member: true, mut: members("../tool-amd64")},
-		{name: "23V member-absolute in pin", src: gh, signed: true, member: true, mut: members("/tool-amd64")},
+		{name: "23V member-dotdot in pin", src: gh, signed: true, member: true, mut: members("../tool-amd64")}, {name: "23V member-absolute in pin", src: gh, signed: true, member: true, mut: members("/tool-amd64")},
 		{name: "23V member-unclean in pin", src: gh, signed: true, member: true, mut: members("./tool-amd64")},
 		{name: "23V member-absolute in tarball", src: gh, signed: true, member: true, mut: func(s *setup) { s.retar("amd64", entry{name: "/tool-amd64", body: []byte("binary for amd64")}) }},
 		{name: "25V member-oversized header", src: gh, signed: true, member: true, mut: func(s *setup) { s.retar("amd64", entry{name: "tool-amd64", size: MaxArtifact + 1}) }},
@@ -549,10 +540,8 @@ func TestVerify(t *testing.T) {
 			sum := sha256.Sum256(s.routes[key(s.cand.Artifacts["amd64"].URL)].body)
 			integrity("sha256-" + b64(sum[:]))(s)
 		}},
-		{name: "28E sri-wrong-algo sha1", src: npm, mut: integrity("sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=")},
-		{name: "29E sri-malformed-base64", src: npm, mut: integrity("sha512-!!!!")},
-		{name: "29V sri-matches-but-unsigned-when-signing-named", src: npm, signed: true, mut: att(route{status: 404})},
-		{name: "30E attestations-404", src: npm, signed: true, mut: func(s *setup) { delete(s.routes, attRoute) }},
+		{name: "28E sri-wrong-algo sha1", src: npm, mut: integrity("sha1-2jmj7l5rSw0yVb/vlWAYkK/YBwk=")}, {name: "29E sri-malformed-base64", src: npm, mut: integrity("sha512-!!!!")},
+		{name: "29V sri-matches-but-unsigned-when-signing-named", src: npm, signed: true, mut: att(route{status: 404})}, {name: "30E attestations-404", src: npm, signed: true, mut: func(s *setup) { delete(s.routes, attRoute) }},
 		{name: "31E attestations-500", src: npm, signed: true, mut: att(route{status: 500, body: []byte("oops")})},
 		{name: "32E attestations-empty", src: npm, signed: true, mut: att(route{body: []byte(`{"attestations": []}`)})},
 		{name: "32V attestations-not-json", src: npm, signed: true, mut: att(route{body: []byte(`{`)})},
@@ -609,15 +598,13 @@ func TestVerify(t *testing.T) {
 		{name: "39V npm-signing-names-bundle", src: npm, signed: true, mut: func(s *setup) { s.pin.Signing.Bundles, s.noFetch = map[string]string{"amd64": "x"}, true }},
 
 		// vendor manifest and OCI
-		{name: "40E identity-on-vendor", src: vendor, mut: signing},
-		{name: "40E identity-on-oci", src: oci, mut: signing},
+		{name: "40E identity-on-vendor", src: vendor, mut: signing}, {name: "40E identity-on-oci", src: oci, mut: signing},
 		{name: "40E oci-url-digest-mismatch", src: oci, mut: func(s *setup) {
 			u := up + "/v2/vendor/tool/manifests/sha256:" + hex.EncodeToString(other[:])
 			s.routes[key(u)] = s.routes[key(s.cand.Artifacts["amd64"].URL)]
 			s.art("amd64", func(a *pins.Artifact) { a.URL = u })
 		}},
-		{name: "40E oci-body-mismatch", src: oci, mut: swap},
-		{name: "40E vendor-checksum-mismatch", src: vendor, mut: sha(hex.EncodeToString(other[:]))},
+		{name: "40E oci-body-mismatch", src: oci, mut: swap}, {name: "40E vendor-checksum-mismatch", src: vendor, mut: sha(hex.EncodeToString(other[:]))},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -675,16 +662,12 @@ func TestTarMember(t *testing.T) {
 		limit int64
 		ok    bool
 	}{
-		{"good", tgz(t, entry{name: "tool", body: bin}), 1 << 20, true},
-		{"good among others", tgz(t, entry{name: "a", body: big}, entry{name: "tool", body: bin}, entry{name: "b/", flag: tar.TypeDir}), 1 << 20, true},
+		{"good", tgz(t, entry{name: "tool", body: bin}), 1 << 20, true}, {"good among others", tgz(t, entry{name: "a", body: big}, entry{name: "tool", body: bin}, entry{name: "b/", flag: tar.TypeDir}), 1 << 20, true},
 		{"archive at the cap", tgz(t, entry{name: "tool", body: bin}), 2048, true}, // header, body block, end marker
-		{"archive one over the cap", tgz(t, entry{name: "tool", body: bin}), 2047, false},
-		{"24E gzip-bomb", tgz(t, entry{name: "a", body: big}, entry{name: "b", body: big}, entry{name: "tool", body: bin}), 1 << 20, false},
-		{"24V bomb-before-member", tgz(t, entry{name: "a", body: big}, entry{name: "b", body: big}), 1 << 20, false},
-		{"25V oversized header", tgz(t, entry{name: "tool", size: 2 << 20}), 1 << 20, false},
+		{"archive one over the cap", tgz(t, entry{name: "tool", body: bin}), 2047, false}, {"24E gzip-bomb", tgz(t, entry{name: "a", body: big}, entry{name: "b", body: big}, entry{name: "tool", body: bin}), 1 << 20, false},
+		{"24V bomb-before-member", tgz(t, entry{name: "a", body: big}, entry{name: "b", body: big}), 1 << 20, false}, {"25V oversized header", tgz(t, entry{name: "tool", size: 2 << 20}), 1 << 20, false},
 		{"missing", tgz(t, entry{name: "other", body: bin}), 1 << 20, false}, {"empty archive", tgz(t), 1 << 20, false}, {"not gzip", []byte("plain"), 1 << 20, false},
-		{"truncated gzip", tgz(t, entry{name: "tool", body: bin})[:20], 1 << 20, false},
-		{"empty input", nil, 1 << 20, false},
+		{"truncated gzip", tgz(t, entry{name: "tool", body: bin})[:20], 1 << 20, false}, {"empty input", nil, 1 << 20, false},
 	} {
 		sum, err := tarMember(bytes.NewReader(tt.tgz), "tool", tt.limit)
 		if (err == nil) != tt.ok || (tt.ok && !bytes.Equal(sum, want[:])) {

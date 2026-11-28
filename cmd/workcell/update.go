@@ -249,8 +249,8 @@ func (in installer) daily(now time.Time) bool {
 }
 
 // apply is what a session start makes of the manifest the last daily check kept (B9): <data>/channel.next, removed first whatever follows, is verified again
-// and its pin installed for each provider with a row, as the verb does, except that a pin whose image is the one marked failed is skipped (B10); each result or
-// error is one line on stderr, and the session goes on. It pairs each image it installed, as against found current or rolled back to, with the one it replaced: fail's (fresh).
+// and its pin installed for each provider with a row, as the verb does, except that a pin whose image is the one marked failed is skipped (B10) while the image that is
+// current is not one the manifest withdraws (C96); each result or error is one line on stderr, and the session goes on. It pairs each image it installed, as against found current or rolled back to, with the one it replaced: fail's (fresh).
 func (in installer) apply(provs []provider.Provider, stderr io.Writer) (fresh []string) {
 	raw := marker(in.dir, "channel.next")
 	if os.Remove(filepath.Join(in.dir, "channel.next")); raw == "" || in.channel == "" {
@@ -267,10 +267,13 @@ func (in installer) apply(provs []provider.Provider, stderr io.Writer) (fresh []
 		dir := filepath.Join(in.dir, "layers", p.Name)
 		row, rerr := in.row(p)
 		pin, err := choose(channel.Select(m, row.Name, runtime.GOARCH), "", in.cooloff, time.Now())
-		if rerr != nil || err == nil && pin.Version+"-"+pin.SHA256+".ext4" == marker(dir, "failed") { // no row, or the pin is the layer set aside
-			continue
-		}
 		cur, prev := marker(dir, "current"), marker(dir, "previous")
+		v, d := parse(cur)
+		if aside := err == nil && pin.Version+"-"+pin.SHA256+".ext4" == marker(dir, "failed"); rerr != nil || aside && !slices.Contains(m.Withdrawn, d) { // no row, or the pin is the layer set aside and the image it fell back to stands
+			continue
+		} else if aside { // the self-rollback left current an image the manifest withdraws (C96): the layer set aside is not left there, and update brings it back from disk
+			fmt.Fprintf(stderr, "workcell: update: %s %s %s is withdrawn by the channel, so the layer set aside is brought back\n", p.Name, v, d[:min(16, len(d))])
+		}
 		line, err := in.update(ctx, p, func() (*channel.Manifest, error) { return m, nil }, "", false)
 		if err != nil {
 			line = err.Error()
@@ -283,9 +286,8 @@ func (in installer) apply(provs []provider.Provider, stderr io.Writer) (fresh []
 }
 
 // fail is the self-rollback (B10): the command's binary is a provider's whose current and previous layers are still a pair apply installed in this very start (fresh), and the init could not start it,
-// so that image is named in layers/<agent>/failed, which apply skips until its pin changes and update brings back from disk, and current goes back to the previous
-// layer by itself, nothing fetched and no manifest read; with no previous, the next session boots without the layer. One record line, "failed", names the layer set
-// aside. For a layer an earlier start installed, or one the operator chose since (B10), nothing: the guest's word alone changes nothing on the host (I12).
+// so that image is named in layers/<agent>/failed, which apply skips, unless the image it fell back to is one the manifest withdraws (C96), until its pin changes and update brings back from disk, and current
+// goes back to the previous layer by itself, nothing fetched and no manifest read; with no previous, the next session boots without the layer. One record line, "failed", names the layer set aside. For a layer an earlier start installed, or one the operator chose since (B10), nothing: the guest's word alone changes nothing on the host (I12).
 func (in installer) fail(binary string, stderr io.Writer) {
 	if len(in.fresh) == 0 { // this start installed nothing, so there is nothing to set aside: no marker is read, and none against the working directory when startup had no data directory to give (C60)
 		return

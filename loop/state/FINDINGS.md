@@ -12370,3 +12370,45 @@ Source of cmd/workcell/c96_test.go (66 lines):
     		}
     	})
     }
+
+C96, the shape of the fix, chosen by the orchestrator of S-F82 before the redteam ran. The first shape of the
+unit line: in apply, the skip of a pin whose image `failed` names is not honoured when the kept manifest's
+Withdrawn holds the digest of the image that is current, and apply says so in a line that names the withdrawn
+image. The reasons. One: S1 allows a fix and no more, and product and test stand at their limits (15000 of
+15000 and 28500 of 28500), so the shape of about two product lines is the one that can be paid. Two: the test
+of the record stays as the verifier ruled on it, byte for byte, where the second shape has its setup written
+again and so asks for a ruling that no verifier gave. Three: B9's honest rollback keeps its meaning, a layer
+that could not run is set aside and the one before runs; the second shape leaves an honest failure of B with
+no CLI at all, which costs the operator a working session to close a finding that breaks no invariant. Four:
+fail goes on reading no manifest, as ADR-004 (a proposal) says, and only apply, which has verified the kept
+manifest already, judges the withdrawal. What this shape does not close, as the unit line says: the sessions
+between the forged frame and the next start that holds a kept manifest still run A; A stays `previous`; a
+guest that forges the frame at every start sends the host round the same loop each day; and `workcell update
+--rollback` to a withdrawn previous stays the parked row it was.
+
+C96 FIXED by S-F82, commit 2469017 (PR #382), in the first shape of its unit line, as chosen above. In apply
+in cmd/workcell/update.go the skip of a pin whose image `failed` names holds only while the kept manifest's
+Withdrawn does not hold the digest of the image that is current; where it does, apply prints `workcell:
+update: <agent> <version> <digest, 16 characters> is withdrawn by the channel, so the layer set aside is
+brought back` on stderr and goes on to update, which finds the set-aside image on disk, fetches nothing,
+points current to it with the withdrawn image as previous, removes `failed` and records `installed`. fail,
+point, `--rollback` and `--to` are unchanged, and fail still reads no manifest. Against main: update.go three
+lines more, paid by abortFUSE in cmd/workcell-init/mount.go written on one line and by one line less in
+fail's comment; the 66 lines of cmd/workcell/c96_test.go, re-created from this record with no byte changed
+(sha256 as above, checked by the redteam, the builder, the orchestrator and the reviewer), paid by joined
+rows in internal/fileserve/adversarial_linux_test.go (49) and internal/artifact/verify_test.go (17), the same
+token stream on both sides. The test: on the parent 6d97007 its finding arm fails, current A after fail and
+nothing said by apply, and its control arm passes, plain and under -race, by the redteam (six runs) and the
+reviewer; on 2469017 both arms pass, plain and under -race, by the builder, the orchestrator and the reviewer.
+The reviewer's rulings, by a probe with a loopback server that counts requests, on both trees: the finding
+state gives current B, previous A, failed removed and no request, with the line that names A, where the
+parent leaves A and says nothing; a withdrawal that arrives in a later manifest for an image that is only
+`previous`, then fail, then the next apply, ends the same way; a failed marker with current not withdrawn is
+the silent skip of main, nothing installed and nothing fetched; current withdrawn with no failed marker is as
+on main; a current marker that is empty or no image name neither panics nor matches, and channel.Verify
+admits no Withdrawn entry that is not a sha256. Not closed, as the choice above says: the sessions between
+the forged frame and the next start that holds a kept manifest run A; A stays `previous`; a guest that
+forges the frame at every start has the host bring B back once a day; `--rollback` to a withdrawn previous
+rolls back with no word, on both trees; and when the set-aside image is gone from disk the line still says
+that it is brought back, the fetch that follows is refused or succeeds on its own, and A stays current and
+named. Not shown: a real session that forges the frame, the built binary, macOS beyond the hosted gate.
