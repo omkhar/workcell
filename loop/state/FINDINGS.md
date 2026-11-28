@@ -1,6 +1,6 @@
 # Findings
 
-Phase 10 record (SPEC section 11). Sweep count: 3. One section per audit unit: the attack-surface map (S-1001),
+Phase 10 record (SPEC section 11). Sweep count: 4. One section per audit unit: the attack-surface map (S-1001),
 then each audit's coverage list and candidates, each confirmed, refuted or downgraded under S4.
 
 ## S-1001: attack-surface map, as built at main 30ea6e2
@@ -12951,3 +12951,68 @@ After S-F83: sweep 4 stands at eight mediums (C87, C88, C90, C91, C92, C93 and C
 ADR-007 proposed) and three lows (C94, C95 and C96, all fixed), with C97 recorded at low, unconfirmed and
 parked. So by S8 the verdict S-1017 stops the loop after the sweep. escape/_pending/ holds S-F76's test
 alone. The next candidate number is C99 and the next fix unit S-F84.
+
+## S-1017: sweep verdict, sweep 4, at main 522ff22
+
+Sweep 4 is S-1002 to S-1013 as the maintainer's signed change of 2026-11-26 reset them, the one further sweep that S8
+lets the maintainer allow, after the new design of ADR-006 was built (S-1022, H-1023, S-F71, S-F72). Each surface was
+read again in a fresh context as built after S-F72 (S3). The sweep count above is now 4. It confirmed 8 findings at
+medium, none high. So the condition of S8 fails for this sweep too, and by S8 and the unit line S-1017 is marked `[!]`:
+nothing is reset and no fifth sweep is called. `BLOCKED.md` says what the maintainer is asked to decide. S-1014 and
+S-1016 were not run again, as in sweeps 2 and 3.
+
+| severity | count | records |
+|----------|-------|---------|
+| high | 0 | none |
+| medium, fixed | 7 | C87, C88, C90, C91, C92, C93, C98 |
+| medium, open | 1 | C89 |
+| low, fixed all the same (S7 lists them) | 3 | C94, C95, C96 |
+| low, claimed and not confirmed, parked | 1 | C97 |
+
+Per surface: S-1002 C87; S-1003, S-1004 and S-1006 no candidate; S-1005 C88; S-1007 C89 and C90; S-1008 C91 and C92;
+S-1009 C93; S-1010 a low (C94); S-1011 two lows (C95, C96); S-1012 C97, low and unconfirmed; S-1013 C98. Sweep 1
+confirmed 21 at medium or above, 5 of them high; sweep 2 confirmed 8, none high; sweep 3 confirmed 18, 2 of them
+high; sweep 4 confirmed 8, none high. C87 and C98 are medium by the verifier's reading of S6 and low by the
+auditor's; S-1017 counts the verifier's ruling, as each record says.
+
+The eleven fix units S-F73 to S-F83 are all `[x]`, and so is every `S-F` line of `PLAN.md`, 83 of 83. Ten of the
+eleven closed a finding with its test in the suite. The eleventh, S-F76, is a spike that built nothing: it wrote
+`docs/adr/007-issued-credentials.md`, `status: proposed`, for C89, and the test of C89 still waits, and still fails,
+as `escape/_pending/S-F76/c89_test.go`, the one file under `escape/_pending/`. So the accept line fails on its first
+half alone, and S7 is not met while C89 is open.
+
+By their fix-unit lines and records the eight mediums gather in four places, and one stands alone:
+
+- The path judge of the method-and-path rule that ADR-006 decided, canonical in internal/proxy/terminate.go, two: C88
+  (a literal percent in the decoded path) and C90 (a control byte there), each closed by one more class of byte
+  refused. They are the first residues of the design that S-F72 built, and C88 is the parked finding of S-F72's own
+  reviewer, with the upstream that it lacked.
+- The host's read of an operator's tree that the guest of a live `--mount` session can change under `workcell pull`
+  or `workcell diff`, two: C87 (a FIFO renamed over a file that compare opens) and C98 (the same exchange at the
+  gitfile that isGit reads, code that S-F77 added after S-F73 without the guard of S-F73).
+- What a pull destination holds that the host later obeys, two: C91 (a git directory that lies in the work tree
+  under another name) and C93 (the program of a `cmd:` source, or a certificate path, below the destination), whose
+  record grades it as C85 and C86 of sweep 3 were graded.
+- The file service of a `--mount` session, one: C92 (I10, a READDIR at far offsets on a merged overlayfs export), on
+  the surface of C76 and C77 of sweep 3.
+- C89 (I5 and A4) is of another kind, a question of design and not a residue: the proxy reads no answer of a bound
+  host that is not a sign-in host, so where a provider issues or rotates a credential for the holder of the bound
+  one, the guest reads a real credential in the answer. The audit, the redteam and the verifier found no patch that
+  closes it in general. ADR-007 compares four options and recommends no check, the duty stated in the documents and
+  a row in SPEC section 2 that only the maintainer can add. Under that recommendation C89 is accepted and not
+  fixed, which no proposal can decide.
+
+The two checks that sweep 3's verdict named as the design question gave this sweep far less: the secret-source check
+of ADR-006 (S-F71) has no confirmed finding in sweep 4, and the method-and-path rule (S-F72) has two, C88 and C90,
+both in the bytes a judged path may hold. Three of the eight lie in code that a fix unit wrote after sweep 3: C88 and
+C90 in canonical, which S-F72 wrote, and C98 in the read that S-F77 added to isGit during this sweep.
+
+Open at this verdict: C89, as above. In `PARKED.md`, none acted on (R3): `S-F77 not closed`, a nested gitfile whose
+target lies beside it and not below, which meets R2 by S-F77's reviewer, has no verifier's ruling, and which S-1013
+and R-4 left standing for this decision, since closing it needs every gitfile of the destination read and product
+has no line of room; `S-F71 not closed`, two clauses with no reproduction; and C97, a low with no confirmation. What
+each audit did not show stands in its own record, and the long fuzz run and the tool findings of S10 (S-1014 and
+S-1016) were not repeated. The tests of the ten findings that were fixed are in the tree: c87, c91, c93, c95, c96 and
+c98 in cmd/workcell, c88 and c90 in internal/proxy, c92 in internal/fileserve and c94 in internal/audit. The next
+candidate number is C99 and the next fix unit S-F84. R-5, S-1018 and H-1019 wait behind this unit, so
+`docs/security-review.md` is not written yet.
