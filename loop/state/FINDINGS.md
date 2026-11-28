@@ -12412,3 +12412,221 @@ forges the frame at every start has the host bring B back once a day; `--rollbac
 rolls back with no word, on both trees; and when the set-aside image is gone from disk the line still says
 that it is brought back, the fetch that follows is refused or succeeds on its own, and A stays current and
 named. Not shown: a real session that forges the frame, the built binary, macOS beyond the hosted gate.
+
+## S-1012, sweep 4: workflows, release, signing, image build and dependencies as a supply chain (section 9), as built at main a1b7982
+
+Sweep 4 (S8), the one further sweep that the maintainer allowed on 2026-11-26 after ADR-006, fresh context
+(S3), the whole surface read in full as built after S-F71 to S-F82, not a diff, at the claim commit 52eeaa0
+(main a1b7982 plus one log line). One auditor run on the top tier, finished without a stop: no model declined,
+no safeguard re-ran a request and no command of the auditor was refused. gpg is on the session's deny list
+and was not invoked, so the guard's signature path was read and not run, as in sweep 3. No hypervisor in the
+cloud session, and nothing on this surface needed a VM: every probe ran in a scratch clone outside the
+repository against files and local processes (S12, T8). What left the host, by the auditor's account: module
+and toolchain downloads through the Go module proxy (actionlint, x/vuln, go1.26.11, and vz and x/mod for
+`go mod tidy -diff`), zizmor and shellcheck-py from PyPI through uvx, and two requests to vuln.go.dev that the
+agent proxy refused; no upstream, no GitHub call, no read or write of the Actions cache. The auditor wrote its
+own trust boundary and worked every lens before it opened the records of this surface, then traced every
+recorded fix and tried the parked leads again. Result: no candidate at medium or above, and one at low, C97,
+which is the parked cache lead of sweeps 2 and 3 with its premise changed by W-810. It is reasoned only: no
+test can reproduce it without writing to the repository's own Actions cache, which S12 forbids, so it is not
+confirmed under S4, nothing is fixed (S1) and no fix unit is added; its record is under the next heading and
+its line for the maintainer is in PARKED.md. Two of the three S10 tool passes ran in the session; govulncheck
+ran on the hosted jobs (Tools, below). No file of this surface carries `// Ported from v1`, and C97 is a
+property of this repository's own workflows, which v1 does not hold (S14): no NEEDS-YOU.
+
+Trust boundary, as the auditor wrote it before the records were opened. Attacker bytes reach this surface in
+five places. (1) The hosted runner: ci.yml runs on pull_request_target, checks out the pull request's head
+with persist-credentials false and runs that head's own loop/gate.sh with contents: read, passwordless sudo,
+no secret, no environment, no id-token, 25 minutes and network; since W-810 it first restores an Actions
+cache from main's scope into ~/.cache/workcell-escape. Authors are collaborators only by a repository setting
+(loop/settings.sh:39 sets it and :53-56 check it, :92-93 want no collaborator but the owner), ci.yml's merge
+job adds the owner check, and the Actions policy admits pull_request_target and schedule only, always from
+main. The merge job holds contents and pull-requests write and runs no pull request code. (2) Network bytes
+into the runner over TLS, so that N holds availability only: Firecracker v1.17.0 and the kernels by URL and
+SHA-256 from constants in free test and escape code (three x86_64 copies, two arm64), Debian by digest from
+pins/debian.json through internal/rootfs, provider listings, artifacts, bundles and OSV answers for cmd/bump,
+the toolchain and modules through proxy.golang.org and sum.golang.org, six actions by SHA, and cosign v3.1.4
+through its installer; a hostile upstream is a provider's own service, out of scope. (3) The maintainer's
+signature chain: guard.yml checks out live main and runs main's loop/guard.sh over the pull request's objects,
+gpg against .github/maintainer.asc, VALIDSIG matched to .github/maintainer.fpr, a two-hour window, one commit
+on the live tip with the reviewed trailer. (4) The user's machine: scripts/install.sh (SHA256SUMS and the
+asset from one origin, sha256 -c, --version, mv; no signature check, as documented), Formula/workcell.rb (zero
+digests, fails closed), cmd/workcell/data.go (stats four boot files that no product code fetches), and
+`workcell update`, which installs provider layers only from the compiled rows or a channel manifest that
+internal/channel verified. (5) The loop's own free-path output (go.mod, go.sum, pins/, cmd/, internal/,
+escape/, spikes/), which the lock is built to contain and which SPEC section 10 treats as untrusted for
+secrets; outside section 2 for candidates, as sweeps 1 to 3 ruled. Authority (W11 holds): sign holds id-token
+and attestations write, publish contents write, ci's merge contents and pull-requests write (loop only),
+nightly's issue job issues write with no checkout, bump.yml reads only. Build identity: go 1.27.4 by
+go-version-file in all ten setup-go uses, each with cache: false; direct modules 3 of 15 (vz v3.8.0, purego
+v0.11.2 unused, x/sys v0.49.0); the Linux binaries link x/sys alone beyond the standard library.
+
+The lenses of S9, each worked in turn. Parsing and resources: gate.sh's flattening of go.mod refuses replace,
+exclude and ignore and admits module, go, toolchain, godebug, require, retract and tool; `hidden` refuses
+underscore directories except escape/_pending/, a nested go.mod, go.work, vendor/, odd bytes and leading
+dashes; the kit's own harness ran, loop/test/gate-test.sh: 207 ok, 0 wrong, as in sweep 3. lib.sh's `guarded`
+was probed with 40 names: every special, dot, dash, all-capitals Markdown, docs/adr/accepted, template and
+agent-file name came back locked, and pins/claude-code.json, internal/claude.toml, docs/provider-claude.md,
+proposed/SECURITY.md.txt and escape/_pending/S-F1/x_test.go free; cmd/go.mod is free to guard and refused by
+gate's `hidden`, so the two hold together. Every workflow expression reaches a shell through env; fuzz
+minutes are digits only and capped; the fuzz matrix passes strict sed and jq. rootfs: a manifest of 64 KiB at
+most hashed against the requested digest before any JSON is read, blobs streamed and counted within their
+declared size under 512 MiB, 128 layers, 2 GiB raw in memory, a 400 MiB image, an https-only realm, the token
+to registry URLs alone; layer.go refuses absolute names, dot-dot, long names, NUL, ids out of range, unknown
+types and hard links to directories or absent targets. The caps of artifact, channel, sigstore and advisory
+are as S-1011 read them. Held; the residual is the 2 GiB base layer in memory, from a trusted registry. Logic
+and state: required checks gate, gate-macos and guard from app 15368, strict, squash, no bypass
+(loop/github-main.json); merge only for claude/* heads of this repository by the owner, the title read again
+at each attempt, `try:` never merged, the head pinned. release.yml's verify accepts a commit only with
+completed, successful gate and gate-macos runs from app 15368, or the merged pull request's head when its
+tree equals HEAD's; dry runs stop before the draft. guard.sh ran on the one pair the tree offers: a1b7982 to
+52eeaa0 GUARD PASS, the reverse GUARD FAIL (not built on the current tip). internal/bump and cmd/bump are
+unchanged since sweep 3 and their tests pass. Held. Concurrency and check-to-use: gate.sh reads its lists and
+the tree before any repository code runs and runs the suite before the unit tests; the ruleset judges
+up-to-dateness again at the merge, and a push after a merge run began fails the merge call on the pinned
+head. One gap is new: the gate job trusts the workspace it checked out in its first step, and its third step
+restores a cache that another run may have written: C97. The two-hour signature window and a stale green
+guard stay the residuals that REFERENCE.md names. Cryptography and identity: lib.sh matches one VALIDSIG line
+that ends in the pinned fingerprint, takes the signed time from the status line and refuses two lines; the
+key was not decoded again (sweep 2's decode stands: EdDSA, expires 2028-01-15). Release: keyless cosign over
+SHA256SUMS at the identity of release.yml at the pushed ref with GitHub's issuer, verified in publish under
+the same identity, and one attestation over the checksums (W10); a dry run signs as refs/heads/main, which
+the documented tag identity refuses, and `gh attestation verify --repo` without --source-ref would accept a
+dry-run build, as the earlier sweeps noted. internal/sigstore was read in full for this surface for the first
+time: the leaf must be a P-256 code-signing end entity with exactly one URI SAN and the issuer extension, the
+SET is verified against the root's Rekor key over the canonical JSON and the root's own log ID, the body
+binds leaf, signature and hash, the chain is verified at the integrated time, and Rekor v2 keys are skipped
+at ParseRoot so that such bundles fail closed. mkimage: Debian publishes no signature, so the digest is the
+identity (B5). Held. Failure modes: every run step is bash -e with pipefail; green() turns a failed gh call
+into exit 1; GATE_REQUIRE_VM=1 makes a missing hypervisor a failure of the Linux gate; guard.sh ends with
+exit 4 on every error; mkimage removes a half-written output; install.sh installs nothing on any failure;
+fetch() with a wrong, linked or missing kept file costs one download and never uses the bytes. No path fails
+open; a missed P7 exits 0 by design (B12). Held. Downgrade, rollback and replay: go.mod is free and gate.sh
+admits toolchain and godebug (the parked line, with new numbers below); pins never move backwards; the
+enforced lists ratchet from the base; the tag ruleset lets nobody create a tag until H-905; a replayed signed
+commit meets the parent rule and the window; action SHAs do not move, runner labels float as W5's record
+admits, and Dependabot's limit of 0 moves nothing until H-905. Held. Interaction between surfaces: the
+nightly B6 smoke runs upstream's newest provider binary in a VM whose only network is the loopback canary
+(T8); the client half of A6 is still missing (data.go stats four files that nothing fetches, and the release
+ships guest images and a raw init that no client loads), for H-905 and S-1018; new since sweep 3, the cache
+of W-810 couples every pull request's gate to what an earlier gate run of this repository may have written
+(C97), and nightly's key for an empty or missing folder is the bare `workcell-escape-`, which, once saved, is
+an exact hit that the gate takes before any newer entry (availability only, R3).
+
+Recorded fixes of the surface, each traced in the code as built and its test run. S-F19 (C27): go.mod says
+`go 1.27.4` with no toolchain directive, every setup-go takes go-version-file, and TestC27 passes in
+internal/proxy. S-F44: openSource beneath a directory descriptor with O_NOFOLLOW and the re-check of device,
+inode and size, internal/rootfs/ext4file.go:96-110; TestSourceChecks passes; cmd/mkimage still uses the
+stream writer. S-F54: isolate and holder in escape/sandbox/workcell_linux.go as recorded; the package's tests
+pass. W-810 (f83516f): fetch() in escape/sandbox/workcell_vm.go:200-231 and
+spikes/install/install_test.go:386-418 checks the SHA-256 of a kept file before use and keeps a verified
+download as a new regular file; TestFetchKeepsVerifiedDownloads passes in its five arms; the workflow half is
+C97. S-F71 and S-F72, this unit's dependencies, lie in internal/proxy and have no path onto this surface;
+S-F81 and S-F82 were read for the interaction. The whole gate ran on the auditor's scratch clone: GATE PASS
+in 74 s, VM suite deferred (product 15000 of 15000, test 28500 of 28500, bump tool 784 of 800, shell 52 of
+300, workflow YAML 463 of 500, Markdown 1519 of 2500, WORKCELL_* 1 of 12, direct dependencies 3 of 15).
+
+Parked leads of the surface, each tried again. The godebug line stands, with new numbers: Go 1.27 refuses
+tlsrsakex and tls3des outright and x509sha1 is gone, but a free go.mod with `godebug` lines for
+x509negativeserial, httplaxcontentlength, tlssha1, rsa1024min and x509usepolicies still builds cmd/workcell
+with those defaults baked in (`go version -m` showed them, the plain tree has none) and the real gate on that
+clone said GATE PASS; the proxy sets TLS 1.2 as its floor itself, no break is shown, the only writer is the
+loop, and the fix the line names costs no line and is the maintainer's. The two cache lines changed: that is
+C97. purego is still unused (`go mod tidy -diff` drops it and its two go.sum lines and nothing else); the
+kernel and Firecracker pins are still written in five places with no row, no updater and no provenance check,
+and they agree. govulncheck still cannot run in the session. CONTRIBUTING.md:5 still says `go 1.27.0` and the
+README's install line still points at omkhar/workcell. The lines on the bump budget, B14 and issues, the B6
+bound, the fake API, an OCI 404 as `backwards` and bump's class by branch stand, their code unchanged since
+sweep 3. The premise that authors are collaborators only holds from the files; the live settings cannot be
+read from the session and were not probed.
+
+Tools (S10), once each. zizmor 1.33.1 (uvx from PyPI, the version of sweep 3), offline: `uvx zizmor
+--no-online-audits --persona=pedantic --format=json .github/` gave 19 findings, 11 anonymous-definition
+(informational), 5 concurrency-limits (low; W4 by design while the loop runs) and 3 undocumented-permissions
+(low; bump.yml:22, release.yml:23 and :80); `--persona=auditor` gave the same 19, with the two
+dangerous-triggers of ci.yml and guard.yml ignored under .github/zizmor.yml, whose rationale holds. The counts
+of sweeps 1 to 3, nothing new; zizmor's cache-poisoning audit judges publishing workflows and is silent on
+C97's shape. actionlint v1.7.12 with shellcheck 0.11.0 (`uvx --from shellcheck-py shellcheck` behind a
+wrapper): one finding, exit 1, new against sweep 3's none: nightly.yml:68, SC2012 at info level, the `ls` in
+the `kept` step that W-810 added; the names it lists are SHA-256 hex, so it is style (R3, parked).
+govulncheck v1.10.0 did not run in the session: built with the session's go1.26.11 it could not load go1.27
+packages, and with `GOTOOLCHAIN=go1.27.4` it ended on the agent proxy's refusal of vuln.go.dev, the refusal of
+sweep 3, and no other route was tried. So, as sweeps 2 and 3 did, the orchestrator had the builder write
+spikes/govulncheck/govulncheck_test.go (97 lines: `go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -show
+verbose ./...` from the module root under go1.27.4, the whole output through t.Log between two markers, a skip
+where the database cannot be reached, a failure if go.mod or go.sum changed), pushed it to the try: pull
+request 383 as a9f74a0, read the three job logs between the markers, and had the builder remove the file
+again before the final title (S1, and W8: a gate must not fetch the database on every run). All three ended
+`govulncheck exit 0`. gate (linux/amd64) and gate-arm64 (linux/arm64): 33 root packages, the module,
+golang.org/x/sys v0.49.0 and the go1.27.4 standard library scanned, `No vulnerabilities found.` gate-macos
+(darwin/arm64): 32 root packages, those modules and vz v3.8.0, go-infinity-channel v1.0.0 and x/mod v0.22.0;
+symbol results none, package results none, module results two, GO-2026-6180 and GO-2026-6179, both in
+golang.org/x/mod (sumdb and sumdb/tlog), found in v0.22.0 and fixed in v0.40.0, `Your code is affected by 0
+vulnerabilities.` Triage under S4: the two advisories that sweeps 2 and 3 ruled on, and the ruling stands on
+this tree, since the darwin/arm64 build still links golang.org/x/mod/semver alone (`go list -deps ./...` for
+darwin/arm64, run by the orchestrator), so neither advisory's package is in any binary and no in-scope
+attacker has an input (R2). No candidate; go1.27.4 is clean today. Hosted on a9f74a0: gate (302 s, VM suite
+included), gate-macos (201 s), gate-arm64 (106 s) and guard green.
+
+Coverage. Read in full: the five workflows; .github/dependabot.yml, zizmor.yml, maintainer.asc and
+maintainer.fpr; loop/gate.sh, guard.sh, lib.sh, settings.sh, free-paths.txt, the three GitHub JSON files,
+baseline/ci.tsv, test/all.sh and the head of test/gate-test.sh; scripts/install.sh; Formula/workcell.rb;
+go.mod, go.sum and .gitignore; cmd/mkimage; internal/rootfs with its six test files; internal/channel;
+internal/sigstore (verify.go, root.go and the test; trusted-root.json by its validity windows);
+internal/artifact; internal/bump; internal/pins; internal/advisory; internal/version; cmd/bump; pins/ with
+its four rows; cmd/workcell/update.go and data.go; escape/sandbox (sandbox.go, workcell.go, workcell_vm.go and
+the two platform files); escape/cmd/escape; escape/suite/update.go, rollback.go and smoke.go;
+escape/_pending/S-F76/c89_test.go; spikes/install/install_test.go; the download helpers of the firecracker
+and vz tests; docs/adr/004-channel.md, docs/threat-model.md and docs/providers.md; CONTRIBUTING.md,
+SECURITY.md, the README to line 60, CITATION.cff, AGENTS.md and .claude/settings.json; loop/REFERENCE.md
+sections 2 and 9 and WORKFLOW-REVIEW.md:20-30; loop/SPEC.md. After the lenses: the three earlier S-1012
+records, the S-F19 lines, S-F71 and S-F72 by heading, and PARKED.md whole. In part or not opened: the two
+backends beyond their test helpers (S-1003's), the rest of loop/test/, adopt.sh, land.sh, checkpoint.sh,
+preflight.sh and the setup scripts, PROMPT.md, START-HERE.md, _legacy/, internal/proxy beyond its TLS
+configuration, docs/adr/accepted/. Run: the full gate on the godebug clone; the surface's unit tests alone,
+all passing (channel, cmd/bump, sigstore, artifact, bump, pins, rootfs, mkimage, advisory, version,
+escape/cmd/escape); gate-test.sh; guard.sh on one pair both ways; `guarded` on 40 names; `go mod tidy -diff`
+and `go list -m`; two builds of cmd/workcell; zizmor twice, actionlint once, govulncheck twice in the session
+and once on each hosted job. Not run: the workflows themselves beyond this unit's own pull request, any VM
+row or macOS path in the session, cmd/bump against a live upstream and mkimage against the real registry
+(S12, T8), long fuzzing (the four-hour fuzz of S10 did not run here), gpg and so the guard's signature path
+and loop/test/suite.sh, and any read or write of the Actions cache.
+
+### S-1012 candidates, sweep 4
+
+C97. ID P4 in its `gate` check, with W5 and the row of loop/REFERENCE.md section 9 that says `Caches are
+read-only under this trigger`; no invariant of section 3. Attacker: code from a pull request's free paths
+that runs in the `gate` job, which is the loop's own output and no attacker of section 2, as sweeps 1 to 3
+ruled for this surface; the auditor reports it because the rulings that parked the cache hazard rested on
+`nothing restores a cache today` (sweep 2) and on `a restored entry that fails the check costs the gate one
+upstream download and nothing else` (sweep 3), and W-810 ended the first while the second speaks only of the
+bytes the harness reads. Where: .github/workflows/ci.yml:35-39, the cache restore of the gate job, after the
+checkout and setup-go and before the Gate step, key and restore-keys `workcell-escape-`;
+.github/workflows/nightly.yml:68-69, the honest writer; loop/REFERENCE.md:804. Claim: under
+pull_request_target the gate job runs in main's cache scope, as ci.yml:34 says itself, and it runs the pull
+request's code with root on the runner; if that code can save an entry under the key the gate reads, then the
+restore step of every later gate run unpacks that entry before the Gate step runs, and an archive is not held
+to the folder the step names, so it can replace loop/gate.sh in the checked-out tree or the toolchain. Every
+later `gate` run, of the loop's pull requests and of the maintainer's landings alike, would then report what
+the planted script says, whatever the tree holds: the real-VM evidence of P4 on Linux is lost for free-path
+changes, with nothing in a diff, a commit or a checkpoint to show it, and without the hostile code ever
+being merged. That is more than REFERENCE.md:805 accepts (`Make its own tests pass`), which needs the code in
+the merged pull request. gate-macos and guard have no cache step, and guard loads from main, so a locked
+change still needs the signature. The SHA-256 check that sweep 3 relied on holds for the kernel and
+Firecracker bytes themselves. Evidence: reasoned only. Read: the order of the steps and the keys. Run: the
+`kept` step's key for an empty folder is the bare prefix. Not run, and not to be run: no test can show the
+effect without saving an entry to this repository's Actions cache, which is lent infrastructure that the real
+gate reads (S12), and a test that read ci.yml as text would break T3; the claim also rests on how the cache
+action and the runner behave, which the auditor did not fetch or try. Outcome: low at most under S6
+(hardening, no invariant broken and no demonstrated break), not confirmed under S4, so by R2 and R3 it is
+parked and not acted on: no redteam, no verifier, no test under escape/_pending/, no fix unit, as S-1004's C9
+and S-1007's low were recorded. Both workflow files and REFERENCE.md are locked, so a change is the
+maintainer's: the auditor's sketch is to hand the kept kernel and Firecracker to the gate as an artifact of
+the nightly run, which a pull request's job cannot write, in place of the cache (about nine workflow lines
+changed, 466 of 500, no Go line), or to take W-810 out again and bear W8's cost; changing the order of the
+steps alone does not close it. Listed for docs/security-review.md (S7) and for S-1013's chains.
+
+After S-1012: sweep 4 stands at seven mediums (C87, C88, C90, C91, C92 and C93, fixed; C89, open with ADR-007
+proposed) and three lows (C94, C95 and C96, all fixed), with C97 recorded at low, unconfirmed and parked. So
+by S8 the verdict S-1017 stops the loop after the sweep. escape/_pending/ holds S-F76's test alone. The next
+candidate number is C98 and the next fix unit S-F83.
