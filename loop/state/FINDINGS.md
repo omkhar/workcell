@@ -12630,3 +12630,295 @@ After S-1012: sweep 4 stands at seven mediums (C87, C88, C90, C91, C92 and C93, 
 proposed) and three lows (C94, C95 and C96, all fixed), with C97 recorded at low, unconfirmed and parked. So
 by S8 the verdict S-1017 stops the loop after the sweep. escape/_pending/ holds S-F76's test alone. The next
 candidate number is C98 and the next fix unit S-F83.
+
+## S-1013, sweep 4: chains across surfaces, and the start-up, shutdown, crash and upgrade windows, as built at main 2ea85a1
+
+Sweep 4 (S8), the one further sweep that the maintainer allowed on 2026-11-26 after ADR-006, at the claim
+commit 5d6f01f (main 2ea85a1 plus one log line), in a fresh context (S3): the product read as built after
+S-F71 to S-F82, not a diff. One auditor run on the top tier, finished without a stop: no model declined, no
+safeguard stopped or re-ran a turn and no tool permission was refused, in the auditor, the redteam or the
+verifier. The auditor wrote its trust boundary and worked every S9 lens before it opened an earlier record.
+No hypervisor in the session and nothing was run on a VM: the candidate was probed by go test against the
+real package in a scratch clone, and the windows were run with the real cmd/workcell binary against a
+stand-in VMM (a script that records its pid and sleeps), with dummy artifacts in a scratch data directory.
+Result: one candidate, C98, the fix of S-F73 times the code that S-F77 added after it; it is recorded below
+with its test and its ruling. Nothing was fixed (S1). No chain raises C97 or the residues of C95 and C96
+above low, and C89 is as it was. The text below is the auditor's report, condensed by the orchestrator.
+
+Trust boundary. The chained surface has no bytes of its own. Its attacker bytes are those of the single
+surfaces: guest frames on vsock 5000, 5001 and 5002; the guest-written workspace.ext4 and rw cache images,
+attached and never parsed on the host; the repository tree and its workcell.toml, which can only narrow;
+hostile model output as the agent's conduct, which under --mount writes every byte beneath the export as the
+operator's uid through internal/fileserve (CREATE, WRITE, SYMLINK, RENAME, UNLINK; no MKNOD, no LINK, and no
+OPEN of anything but a regular file); and the network attacker as the host resolver's answer for an allowed
+name and as the availability of the channel and artifact servers. What belongs to this unit is where those
+bytes meet host state that outlives one session (the data directory: audit.key; sessions/<id> with audit.log,
+audit.seal, lock, repo, vmm, inodes and workspace.ext4; layers/<agent> with current, previous, failed and the
+images; caches; channel.serial, channel.day, channel.next; updates.log), the VMM socket directory under
+TMPDIR, the config directory, and the operator's environment (TMPDIR, XDG_*, HOME, SSL_CERT_FILE,
+SSL_CERT_DIR, HTTPS_PROXY). The authority is the supervisor at the operator's uid: before any VM (loadPolicy,
+startup with apply and the daily check, findLayers, openCaches, judge, newSession, Export), per request
+(proxy, broker, resolver, file service) and after the VM (session_end, fail).
+
+Parsing and resources. No new parser lies on this surface. Read again as new in sweep 4: canonical in
+internal/proxy/terminate.go, the serial-store reader of S-F81, the gitfile reader of isGit (bounded at
+PathMax plus 16), readdir's time charge (S-F78) and judge's list of trusted paths (S-F79). The bounds were
+traced end to end: wire frames of 64 KiB under 5 s; the relay's 1024 streams; the proxy's 1024 slots and 16
+KiB hello; the file service's 16 workers, 4096 descriptors and 1<<17 nodes with its pace; pull's MaxEntries
+and MaxNames with the image's size as the byte limit; the audit log's soft and hard limits, after which every
+connection is refused. A class check of the S-F73 idiom (open what a guest can shape without blocking, then
+fstat the descriptor) over every host site that opens such a file: sameBytes, openSource, policy.ReadRepo,
+the file service's openFD and openFile, guest.Walk (directories only) and createBeneath (O_EXCL) hold; isGit
+alone reads through a pollable descriptor with no fstat, which is C98. Refuted: an unheld FIFO as .git (the
+read returns end of file at once); a device node (a guest can make none); the path a gitfile names (fstatat
+only, and it can only refuse more); overlong UTF-8 through canonical stays the parked S-F74 row.
+
+Logic and state. The orders of start, shutdown, crash and upgrade were traced as built and run with the real
+binary against the stand-in VMM. Seen: a boot that the guest never answers exits 125 after 20 s with
+session_start and session_end failed recorded, verify intact and the VMM directory removed; after SIGKILL of
+the supervisor 3 s into a boot the stand-in was a zombie of PID 1 within 300 ms and gone at 2 s (A9), the log
+held session_start alone, verify said incomplete, ls said exited, attach was refused and rm took the recorded
+VMM directory and the session directory; stop on a booting run returned in under a second with exit 143
+recorded; a pull into the directory above a cmd: program that config.toml names is refused by S-F79's judge
+in one line with nothing booted; --mount with TMPDIR under cwd, also through a symbolic link, is refused
+before any session directory, while the same TMPDIR in clone mode boots and leaves nothing under cwd; a pull
+during a running run is refused by the lock. The marker transitions of apply, point, fail and update were
+walked for a crash at every step and for S-F82's bring-back: each leaves current naming a complete image or
+empty, and empty means a session without the layer, never a wrong image. Refuted as a break: fail reached by
+a guest (only the first frame counts; the residual of C1 and C2, accepted); the loop that S-F82 left (a guest
+that forges the frame at every start keeps the operator on the withdrawn image between the daily
+bring-backs): the layer is guest content on a read-only drive, so a withdrawn CLI gives guest root nothing on
+the host; low, as recorded.
+
+Concurrency, ordering and check-to-use. The pairs of judge and use were checked again: cwd (judge, named,
+Export); the pull destination (Open, judge, named, then every write beneath the descriptor with
+RESOLVE_BENEATH, NO_SYMLINKS and NO_XDEV); the secret source (judged at load and resolved per use; no mount
+session can serve a directory that holds or leads into it, so only the operator can swap it); the SSL_CERT
+paths (judged and used in the same start); the ca (the parked two-step, the operator's alone). C98 is the one
+gap found that an attacker can fill: an fstatat, then an open, and a RENAME frame between them. The torn
+marker of the S-F81 notes was followed one step further and is an observation under R3, not a candidate: two
+starts of the same instant both read channel.next, both install the same image and both point through the one
+temporary name; a third reader in the empty moment boots without the layer, the provider's command is not
+found, the init's own Exit with an error is the first frame, and fail sets the fresh pair aside and points
+current back at the old layer, so an honest race with no guest triggers the self-rollback until the operator
+runs `workcell update`. No attacker of section 2 times two starts. Operator-timed and standing: the mount
+start between another session's MkdirTemp and its recordBoot, the lock's truncate instant, two first uses of
+audit.key, and the floor race of verify.
+
+Cryptography and identity. Nothing new is signed or verified. The session CA with its critical name
+constraints, the leaf per host, the upstream pool, the audit seal, the channel envelope with its key table
+and floor, and the placeholders stand as the single records left them. One fact was checked for a chain:
+every terminated connection makes its own tls.Config with a fresh ticket key, so a ticket of one connection
+resumes on no other, and a resumed hello with another SNI cannot occur. The compare-by-inode primitive is
+applied at every judge (named, within, mountinfo, leadsInto per prefix, the list of S-F77's isGit) and is
+missing nowhere the auditor could find; C98 is a blocking read and not a gap of identity.
+
+Failure modes. Every error path on this surface fails closed, by reading and by the runs above: a refused
+judge, bind or boot leaves no session directory or records failed; running returns every flock error but
+EWOULDBLOCK; a failure of hostNets or of the route dump refuses with blocked_address; a failure of
+upstreamRoots refuses Terminate; a Note that cannot be taken refuses the connection; a serial store that
+holds no number refuses the manifest (S-F81), and a channel.next that fails to verify is dropped with one
+line; a failed audit write fails every later record, and verify reports the missing session_end. Fail-open by
+omission: C98, a check that sameBytes performs and isGit does not. Seen and not a candidate: the residue of
+S-F81, a store left empty for good stops every channel check and only `workcell update` by hand says so:
+availability of updates and no invariant.
+
+Downgrade, rollback and replay. apply removes channel.next first and verifies it again against the floor that
+the daily check wrote; the floor only rises, and S-F81 refuses a store that holds no number where it once
+read zero. --rollback and the self-rollback read no manifest, by design; S-F82 brings the set-aside image
+back when the kept manifest withdraws the image that is current, and its loop was traced for a guest that
+forges the frame daily: one session a day exits 126 and the others run the withdrawn image, which is guest
+content; low. The channel's replay surface is TLS to the channel host with the system roots, which the
+network attacker of section 2 cannot forge, and the one path that made the client trust another anchor, a
+rewritten config.toml, is closed by S-F69.
+
+Interaction between surfaces. Traced and refuted: loadPolicy and startup run before judge, so a start that
+judge then refuses has read the repository's workcell.toml (narrow only), judged the sources against that cwd
+and applied the channel, all harmless; a mount guest that rewrites workcell.toml for later sessions can only
+narrow (I13); a pulled tree can leave a link or a directory named workcell.toml, which ReadRepo refuses; a
+pull destination cannot hold the data or config directory, the config file's target, a mount point, a running
+session's VMM directory, TMPDIR or, since S-F79, any path that the host runs, opens or trusts from
+config.toml or the environment; a cmd: program with a second name under the working directory cannot be
+rewritten by a mount guest after all, since the file service refuses an open for writing and a change of size
+of a file with two names (C41's fix) and a CREATE after an UNLINK makes a new inode, so the premise of that
+parked line is weaker than written; the proxy's upstream transport honours no proxy variable while the
+channel and artifact fetches do, and both of those are gated by signature and digest; judge's list of trusted
+paths is complete against every input the auditor could name. C97 was weighed as a chain: it breaks no
+invariant of section 3 and its writer is outside section 2, so it stays low and parked. One fact its record
+does not state, for the maintainer: that the writer is the loop rests on the repository's settings, as the
+head comment of ci.yml says, and on no condition in the workflow itself. Reasoned only, nothing fetched (S12).
+
+Parked leads, each tried again (line numbers of PARKED.md as of the claim commit). Stand with no change: 13,
+14 (a long TMPDIR fails closed at bind, seen again), 17, 24, 34, 45, 47, 60, 95, 102, 121, 122, 132, 133,
+134, 138 (seen), 164, 165, 172, 174, 178, 179, 180, 181, 183, 184, 188, 189, 212, 213, 214, 216, 217, 225,
+227 to 231, 233 to 237, 238 (a diff inside a live export is admitted, the layout that C98 needs too), 239 to
+254, 256 to 258, 259 (C97, with the fact above) and 260. Closed in part: the clause of 215 that an unreadable
+channel.serial would be a floor of 0 (S-F81 refuses it); the clause of 226 on a FIFO or slow file as
+config.toml under --mount (S-F69 refuses a session in a directory that holds the config file's target).
+Changed: 232 (the premise is weaker than written, as above; still no risk) and 255 (followed one step, as
+above). The lines are left as they are for R-4, and PARKED.md gets one new line with these notes. Not tried
+again: the lines on the inner workings of other surfaces (proxy readings, token shapes, routes, fuzz rates,
+workflow notes), which touch no window and no chain.
+
+Coverage. Read in full: loop/SPEC.md; every non-test Go file of cmd/workcell, cmd/workcell-init, cmd/mkimage
+and cmd/bump and of every package under internal/; the four provider files and the four rows of pins/ with
+pins.go; the accepted ADRs 001, 002 and 006 and the proposals 003, 004, 005 and 007; the head of ci.yml; then
+the records: PARKED.md whole, the sweep 3 record of this unit, S-F71, S-F72, every `candidates, sweep 4` part
+of S-1002 to S-1012, the records of S-F73 to S-F82 with what each left not closed, and
+escape/_pending/S-F76/c89_test.go. Run: a build of the product; the regression tests of sweep 4 (C19, C85,
+C86, C87, C91, C93, C95, C96 and SF71 in cmd/workcell; C94 in internal/audit; C88, the fixtures of C89, C90
+and SF72 in internal/proxy), all passing; the probes of C98; six window probes with the built binary. Not
+run: anything on a real VM or on macOS (the vz backend, pull_darwin.go and the darwin judge were read only);
+the escape suite; fuzzing; a real guest doing C98's renames through the file service; two real starts of the
+same instant against a loopback channel server (the torn-marker chain is reasoned from the code and from the
+measurement of S-1011's verifier); `go test ./...` whole. The auditor's stand-in VMM needed a short socket
+path, so two symbolic links in /tmp pointed into the session's scratch directory for the window probes and
+were removed afterwards. S12: every target was a loopback listener, a local file or a process that a probe
+started; beyond the downloads of the project's own build nothing left the host. S14: nothing private;
+cmd/workcell/pull_vm.go is not ported, the ported files of this surface were read and hold nothing new, and
+C98 rests on documented behaviour of Go's os.NewFile and on no weakness of Go.
+
+### S-1013 candidates, sweep 4
+
+C98. ID I12, with R6: the class of C87, at the one site that S-F73 did not cover, because S-F77 added it
+afterwards. Attacker: root in the guest of a live `workcell run --mount` session (hostile model output, or a
+hook of a malicious repository), through the RENAME frames of the file service, while the operator runs
+`workcell pull` or `workcell diff` in a directory inside that live export, the layout of C61 and C87 that
+judge admits. Where: cmd/workcell/pull_vm.go:291-296, isGit: a `.git` that fstatat reports as a regular file
+is opened through fileBeneath, which since S-F73 opens with O_NONBLOCK, and is read through os.NewFile and
+io.ReadAll with no fstat of the opened descriptor. os.NewFile sees the flag and hands a FIFO to the runtime
+poller, so a read that gets EAGAIN waits for as long as a writer holds the FIFO open and writes nothing.
+sameBytes got the guard in S-F73 (fstat, and anything but a regular file differs and is never read); isGit
+uses fileBeneath and not the guard. The walk asks isGit for every directory on a guest path's way and twice
+at its last name, so a pull of N entries gives the exchange thousands of tries. Input: the export holds a
+FIFO that a host process holds open for writing and never writes to, and the destination holds a `.git` that
+is a regular file (a gitfile, as `git init --separate-git-dir` writes one); the guest renames the gitfile and
+the FIFO in turn over the name `.git`, and when the FIFO lands between isGit's fstatat and its open the read
+parks. Effect: `workcell pull` or `workcell diff` hangs for as long as the writer holds the FIFO, with the
+pull's VM booted and the clone session's lock held, so that rm refuses; SIGINT and SIGTERM stay unread, as
+C87's record measured, so `workcell stop` ends it at its SIGKILL rung, or the writer closes. Nothing is
+written outside the destination and no byte leaves: I1 and I8 hold. Severity claimed: medium by the letter of
+S6 as C87 was ruled; the auditor's own reading is low, since beside C87's preconditions it needs a FIFO in
+the tree that a host process holds open, which a guest cannot be (the file service answers EPERM to an open
+of anything but a regular file) and for which the auditor could name no real layout.
+
+The test. The redteam wrote it from the claim alone, as a Go test of package main in cmd/workcell with no VM
+and no listener: TestC98IsGitFIFOReturns, 70 lines, with two arms over the real write of pull_vm.go and a
+walk of 4000 entries. In both a writer holds the FIFO `f` open beside a gitfile `.git`. The control arm
+leaves the names alone. The arm `exchanged` trades the two names for the length of the walk. Run by the
+orchestrator on 5d6f01f with go1.27.4 by `go test -overlay`, three times plain and three times with -race:
+the control passed every time, in 0.5 to 1.2 s, and `exchanged` failed every time with `write is still parked
+5s into a walk of 4000 entries while a held FIFO traded names with the gitfile .git: workcell pull hangs
+(I12)`; no data race was reported. The redteam's own runs gave the same, and its probe of ten runs parked in
+all ten, after 1 to 109 of the 4000 entries. With an fstat of the descriptor laid over isGit in a scratch
+copy, by the redteam and apart from it by the auditor, the walk ended in every run. Every parked run was
+freed by closing the writer.
+
+Ruling of the verifier, who saw the claim, the test and the log and none of the auditor's reasoning:
+CONFIRMED at medium, the weak end of it. It ran the test again with the same result and traced write, put and
+isGit as the real path. It found that the test's exchange, renameat2 with RENAME_EXCHANGE, is not a thing the
+guest has, since the file service renames with a plain renameat and decodes no flag; so it wrote its own
+probe with the four plain renames that a guest can send (.git to g, f to .git, .git to f, g to .git), and
+that arm parked three times of three with its control passing. Checked against internal/fileserve: the guest
+can make no FIFO (no MKNOD) and cannot be the writer (an open of anything but a regular file is refused);
+with no writer there is no hang, by its arm that ended in 0.55 s. The layout is admitted: judge refuses a
+destination that holds a running session's VMM directory or a foreign mount, and not a directory inside a
+live export; the clone session lies in a subdirectory of the export. Severity by S6: a break of I12 is
+demonstrated, a host process hangs on what RENAME frames shaped, so low would misstate it; the preconditions
+that the attacker does not control are three, the operator's pull or diff inside a live --mount export, a
+FIFO that already lies in the tree, and a host process that holds its write end open and writes nothing, and
+the third is new against C87. Not a duplicate: S-F73 fixed fileBeneath and sameBytes alone, and its record
+lists the same swap on the pull side as unwritten, having reasoned about put's exclusive create and not about
+isGit's read.
+
+Not shown: nothing ran on a real VM and no guest sent the renames through the file service; that SIGINT is
+unread and that stop needs its SIGKILL rung is from the code and from C87's record and was not probed again;
+a real tree gives the exchange its entries times their depth, not 8000 tries at one level, and a guest's
+rename costs a FUSE round trip of about 100 microseconds where the test's costs one system call; macOS was
+read only. Variants that the redteam named and did not express: the same exchange at a nested `.git` on the
+walk down and at the third isGit after createBeneath; the path of `workcell diff`; an unheld FIFO, which
+S-F73's O_NONBLOCK covers. The verifier's variant that makes the gitfile anew in each cycle does not hang:
+write fails at once with a refusal of `.git`, an error and not the effect.
+
+Outcome: CONFIRMED, medium. Fix unit S-F83 stands directly below S-1013 in PLAN.md. The test is not parked
+under escape/_pending/, since the test budget has no line of room (28500 of 28500): this record holds it,
+byte for byte behind four spaces (sha256 f5bc1eaf049fe7487e28c1b16d0ce59cecb0779c220d3946cc867f3b3e8e642b),
+and S-F83 re-creates it as cmd/workcell/c98_test.go, paid first by folds in other tests. The fix is an fstat
+of the opened descriptor in isGit, with the read kept for a regular file alone, as sameBytes has it: two or
+three product lines, paid by a fold, since product stands at 15000 of 15000.
+
+    // SPDX-License-Identifier: Apache-2.0
+    // Copyright 2026 Omkhar Arasaratnam
+    
+    // Candidate C98 (I12, R6): isGit judges .git a regular file by fstatat, then opens and reads it with no fstat of the
+    // descriptor. A FIFO that a writer holds and never writes to, traded for the gitfile under the name .git between the
+    // two, parks write's read, so `workcell pull` and `workcell diff` hang with their session lock. Fails until the fix lands.
+    
+    //go:build linux
+    
+    package main
+    
+    import (
+    	"os"
+    	"path/filepath"
+    	"strconv"
+    	"sync"
+    	"testing"
+    	"time"
+    
+    	"golang.org/x/sys/unix"
+    )
+    
+    func TestC98IsGitFIFOReturns(t *testing.T) {
+    	t.Run("control", func(t *testing.T) { c98(t, false) })  // .git stays the gitfile: the same walk ends
+    	t.Run("exchanged", func(t *testing.T) { c98(t, true) }) // the FIFO and the gitfile trade the name .git throughout
+    }
+    
+    func c98(t *testing.T, swap bool) {
+    	dir := t.TempDir()
+    	must(0, os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: nowhere\n"), 0o644))
+    	must(0, unix.Mkfifo(filepath.Join(dir, "f"), 0o644))
+    	r := must(unix.Open(filepath.Join(dir, "f"), unix.O_RDONLY|unix.O_NONBLOCK, 0)) // lets the writer's open return at once
+    	w := must(unix.Open(filepath.Join(dir, "f"), unix.O_WRONLY, 0))                 // held for the walk, writing nothing
+    	unix.Close(r)
+    	m, root := &manifest{limit: 1 << 30}, openDir(t, dir)
+    	for i := range 4000 { // each puts isGit, with its fstatat then open of .git, twice at root
+    		must(0, m.add(fileEntry("e"+strconv.Itoa(i), 0, false)))
+    	}
+    	stop, swapped := make(chan struct{}), sync.WaitGroup{}
+    	if swap {
+    		swapped.Go(func() { // the guest's RENAME frames, as fast as the host allows
+    			for {
+    				select {
+    				case <-stop:
+    					return
+    				default:
+    					unix.Renameat2(root, ".git", root, "f", unix.RENAME_EXCHANGE)
+    				}
+    			}
+    		})
+    	}
+    	done := make(chan error, 1)
+    	go func() { done <- write(root, m, from(nil)) }()
+    	parked := false
+    	select {
+    	case err := <-done:
+    		if err != nil {
+    			t.Error(err)
+    		}
+    	case <-time.After(5 * time.Second):
+    		parked = true
+    		t.Errorf("write is still parked 5s into a walk of %d entries while a held FIFO traded names with the gitfile .git: workcell pull hangs (I12)", len(m.entries))
+    	}
+    	close(stop)
+    	swapped.Wait()
+    	unix.Close(w) // ends the parked read, so nothing is left behind
+    	if parked {
+    		<-done
+    	}
+    }
+
+After S-1013: sweep 4 stands at eight mediums (C87, C88, C90, C91, C92 and C93, fixed; C89, open with ADR-007
+proposed; C98, open, S-F83) and three lows (C94, C95 and C96, all fixed), with C97 recorded at low,
+unconfirmed and parked. So by S8 the verdict S-1017 stops the loop after the sweep. escape/_pending/ holds
+S-F76's test alone. The next candidate number is C99 and the next fix unit S-F84.
