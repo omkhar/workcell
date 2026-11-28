@@ -83,9 +83,7 @@ type Tree struct {
 }
 
 // NewTree returns a tree holding only the root directory: mode 0755, owner 0:0.
-func NewTree() *Tree {
-	return &Tree{root: &Node{Kind: Dir, Mode: 0o755, kids: map[string]*Node{}}}
-}
+func NewTree() *Tree { return &Tree{root: &Node{Kind: Dir, Mode: 0o755, kids: map[string]*Node{}}} }
 
 // Lookup returns the live node at p, or nil. "/" and "" name the root. The caller may
 // change the node's Mode, UID and GID; every path that hard-links it sees the change.

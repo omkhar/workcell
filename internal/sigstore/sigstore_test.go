@@ -278,14 +278,12 @@ func TestVerify(t *testing.T) {
 	rows := []row{
 		{name: "good_message", ok: true}, {name: "good_dsse", dsse: true, ok: true},
 		{name: "good_v01_chain", in: func(in *input) { in.media, in.chain, in.extra = v01, true, []*x509.Certificate{f.inter} }, ok: true},
-		{name: "good_v02", in: func(in *input) { in.media = v02 }, ok: true},
-		{name: "good_chain_leaf_only", in: func(in *input) { in.chain = true }, ok: true},
+		{name: "good_v02", in: func(in *input) { in.media = v02 }, ok: true}, {name: "good_chain_leaf_only", in: func(in *input) { in.chain = true }, ok: true},
 		{name: "integrated_time_string_valid", text: func(b []byte) []byte {
 			s := fmt.Sprint(signed.Add(time.Minute).Unix())
 			return bytes.Replace(b, []byte(`"integratedTime":`+s), []byte(`"integratedTime":"`+s+`"`), 1)
 		}, ok: true},
-		{name: "legacy_good", legacy: true, ok: true},
-		{name: "legacy_other_san", legacy: true, san: "https://github.com/other/repo/.github/workflows/x.yml@refs/tags/v1"},
+		{name: "legacy_good", legacy: true, ok: true}, {name: "legacy_other_san", legacy: true, san: "https://github.com/other/repo/.github/workflows/x.yml@refs/tags/v1"},
 		{name: "legacy_with_media_type_is_protobuf", legacy: true, text: func(b []byte) []byte { return bytes.Replace(b, []byte("{"), []byte(`{"mediaType":"`+v03+`",`), 1) }},
 		{name: "digest_absent", post: func(b *bundle) { b.MessageSignature.MessageDigest = nil }, ok: true},
 		{name: "leaf_far_past", in: func(in *input) {
@@ -294,18 +292,15 @@ func TestVerify(t *testing.T) {
 		{name: "leaf_far_future", in: func(in *input) {
 			in.tmpl.NotBefore, in.tmpl.NotAfter, in.at = signed.AddDate(60, 0, 0), signed.AddDate(60, 0, 0).Add(time.Minute), signed.AddDate(60, 0, 0).Unix()
 		}, ok: true},
-		{name: "integrated_time_at_not_before", in: at(signed.Unix()), ok: true},
-		{name: "integrated_time_at_not_after", in: at(signed.Add(10 * time.Minute).Unix()), ok: true},
+		{name: "integrated_time_at_not_before", in: at(signed.Unix()), ok: true}, {name: "integrated_time_at_not_after", in: at(signed.Add(10 * time.Minute).Unix()), ok: true},
 		{name: "two_entries_good", post: func(b *bundle) {
 			b.VerificationMaterial.TlogEntries = append(b.VerificationMaterial.TlogEntries, entry(b))
 		}, ok: true},
 		// signature and payload
 		{name: "sig_bit_flip", post: func(b *bundle) { b.MessageSignature.Signature[4] ^= 1 }},
 		{name: "sig_trailing_der", post: func(b *bundle) { b.MessageSignature.Signature = append(b.MessageSignature.Signature, 0) }},
-		{name: "sig_over_other_digest", in: func(in *input) { in.signer = p256(t) }},
-		{name: "digest_swap", digest: other[:]}, {name: "digest_31", digest: artifact[:31]},
-		{name: "digest_33", digest: append(artifact[:], 0)},
-		{name: "algo_sha2_384", post: func(b *bundle) { b.MessageSignature.MessageDigest.Algorithm = "SHA2_384" }},
+		{name: "sig_over_other_digest", in: func(in *input) { in.signer = p256(t) }}, {name: "digest_swap", digest: other[:]}, {name: "digest_31", digest: artifact[:31]},
+		{name: "digest_33", digest: append(artifact[:], 0)}, {name: "algo_sha2_384", post: func(b *bundle) { b.MessageSignature.MessageDigest.Algorithm = "SHA2_384" }},
 		{name: "algo_lowercase", post: func(b *bundle) { b.MessageSignature.MessageDigest.Algorithm = "sha256" }},
 		{name: "algo_empty", post: func(b *bundle) { b.MessageSignature.MessageDigest.Algorithm = "" }},
 		{name: "dsse_payload_swap", dsse: true, post: func(b *bundle) { b.DSSEEnvelope.Payload = []byte(`{"_type":"y"}`) }},
@@ -330,8 +325,7 @@ func TestVerify(t *testing.T) {
 		{name: "dsse_sig_by_other_key", dsse: true, in: func(in *input) { in.signer = p256(t) }},
 		{name: "dsse_empty_payload", dsse: true, post: func(b *bundle) { b.DSSEEnvelope.Payload = nil }},
 		{name: "both_kinds", dsse: true, post: func(b *bundle) { b.MessageSignature = &messageSig{Signature: b.DSSEEnvelope.Signatures[0].Sig} }},
-		{name: "neither_kind", post: func(b *bundle) { b.MessageSignature = nil }},
-		{name: "dsse_null", dsse: true, post: func(b *bundle) { b.DSSEEnvelope = nil }},
+		{name: "neither_kind", post: func(b *bundle) { b.MessageSignature = nil }}, {name: "dsse_null", dsse: true, post: func(b *bundle) { b.DSSEEnvelope = nil }},
 		// certificate and chain
 		{name: "leaf_unknown_ca", in: func(in *input) { k := p256(t); in.parent, in.parentKey = issue(t, caTmpl(9), nil, k, nil), k }},
 		{name: "leaf_by_leaf", in: func(in *input) {
@@ -367,50 +361,35 @@ func TestVerify(t *testing.T) {
 		{name: "null_material", post: func(b *bundle) { b.VerificationMaterial = nil }},
 		// identity and issuer
 		{name: "san_second_uri", in: withSAN(name(6, identity), name(6, identity+".evil"))},
-		{name: "san_dns", in: withSAN(name(2, identity))}, {name: "san_email", in: withSAN(name(1, identity))},
-		{name: "san_uri_plus_dns", in: withSAN(name(6, identity), name(2, "x"))},
-		{name: "san_none", in: withSAN()},
-		{name: "san_prefix", in: withSAN(name(6, identity[:len(identity)-3]))},
-		{name: "san_superstring_evil", san: identity + ".evil"},
-		{name: "san_superstring_fragment", san: identity + "#x"},
-		{name: "san_superstring_query", san: identity + "?x"},
-		{name: "san_case", in: withSAN(name(6, strings.Replace(identity, "github", "GitHub", 1)))},
+		{name: "san_dns", in: withSAN(name(2, identity))}, {name: "san_email", in: withSAN(name(1, identity))}, {name: "san_uri_plus_dns", in: withSAN(name(6, identity), name(2, "x"))},
+		{name: "san_none", in: withSAN()}, {name: "san_prefix", in: withSAN(name(6, identity[:len(identity)-3]))},
+		{name: "san_superstring_evil", san: identity + ".evil"}, {name: "san_superstring_fragment", san: identity + "#x"},
+		{name: "san_superstring_query", san: identity + "?x"}, {name: "san_case", in: withSAN(name(6, strings.Replace(identity, "github", "GitHub", 1)))},
 		{name: "san_percent_encoded", in: withSAN(name(6, strings.Replace(identity, "openai", "%6fpenai", 1)))},
 		{name: "san_userinfo", in: withSAN(name(6, strings.Replace(identity, "https://", "https://user@", 1)))},
-		{name: "san_ref_swap", san: strings.Replace(identity, "refs/tags", "refs/heads", 1)},
-		{name: "issuer_old_oid_only", in: withIssuer(ext(oidOldIssuer, []byte(issuer)))},
-		{name: "issuer_missing", in: withIssuer()},
-		{name: "issuer_wrong", iss: "https://accounts.google.com"},
-		{name: "issuer_other_tag", in: withIssuer(ext(oidIssuer, der(issuer, "ia5")))},
-		{name: "issuer_trailing_bytes", in: withIssuer(ext(oidIssuer, append(der(issuer, "utf8"), 0)))},
+		{name: "san_ref_swap", san: strings.Replace(identity, "refs/tags", "refs/heads", 1)}, {name: "issuer_old_oid_only", in: withIssuer(ext(oidOldIssuer, []byte(issuer)))},
+		{name: "issuer_missing", in: withIssuer()}, {name: "issuer_wrong", iss: "https://accounts.google.com"},
+		{name: "issuer_other_tag", in: withIssuer(ext(oidIssuer, der(issuer, "ia5")))}, {name: "issuer_trailing_bytes", in: withIssuer(ext(oidIssuer, append(der(issuer, "utf8"), 0)))},
 		// Rekor and time
 		{name: "no_tlog_entries", post: func(b *bundle) { b.VerificationMaterial.TlogEntries = nil }},
-		{name: "proof_only_no_promise", post: func(b *bundle) { entry(b).InclusionPromise = nil }},
-		{name: "null_logid", post: func(b *bundle) { entry(b).LogID = nil }},
-		{name: "null_entry", post: func(b *bundle) { b.VerificationMaterial.TlogEntries = []*tlogEntry{nil} }},
-		{name: "set_other_key", in: func(in *input) { in.logKey = p256(t) }},
+		{name: "proof_only_no_promise", post: func(b *bundle) { entry(b).InclusionPromise = nil }}, {name: "null_logid", post: func(b *bundle) { entry(b).LogID = nil }},
+		{name: "null_entry", post: func(b *bundle) { b.VerificationMaterial.TlogEntries = []*tlogEntry{nil} }}, {name: "set_other_key", in: func(in *input) { in.logKey = p256(t) }},
 		{name: "set_bit_flip", post: func(b *bundle) { entry(b).InclusionPromise.SignedEntryTimestamp[4] ^= 1 }},
-		{name: "set_logindex_changed", post: func(b *bundle) { entry(b).LogIndex++ }},
-		{name: "set_time_changed", post: func(b *bundle) { entry(b).IntegratedTime++ }},
-		{name: "set_body_changed", post: func(b *bundle) { entry(b).CanonicalizedBody[2] ^= 1 }},
-		{name: "keyid_unknown", in: func(in *input) { in.logID = other[:] }},
+		{name: "set_logindex_changed", post: func(b *bundle) { entry(b).LogIndex++ }}, {name: "set_time_changed", post: func(b *bundle) { entry(b).IntegratedTime++ }},
+		{name: "set_body_changed", post: func(b *bundle) { entry(b).CanonicalizedBody[2] ^= 1 }}, {name: "keyid_unknown", in: func(in *input) { in.logID = other[:] }},
 		{name: "keyid_wrong_length", in: func(in *input) { in.logID = f.rekorID[:31] }},
-		{name: "keyid_empty", in: func(in *input) { in.logID = nil }}, {name: "keyid_of_ctlog", root: f.ctOnly},
-		{name: "log_key_window_ended", root: f.logEnded},
-		{name: "integrated_time_before_not_before", in: at(signed.Unix() - 1)},
-		{name: "integrated_time_after_not_after", in: at(signed.Add(10*time.Minute).Unix() + 1)},
+		{name: "keyid_empty", in: func(in *input) { in.logID = nil }}, {name: "keyid_of_ctlog", root: f.ctOnly}, {name: "log_key_window_ended", root: f.logEnded},
+		{name: "integrated_time_before_not_before", in: at(signed.Unix() - 1)}, {name: "integrated_time_after_not_after", in: at(signed.Add(10*time.Minute).Unix() + 1)},
 		{name: "integrated_time_zero", in: at(0)}, {name: "integrated_time_negative", in: at(-1)},
 		{name: "integrated_time_overflow", text: func(b []byte) []byte {
 			return bytes.Replace(b, fmt.Appendf(nil, `"integratedTime":%d`, signed.Add(time.Minute).Unix()), []byte(`"integratedTime":9223372036854775808`), 1)
 		}},
-		{name: "body_transplant_other_leaf", post: transplant(f.build(t, f.input(t, false)))},
-		{name: "body_transplant_other_digest", post: transplant(f.build(t, otherDigest))},
+		{name: "body_transplant_other_leaf", post: transplant(f.build(t, f.input(t, false)))}, {name: "body_transplant_other_digest", post: transplant(f.build(t, otherDigest))},
 		{name: "body_cert_swap_same_key", in: func(in *input) { sameKey = in.key }, post: func(b *bundle) {
 			b.VerificationMaterial.Certificate = &rawCert{issue(t, leafTmpl([]asn1.RawValue{name(6, identity)}, ext(oidIssuer, der(issuer, "utf8"))), f.inter, sameKey, f.interKey).Raw}
 		}},
 		{name: "body_kind_mismatch_dsse_bundle", dsse: true, in: func(in *input) { in.bodyKind = "hashedrekord" }},
-		{name: "body_kind_mismatch_message_bundle", in: func(in *input) { in.bodyKind = "dsse" }},
-		{name: "body_version_002", in: func(in *input) { in.bodyVersion = "0.0.2" }},
+		{name: "body_kind_mismatch_message_bundle", in: func(in *input) { in.bodyKind = "dsse" }}, {name: "body_version_002", in: func(in *input) { in.bodyVersion = "0.0.2" }},
 		{name: "body_two_signatures", dsse: true, in: func(in *input) { in.bodySignatures = 2 }},
 		{name: "kindversion_intoto", post: func(b *bundle) { entry(b).KindVersion.Kind = "intoto" }},
 		{name: "two_entries_one_bad", post: func(b *bundle) {
@@ -425,12 +404,10 @@ func TestVerify(t *testing.T) {
 			}
 		}},
 		// JSON and parser
-		{name: "mediatype_unknown", post: func(b *bundle) { b.MediaType = "application/json" }},
-		{name: "mediatype_missing", post: func(b *bundle) { b.MediaType = "" }},
+		{name: "mediatype_unknown", post: func(b *bundle) { b.MediaType = "application/json" }}, {name: "mediatype_missing", post: func(b *bundle) { b.MediaType = "" }},
 		{name: "bundle_oversize", text: func(b []byte) []byte { return append(b, bytes.Repeat([]byte(" "), maxBundle)...) }},
 		{name: "json_deep_nesting", text: func([]byte) []byte { return []byte(strings.Repeat("[", 10000) + strings.Repeat("]", 10000)) }},
-		{name: "trailing_bytes", text: func(b []byte) []byte { return append(b, 'x') }},
-		{name: "empty_input", text: func([]byte) []byte { return nil }},
+		{name: "trailing_bytes", text: func(b []byte) []byte { return append(b, 'x') }}, {name: "empty_input", text: func([]byte) []byte { return nil }},
 		{name: "empty_object", text: func([]byte) []byte { return []byte("{}") }},
 		{name: "json_null", text: func([]byte) []byte { return []byte("null") }},
 		{name: "json_array", text: func([]byte) []byte { return []byte("[]") }},

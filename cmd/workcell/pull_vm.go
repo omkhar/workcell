@@ -283,16 +283,18 @@ func write(root int, m *manifest, data source) error {
 	return nil
 }
 
-// isGit reports whether name, in the directory open as dir, is the .git of dir or of a directory above it, however name is spelled (C44: HFS+ ignores some code points), or the directory that one of them names (C91): by device and inode, read in this put and never remembered. It adds dir's own to known first: .git itself and what it names, a link followed by the kernel or a gitfile's "gitdir: " path resolved from dir as git reads it. Only a regular file is opened, through no link, for as many bytes as a path can hold; a .git that is absent, or names nothing that exists, adds itself or nothing.
+// isGit reports whether name, in the directory open as dir, is the .git of dir or of a directory above it, however name is spelled (C44: HFS+ ignores some code points), or the directory that one of them names (C91): by device and inode, read in this put and never remembered. It adds dir's own to known first: .git itself and what it names, a link followed by the kernel or a gitfile's "gitdir: " path resolved from dir as git reads it. Only a regular file is opened, through no link, and read, if what was opened is still one, for as many bytes as a path can hold; a .git that is absent, or names nothing that exists, adds itself or nothing.
 func isGit(dir int, name string, known *[]unix.Stat_t) bool {
-	var git, named, st unix.Stat_t
+	var git, named, opened, st unix.Stat_t
 	path, there := ".git", unix.Fstatat(dir, ".git", &git, unix.AT_SYMLINK_NOFOLLOW) == nil
 	if there && uint32(git.Mode)&unix.S_IFMT == unix.S_IFREG {
 		if fd, err := fileBeneath(dir, ".git"); err == nil {
 			f := os.NewFile(uintptr(fd), ".git")
-			b, _ := io.ReadAll(io.LimitReader(f, unix.PathMax+16))
+			if unix.Fstat(fd, &opened) == nil && uint32(opened.Mode)&unix.S_IFMT == unix.S_IFREG { // what took the name since the fstatat and is not a regular file is never read: a FIFO with a silent writer would park the read (I12, C98)
+				b, _ := io.ReadAll(io.LimitReader(f, unix.PathMax+16))
+				path, _ = strings.CutPrefix(strings.TrimRight(string(b), "\r\n"), "gitdir: ") // without the prefix the whole text is taken: looser than git, so it refuses more
+			}
 			f.Close()
-			path, _ = strings.CutPrefix(strings.TrimRight(string(b), "\r\n"), "gitdir: ") // without the prefix the whole text is taken: looser than git, so it refuses more
 		}
 	}
 	if there {

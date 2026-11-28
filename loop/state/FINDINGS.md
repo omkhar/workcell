@@ -12922,3 +12922,32 @@ After S-1013: sweep 4 stands at eight mediums (C87, C88, C90, C91, C92 and C93, 
 proposed; C98, open, S-F83) and three lows (C94, C95 and C96, all fixed), with C97 recorded at low,
 unconfirmed and parked. So by S8 the verdict S-1017 stops the loop after the sweep. escape/_pending/ holds
 S-F76's test alone. The next candidate number is C99 and the next fix unit S-F84.
+
+C98 FIXED by S-F83, commit 131f6fc (PR #385), in the shape its unit line chose. isGit in
+cmd/workcell/pull_vm.go fstats the descriptor that fileBeneath opened and reads the gitfile only when that
+descriptor is a regular file, the guard that sameBytes has had since S-F73; what took the name after the
+fstatat and is not regular is closed unread, path stays `.git`, and known gains what an unreadable `.git`
+adds, so the verb refuses more and never less. No message changes. Against main: pull_vm.go two lines more,
+paid by NewTree in internal/rootfs/tree.go written on one line; the 70 lines of cmd/workcell/c98_test.go,
+re-created from this record with no byte changed (sha256 as above, checked by the redteam, the orchestrator,
+the builder and the reviewer), paid by joined rows in internal/policy/policy_test.go (47) and
+internal/sigstore/sigstore_test.go (23), the same token stream on both sides, comments included. The test:
+on main its arm `exchanged` fails, the write still parked after 5 s, and its control arm passes, plain and
+under -race, by the redteam, the builder and the reviewer (who put main's pull_vm.go under the test by
+overlay); on 131f6fc both arms pass, plain and under -race, by the builder and the reviewer. What the unit
+line asked of the reviewer, answered by probes that were run and not kept (S1 and the budget, one test per
+fix by T6): the exchange by four plain renames, which is all the file service gives a guest, parks main
+beyond 5 s and returns on the fix in about 1 s; the same at a nested `.git` while the walk goes down parks
+main and returns on the fix; the isGit after createBeneath is reached by every top-level entry of those
+probes and returns. `workcell diff` never reached this read: diff goes through compare and sameBytes, which
+never call isGit, and the reviewer's probe of compare under the same exchange returns on main and on the
+fix alike. So the words `or workcell diff` in C98's record above and in the unit line were wider than the
+code, and the finding was `workcell pull` alone. No check-to-use gap is left at the site: the fstat and the
+read are of one descriptor. Not shown: no VM and no real session ran in the cloud session, the built binary
+did not run, and macOS only by the hosted gate-macos, where pull_vm.go is the same file. pull_vm.go is not
+ported, so there is no `also in v1 main` line.
+
+After S-F83: sweep 4 stands at eight mediums (C87, C88, C90, C91, C92, C93 and C98, fixed; C89, open with
+ADR-007 proposed) and three lows (C94, C95 and C96, all fixed), with C97 recorded at low, unconfirmed and
+parked. So by S8 the verdict S-1017 stops the loop after the sweep. escape/_pending/ holds S-F76's test
+alone. The next candidate number is C99 and the next fix unit S-F84.
