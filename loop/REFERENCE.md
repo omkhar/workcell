@@ -446,7 +446,7 @@ later comes your decision at H-103, which opens the longest stretch: about forty
    cd ~/work && ANTHROPIC_DEFAULT_FABLE_MODEL=claude-mythos-5-1 claude --model fable
    ```
 
-6. **Sweep again** until a whole sweep confirms nothing at medium or above. After three sweeps the loop halts and
+6. **Sweep again** until a whole sweep confirms nothing at high or critical. After three sweeps the loop halts and
    hands you a design question. You may then allow one further sweep at a time, by a signed change (SPEC S8).
 7. **Report** in `docs/security-review.md`. You read it and sign (H-1019).
 

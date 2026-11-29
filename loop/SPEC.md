@@ -43,6 +43,7 @@ Out of scope, and findings against them are parked, not fixed:
 - Compromise of an allowlisted provider's own service.
 - What a human later does with code they pulled out of a session.
 - What the program of a `cmd:` secret source reads through its arguments. The operator names nothing under the working directory there (ADR-006).
+- What an allowlisted provider sends back to the holder of a bound credential: an echo of the value, or a credential it issues or rotates for that holder. The operator binds a credential of the least scope and narrows `path` away from endpoints that issue one (ADR-007).
 
 ## 3. Invariants
 
@@ -223,7 +224,7 @@ Phase 10 runs once every unit and gate above it in `loop/state/PLAN.md` is `[x]`
 | S5 | R1 (one round) and R4 (five findings) are suspended for the `audit` flow. R2, R3 and R5 still hold. |
 | S6 | Severity. Critical or high: an in-scope attacker breaks an invariant. Medium: the same, but only with an extra precondition the attacker does not control. Low: hardening with no demonstrated break. |
 | S7 | Every critical, high and medium finding is fixed before cutover. Low findings are listed in the report. |
-| S8 | A sweep is one pass over every surface. Sweeps repeat until a whole sweep confirms nothing at medium or above, up to three sweeps. If the third sweep still confirms something at medium or above, the loop stops: that is a design problem for the maintainer, not another patch. After such a stop the maintainer may allow one further sweep at a time, by a signed change that names the new design. The same condition holds for that sweep, and if it fails the loop stops again. |
+| S8 | A sweep is one pass over every surface. Sweeps repeat until a whole sweep confirms nothing at high or critical, up to three sweeps. If the third sweep still confirms something at high or critical, the loop stops: that is a design problem for the maintainer, not another patch. After such a stop the maintainer may allow one further sweep at a time, by a signed change that names the new design. The same condition holds for that sweep, and if it fails the loop stops again. A confirmed medium calls no further sweep: S7 has it fixed. |
 | S9 | Each audit covers every lens: parsing and resources; logic and state; concurrency and check-to-use gaps; cryptography and identity; failure modes; downgrade, rollback and replay; interaction between surfaces. |
 | S10 | Independent tools run as well: the Claude Security plugin at `high`, twice; `govulncheck`; one pass of `zizmor` and `actionlint` over the workflows; and four hours of fuzzing per target. Targets in packages ported from v1 are fuzzed on the Mac, in the second account, not in hosted CI (S14). All output is triaged under S4 like any other candidate. |
 | S11 | If a model declines, or a safeguard re-runs a request on another model, log it and continue. Never rephrase a request to get around a refusal. |
