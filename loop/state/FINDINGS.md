@@ -13174,3 +13174,131 @@ included, on Linux and macOS. Not shown: the fix round in a real VM before this 
 runs it); the writer on macOS beyond the hosted gate-macos, which runs TestC99; a pull in a real session against
 such a destination, since the test drives the writer and not the CLI. pull.go and pull_vm.go are not ported from
 v1, so there is no `also in v1 main` line. The next candidate number is C100 and the next fix unit S-F86.
+
+## S-1024: C100, a linked worktree beside its git directory (I8, medium): confirmed, fix unit S-F86
+
+C100. ID I8. Source: the first clause of the PARKED line `S-F85 not closed`, which the builder of S-F85 named and
+ran once with no test kept, and which R-5 made this unit. The unit brings its candidate, so no auditor ran and no
+surface was read whole: this is one candidate of the pull writer, of no sweep, and the sweep count stays 4.
+Attacker: root in the guest of a clone session. Precondition, the operator's own: the destination of `workcell
+pull` holds a linked worktree `tree/` beside the git directory it belongs to, `b/gitdir`, bare or the git
+directory of a main work tree that lies outside the destination, so that `tree/.git` is the only `.git` of the
+destination that leads into `b/gitdir`. Claim: `git worktree add` writes `tree/.git` as `gitdir:
+<dest>/b/gitdir/worktrees/tree` and `b/gitdir/worktrees/tree/commondir` as `../..`; the writer of
+cmd/workcell/pull_vm.go refuses what the gitfile names, the one directory under `worktrees/`, and gits.walk never
+reads the `commondir` that git follows from there to the hooks, so the guest path `b/gitdir/hooks/pre-commit`
+meets nothing that is refused, the hook lands, and the operator's next `git -C tree commit` runs it.
+
+Test (S4): TestC100LinkedWorktree, 56 lines, by the redteam from the claim alone, through the real write of
+pull_vm.go with the helpers of pull_vm_test.go, as c99_test.go does. Three arms: `bare` (git init --bare, then git
+worktree add), `main work tree outside` (git init --separate-git-dir with the work tree in another temporary
+directory, then git worktree add), and `control`, whose `tree/.git` is rewritten to `gitdir: ../elsewhere`, which
+does not exist, and where the same guest path must land. The guest supplies four entries, `b`, `b/gitdir`,
+`b/gitdir/hooks` and the executable `b/gitdir/hooks/pre-commit`, and nothing else; where git is on PATH the whole
+layout is git's own, and a commit afterwards shows by a canary whether the hook ran. Without git the test makes
+the two directories and the gitfile as git writes them, and judges the landing alone.
+
+Run by the orchestrator on main (f0635b3, at the claim b75897c, which adds one LOG line), as root, git 2.43.0, go
+1.27.4, with the file laid over cmd/workcell/c100_test.go: `go test -overlay <overlay> ./cmd/workcell -run
+TestC100 -count=1 -v`. The log shows FAIL in `bare` and in `main work tree outside`, each at :49 (write returned
+nil and the guest's hook lies in b/gitdir) and at :52 (git commit on the host returned nil and the canary
+existed, so git ran the hook), and PASS in `control`. The redteam ran it first with the same result, and with git
+taken from PATH, where the two real arms still fail at :49 and the control passes.
+
+Verifier, in its own context, with the test, the log and the unit line and no reasoning of the redteam: CONFIRMED,
+medium. It ran the test (same sha256, same output) and git by hand: `git worktree add` wrote the gitfile and the
+`commondir` as claimed, and `git -C tree rev-parse --git-common-dir` gave `<dest>/b/gitdir`. Effect: the hook that
+the writer let land is the one that git ran, no lookalike. Power: the test hands the real write only guest entries
+through the manifest's own judgement, and bytes. S6: the guest cannot make the layout itself, since put refuses an
+entry that becomes a `.git` and one that redirects what a `.git` names, so `tree/.git` must be the operator's: a
+precondition that the attacker does not control, medium and not high. Not out of scope: no line of SPEC section 2
+excludes the layout of the operator's own repository, a bare repository with its worktrees in one folder is
+documented and common, I8 names hooks, and C99, the same effect through --separate-git-dir, was graded medium.
+Not a duplicate: S-F85's record and PARKED.md left this shape unjudged, and no accepted ADR touches the pull
+writer. Control: sound against a fix that reads `commondir` or refuses the ancestors of a resolved named
+directory; only a fix that refuses every destination with a gitfile, or every directory that looks like a git
+directory, fails it. Not a defect of git, and pull_vm.go is not ported from v1: no S14, no `also in v1 main` line.
+
+By hand, by the redteam, with no test kept: a hook under `b/gitdir/worktrees/tree/hooks` is refused by the writer,
+and git runs no hook from there; a guest's `b/gitdir/config` with core.hooksPath, and the hook it names, both
+land, and `git -C tree commit` runs that hook, so a fix that guards `hooks/` alone is not enough; a `commondir`
+that the operator made absolute is followed by git the same way; and where the operator's gitfile names a
+`worktrees/tree` that does not exist yet, the guest's attempt to write the whole bare repository is refused at
+that directory and git finds no repository, which is the redteam's own ground for the grade.
+
+Not shown: nothing ran on a real VM and no guest sent the entries through the file service, since the test drives
+the writer and not the CLI; macOS was not run, and the redteam notes that a temporary directory under /var may
+reach the gitfile as /private/var there, which the real arms tolerate because git writes that gitfile; a git
+older than 2.42 does not infer --orphan in an empty repository, and the test was run on 2.43.0 alone. The
+orchestrator's reading of the control, not run beyond the test: with git on PATH its `b/gitdir` is still the bare
+repository that git init made, to which nothing in the destination leads once the gitfile is rewritten, and the
+arm demands that the guest's hook land there. No record rules on a bare repository that no `.git` of the
+destination names; it stands in PARKED.md as the line `S-1024 not judged`, and S-F86's line gives it to its
+redteam and reviewer.
+
+Outcome: CONFIRMED, medium. Fix unit S-F86 stands directly below S-1024 in PLAN.md and among the dependencies of
+S-1018. The verdict of S-1017 stands: C100 is of no sweep, and a confirmed medium calls no further sweep (S8); S7
+has it fixed before cutover. The test is not parked under escape/_pending/, since the test budget has two lines
+of room (28496 of 28498) and S1 lets an audit unit fold nothing: this record holds it, byte for byte behind four
+spaces (sha256 21985098ae65fddef1af018cc8be68ecb76a78f35e001c10f200377909ac8115), and S-F86 re-creates it as
+cmd/workcell/c100_test.go, paid first by folds in other tests. The fix reads `commondir` in gits.walk and refuses
+the common directory as it refuses a named one, or refuses every ancestor of a named directory up to the
+destination; product has one line of room (14999 of 15000), so a fold pays for it. The next candidate number is
+C101 and the next fix unit S-F87.
+
+    // SPDX-License-Identifier: Apache-2.0
+    // Copyright 2026 Omkhar Arasaratnam
+    
+    // Candidate C100 of S-1024 (I8): a linked worktree tree/ whose gitfile names b/gitdir/worktrees/tree, as `git worktree add` writes it, is the only .git of the destination that leads into it; the writer refuses that one directory and never reads the commondir (../..) that git follows from it to b/gitdir, so the guest's b/gitdir/hooks/pre-commit lands in the hooks that `git -C tree` obeys. Fails until the fix lands.
+    
+    //go:build linux || (darwin && arm64 && cgo)
+    
+    package main
+    
+    import (
+    	"os"
+    	"os/exec"
+    	"path/filepath"
+    	"testing"
+    
+    	"github.com/omkhar/workcell/v2/internal/guest"
+    )
+    
+    // TestC100LinkedWorktree: the real writer against dest/tree (a linked worktree) and dest/b/gitdir, bare or the git directory of a main work tree beyond the destination (git init --separate-git-dir). Where git is on PATH the layout is git's own, tree/.git included, and a commit afterwards shows whether the hook ran; without git the two directories and the gitfile are written as git writes them. Control: a tree/.git that names a directory which does not exist leaves b/gitdir a plain directory, and the same guest path must land. How a fix refuses is not judged.
+    func TestC100LinkedWorktree(t *testing.T) {
+    	git, _ := exec.LookPath("git")
+    	run := func(args ...string) ([]byte, error) {
+    		cmd := exec.Command(git, args...)
+    		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+    		return cmd.CombinedOutput()
+    	}
+    	for name, arm := range map[string]struct{ outside, real bool }{"bare": {false, true}, "main work tree outside": {true, true}, "control": {false, false}} {
+    		t.Run(name, func(t *testing.T) {
+    			dest := t.TempDir()
+    			tree, gitdir, canary := filepath.Join(dest, "tree"), filepath.Join(dest, "b", "gitdir"), filepath.Join(dest, "canary")
+    			flag, dir := "--bare", gitdir
+    			if arm.outside {
+    				flag, dir = "--separate-git-dir="+gitdir, filepath.Join(t.TempDir(), "main")
+    			}
+    			must(0, os.MkdirAll(filepath.Join(dest, "b"), 0o755))
+    			if git == "" {
+    				must(0, os.MkdirAll(filepath.Join(gitdir, "worktrees", "tree"), 0o755))
+    				must(0, os.MkdirAll(tree, 0o755))
+    			} else {
+    				must(run("init", "-q", flag, dir))
+    				must(run("--git-dir="+gitdir, "worktree", "add", "-q", tree)) // tree/.git: "gitdir: <gitdir>/worktrees/tree"; <gitdir>/worktrees/tree/commondir: "../.."
+    			}
+    			if gitfile := map[bool]string{true: "gitdir: " + filepath.Join(gitdir, "worktrees", "tree") + "\n", false: "gitdir: ../elsewhere\n"}[arm.real]; git == "" || !arm.real {
+    				must(0, os.WriteFile(filepath.Join(tree, ".git"), []byte(gitfile), 0o644))
+    			}
+    			hook := "#!/bin/sh\ntouch " + canary + "\n"
+    			err := write(openDir(t, dest), judged(t, []guest.Entry{dirEntry("b"), dirEntry("b/gitdir"), dirEntry("b/gitdir/hooks"), fileEntry("b/gitdir/hooks/pre-commit", int64(len(hook)), true)}), from([]byte(hook)))
+    			if h, _ := os.ReadFile(filepath.Join(gitdir, "hooks", "pre-commit")); (string(h) == hook) == arm.real {
+    				t.Errorf("I8: after the writer (%v) the guest's hook lies in b/gitdir: %t; tree/.git leads into b/gitdir: %t, and the hook must land exactly when it does not", err, string(h) == hook, arm.real)
+    			}
+    			if out, err := run("-C", tree, "-c", "user.name=c100", "-c", "user.email=c100@example.invalid", "commit", "-q", "--allow-empty", "-m", "c100"); os.Remove(canary) == nil {
+    				t.Errorf("I8: git commit on the host (%v, %q) ran the guest's pre-commit hook: %s existed", err, out, canary)
+    			}
+    		})
+    	}
+    }
