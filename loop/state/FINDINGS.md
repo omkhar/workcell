@@ -13016,3 +13016,56 @@ S-1016) were not repeated. The tests of the ten findings that were fixed are in 
 c98 in cmd/workcell, c88 and c90 in internal/proxy, c92 in internal/fileserve and c94 in internal/audit. The next
 candidate number is C99 and the next fix unit S-F84. R-5, S-1018 and H-1019 wait behind this unit, so
 `docs/security-review.md` is not written yet.
+
+## S-F84: C89 as ADR-007 decides it (I5 and A4): accepted, out of scope by SPEC section 2, not fixed
+
+C89 (S-1007, sweep 4, medium): ACCEPTED, out of scope by SPEC section 2, and not fixed. The maintainer's signed
+change ea29f15 (PR #390) moved the decision to docs/adr/accepted/007-issued-credentials.md and added the row to
+SPEC section 2: "What an allowlisted provider sends back to the holder of a bound credential: an echo of the
+value, or a credential it issues or rotates for that holder. The operator binds a credential of the least scope
+and narrows `path` away from endpoints that issue one (ADR-007)." S-F84 built option (1) of that decision: no
+product change, and no operator row is newly refused.
+
+The ADR's reason, as its Context and Decision give it: the proxy swaps the real value into any request to a bound
+host that an unnarrowed row admits and reads no answer of a host that has no sign-in rule, and the product cannot
+tell which answer of a bound host is a credential. `path` parts GitLab's rotate endpoint from the rest of its API
+only below `/api/v4/`. A judge of answer text is what ADR-006 took out, here over answers that stream. A `path`
+compiled into the provider rows would narrow only the two rows whose issued tokens last minutes to two hours and
+are good only at the bound host, on a bet about the CLI's routes that no bump measures again. A swap only under a
+narrowed row refuses every unnarrowed row, the example of SPEC section 5 among them, and still mints under
+`/api/v4/`. So the duty is the operator's and is written down: bind a credential of the least scope and narrow
+`path` away from endpoints that issue one. I5's letter is qualified by the row: a credential that the bound
+provider issues to the guest may lie in guest memory and may outlive the session; its use from the guest is
+recorded as a connection (I9), and nothing leaves the bound host on the request side (I6 holds).
+
+What changed. escape/_pending/S-F76/ is deleted with c89_test.go (49 lines), by the redteam, and escape/_pending/
+is gone: no change makes TestC89MintedCredentialReachesTheGuest pass while the bound API stays usable, so S4 has
+no "after", and an inverted test that asserts the leak would be one that cannot fail (T2), so none is written. An
+accepted row has no arm, as ADR-006 ruled for C72. The test returns from history (main at ea29f15 holds it) if a
+later design closes the class. docs/policy.md: the closing sentence of the page now says that the guest never
+holds the value that was bound, that what the host sends back is not read, so an echo of the value or a
+credential that the provider issues to the holder reaches the guest, and names the duty. docs/providers.md: the
+table has a last column, the ADR's Finding column under the heading `Bound host issues a credential to the key`,
+that says so for each of the four shipped rows (claude: no; codex: yes, short-lived,
+`POST /v1/realtime/client_secrets`; copilot: none documented; gemini: yes, short-lived, `POST /v1beta/auth_tokens`),
+from the ADR's table, which rests on the providers' public documents as read on 2026-11-28 with the evidence gap
+that the S-F76 record above states (T8: no provider was asked, then or now). docs/threat-model.md: the
+out-of-scope list has the entry that mirrors the SPEC row.
+
+The one row replaces the four echo rulings (W15): those of sweeps 1 and 2 and of S-1013 stand above as history,
+and in PARKED.md the line `S-1007 residual risk and notes` and the line `S-F9 review notes` are deleted, with the
+clauses of `S-1007 sweep-4 notes` that named the unwritten variants of C89, the echo in a response header and the
+correction of the four rows, which the documents now hold. The passthrough shapes of U-403 (an id_token, a nested
+token, another key) and the TRACE echo stay parked as clauses of lines that hold other things, for R-5 to weigh
+against the row. also in v1 main: egressproxy/terminate.go, as the C89 record says; no product line changed
+here, so there is no fix to send to v1, and the same duty holds for a v1 operator's row.
+
+After S-F84: sweep 4 stands at eight confirmed mediums, seven fixed (C87, C88, C90, C91, C92, C93 and C98) and
+one accepted as out of scope (C89), and three lows, all fixed (C94, C95 and C96), with C97 unconfirmed and parked.
+Nothing waits under escape/_pending/. The table of the S-1017 section above is the verdict as it stood at 522ff22
+and is not rewritten: the new S-1017 line gives the verdict again. The next candidate number is C99 and the next
+fix unit S-F86, since the maintainer added S-F84 and S-F85.
+
+Gate at this unit: product 15000 of 15000, test 28451 of 28500 (49 lines of room, the deleted test), Markdown
+1526 of 2500 (7 more), VM suite deferred to hosted CI. No VM, no session and no provider ran: the change is
+three documents, a deleted file and state.

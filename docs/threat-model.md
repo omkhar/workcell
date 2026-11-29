@@ -28,6 +28,9 @@ Workcell assumes all of these at once:
 - Hypervisor or CPU zero-days. The only mitigation is a minimal device model.
 - Compromise of an allowlisted provider's own service.
 - What a human later does with code they pulled out of a session.
+- What an allowlisted provider sends back to the holder of a bound credential: an echo of the value, or a credential it
+  issues or rotates for that holder. The operator binds a credential of the least scope and narrows `path` away from
+  endpoints that issue one (ADR-007).
 
 A finding against one of these is parked, not fixed. Workcell's controls stand between the guest and the host, so
 they cannot stop an attacker who already holds the host, the CPU or an allowed service.

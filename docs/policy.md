@@ -131,4 +131,6 @@ A `signin:HOST/PATH` source is a sign-in flow, which this page does not cover.
 The guest holds a placeholder: `wcph-` and 32 hex digits, in the variable named by `env`. When the guest
 sends it to the bound host, in the bound header, the proxy swaps in the real value on the way out. The swap
 happens only on a connection the proxy terminates (I6). A placeholder sent to another host, or in another
-header, is not swapped (I5, A4). The guest never holds the value.
+header, is not swapped (I5, A4). The guest never holds the value you bound. What the host sends back is not read,
+so an echo of the value, or a credential the provider issues to the holder of the one you bound, reaches the guest:
+bind a credential of the least scope, and narrow `path` away from endpoints that issue one ([providers](providers.md)).
