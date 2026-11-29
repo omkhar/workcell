@@ -13017,6 +13017,52 @@ c98 in cmd/workcell, c88 and c90 in internal/proxy, c92 in internal/fileserve an
 candidate number is C99 and the next fix unit S-F84. R-5, S-1018 and H-1019 wait behind this unit, so
 `docs/security-review.md` is not written yet.
 
+The verdict given again, at main b32acbd, under S8 as the maintainer's signed change ea29f15 (PR #390) of 2026-11-29
+wrote it: the sweeps end when a whole sweep confirms nothing at high or critical, and a confirmed medium calls no
+further sweep, since S7 has it fixed. Sweep 4 confirmed nothing at high or critical, so the verdict now PASSES. The
+sweeps end at sweep 4, the sweep count above stays 4, no audit unit is reset and no fifth sweep is called. What
+stands above this paragraph is the verdict as it stood at 522ff22 and is not rewritten.
+
+The place of each confirmed medium of sweep 4, eight of eight:
+
+| finding | surface | ID | place | by | regression test |
+|---------|---------|----|-------|----|-----------------|
+| C87 | S-1002 | I12 with R6 | fixed | S-F73 | cmd/workcell/c87_test.go |
+| C88 | S-1005 | I5 | fixed | S-F74 | internal/proxy/c88_test.go |
+| C89 | S-1007 | I5 and A4 | accepted, out of scope by SPEC section 2 | ADR-007, built by S-F84 | none, as its record says |
+| C90 | S-1007 | I5 | fixed | S-F75 | internal/proxy/c90_test.go |
+| C91 | S-1008 | I8 | fixed | S-F77 | cmd/workcell/c91_test.go |
+| C92 | S-1008 | I10 | fixed | S-F78 | internal/fileserve/c92_test.go |
+| C93 | S-1009 | I8 with I5 | fixed | S-F79 | cmd/workcell/c93_test.go |
+| C98 | S-1013 | I12 with R6 | fixed | S-F83 | cmd/workcell/c98_test.go |
+
+Seven are fixed and one is accepted by ADR-007, which lies in docs/adr/accepted/ since ea29f15. None of the eight is
+accepted by ADR-006: its table rules on findings of sweeps 1 to 3 (C10 to C85) and names no row of sweep 4. The three
+lows of the sweep are fixed all the same: C94 (S-F80, internal/audit/c94_test.go), C95 (S-F81) and C96 (S-F82), both
+with their tests in cmd/workcell. C97 stays a low that no verifier confirmed, parked. Every `S-F` line of `PLAN.md`
+is `[x]`, 85 of 85, and nothing waits under `escape/_pending/`, which is gone. So the accept line of S-1017 holds.
+
+Outside the count of the sweep, and said here because the verdict must not hide it:
+
+- C99 (I8, medium) is a row of no sweep: no auditor and no verifier ruled on it. It came from the parked line
+  `S-F77 not closed`, the redteam's test failed on main, and S-F85 fixed it; cmd/workcell/c99_test.go is in the suite.
+- NEITHER fixed nor accepted: the first clause of the PARKED line `S-F85 not closed`, a worktree whose gitfile is the
+  only `.git` of the destination that leads to a git directory inside it. The writer does not read the `commondir`
+  that git follows from there, so a guest's hook lands in the common directory (I8, guest root of a clone session,
+  the operator's own layout, so medium at most by S6 if it holds). The builder of S-F85 ran it once with a throwaway
+  test; no test is kept, and no reviewer and no verifier judged it. Under S4 it is therefore not a confirmed finding,
+  and this verdict does not count it as a medium: that is the one reading on which the verdict passes, and the
+  maintainer may overturn it by setting S-1017 back. No decision in docs/adr/accepted/ covers the shape. It must not
+  be lost: R-5 weighs the line next and can turn it into a unit (the next free one is S-F86), and S-1018 names
+  whatever then remains as residual risk, before H-1019.
+- Also open in `PARKED.md`, none acted on (R3) and none confirmed: the cost of a gitfile that names nothing (I10,
+  the second clause of the same line), the three shapes that S-F85's own line left out (a `.git` above the
+  destination, core.hooksPath on the host, and --mount), `S-F71 not closed`, and C97.
+
+Run again for this verdict, on b32acbd as root in the cloud session: the eleven regression tests of C87, C88, C90 to
+C96, C98 and C99 pass, none skipped. S-1014 and S-1016 were not run again, as in sweeps 2 and 3. The next candidate
+number is C100 and the next fix unit S-F86. R-5 and S-1018 are now free to run, then H-1019.
+
 ## S-F84: C89 as ADR-007 decides it (I5 and A4): accepted, out of scope by SPEC section 2, not fixed
 
 C89 (S-1007, sweep 4, medium): ACCEPTED, out of scope by SPEC section 2, and not fixed. The maintainer's signed
