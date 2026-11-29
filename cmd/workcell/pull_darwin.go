@@ -7,9 +7,7 @@ package main
 
 import "golang.org/x/sys/unix"
 
-// The three opens of a path the guest chose, beneath a directory the host holds open (R6):
-// relative to the descriptor, and O_NOFOLLOW_ANY refuses a symlink in any component. The
-// manifest admits no absolute path and no ".." (checkPath), so the path stays beneath.
+// The three opens of a path the guest chose, beneath a directory the host holds open (R6): relative to the descriptor, and O_NOFOLLOW_ANY refuses a symlink in any component. The manifest admits no absolute path and no ".." (checkPath), so the path stays beneath.
 
 // dirBeneath opens the directory rel beneath root, or root itself for ".".
 func dirBeneath(root int, rel string) (int, error) {

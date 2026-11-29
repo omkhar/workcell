@@ -13302,3 +13302,48 @@ C101 and the next fix unit S-F87.
     		})
     	}
     }
+
+## S-F86: C100, a linked worktree beside its git directory (I8, medium): fixed
+
+C100 is fixed with commit cab55df, PR #396. The record of the finding, with the verifier's ruling, is the section
+`## S-1024` above; this section is what S-1018 links to.
+
+Test (S4, T6): cmd/workcell/c100_test.go, TestC100LinkedWorktree, 60 lines. Commit 4b2d3e3 holds the 56 lines of
+the record, made again byte for byte (sha256 21985098ae65fddef1af018cc8be68ecb76a78f35e001c10f200377909ac8115,
+checked by the redteam, the orchestrator and the reviewer). Commit 70508b1 holds four lines more, the redteam's,
+written before any fix (sha256 06fec044516a2ae85b48f98edcb43a9ae0a127c9e0157300d7e337fca72d684d): without git
+on PATH the layout now has the `commondir` file that `git worktree add` writes, so the verdict is the same on a
+host with no git; and the guest also sends `b/gitdir/config` with core.hooksPath and the hook it points at, ahead
+of `b/gitdir/hooks/pre-commit`, with a check that the config did not land, so a fix that guards `hooks/` alone
+fails. On main the test fails in the arms `bare` and `main work tree outside` at lines 50, 53 and 56 (the hook
+and the config lie in b/gitdir and the commit ran the hook, by the canary; lines 50 and 53 alone with git off
+PATH) and passes in its control, run by the redteam and again by the reviewer in a work tree of main. On the fix
+all three arms pass, plain, under -race and with git off PATH.
+
+Fix: cmd/workcell/pull_vm.go. After gits.walk has read every `.git` of the destination, write reads the
+`commondir` of each directory that a gitfile or a `.git` link names (the new helper text: the last name opened
+through no link and with no wait on a FIFO, read only if what was opened is a regular file, for as many bytes as a
+path can hold, the precautions of the gitfile read of C98, which walk now takes from the same helper). The path it
+holds, absolute as it is or relative from the named directory, joins gits.paths, so the common directory is
+refused whole as a named one is, its `config` and `info/attributes` with its hooks, and a common directory that
+names nothing yet is caught by changed once an entry makes it. One level is read, as git reads one. Product stays
+at 14999 of 15000 and test is 28489 of 28498: the fix and the 60 test lines are paid by folds with no case, row
+or assertion lost (shown in pull.go, joined comments in pull_vm.go, pull_darwin.go and internal/guest/walk.go, a
+`must` helper in three test files of internal/rootfs, and c98_test.go).
+
+Shown beyond the test, by throwaway runs through the real write that are not kept: the redteam on main, that an
+absolute `commondir`, a `commondir` read from a directory not under `worktrees/`, a `commondir` that names
+nothing yet, core.fsmonitor in the common config and a filter by `info/attributes` are each obeyed by git 2.43;
+the builder and the reviewer on the fix, that each of those is refused at `b/gitdir` with nothing landed, as are
+a relative gitfile, a `commondir` with CRLF, a worktree git directory outside the destination whose `commondir`
+names `<dest>/b/gitdir`, a `.git` link to a worktree git directory, and two worktrees of one bare repository; and
+that a FIFO as `commondir` does not park the pull. Cost (I10), the reviewer's timing at 8000 gitfiles and 8000
+entries, fix against main: each gitfile with its own `commondir` 1.65 s against 1.64 s; all naming one directory
+1.43 s against 1.18 s; all naming nothing 41.1 s against 40.6 s, the cost that S-F85 left in PARKED.md.
+
+Review: one round, verdict accept, no finding under R2 and no fix round. Not closed, in PARKED.md as the line
+`S-F86 reviewer notes`: a git directory in the destination that no `.git` of the destination leads to, which the
+control arm demands stay writable; a `.git` directory that holds a `commondir` of its own, which no git command
+writes; and a `.git` file that is a mount point. Gate: loop/gate.sh GATE PASS; hosted on cab55df gate (367 s, VM
+suite with the pull and diff rows included), gate-macos (135 s), gate-arm64 (87 s) and guard green. pull_vm.go is
+not ported from v1 and the layouts are git's documented ones: nothing private (S14).

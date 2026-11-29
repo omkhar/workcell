@@ -25,11 +25,9 @@ func hostFile(t *testing.T, dir, name string, size int64) (*HostFile, []byte) {
 		copy(data, "head")
 		copy(data[size-4:], "tail")
 	}
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := must(os.Create(path))
 	defer f.Close()
+	var err error
 	if size <= 1<<20 {
 		_, err = f.Write(data)
 	} else if err = f.Truncate(size); err == nil {
@@ -37,27 +35,18 @@ func hostFile(t *testing.T, dir, name string, size int64) (*HostFile, []byte) {
 			_, err = f.WriteAt(data[size-4:], size-4)
 		}
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(0, err)
 	var st syscall.Stat_t
-	if err := syscall.Stat(path, &st); err != nil {
-		t.Fatal(err)
-	}
+	must(0, syscall.Stat(path, &st))
 	return &HostFile{Path: path, Size: size, Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, data
 }
 
 func imageFile(t *testing.T, tr *Tree, free int64) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "workspace.ext4")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := must(os.Create(path))
 	defer f.Close()
-	if err := tr.WriteExt4File(f, time.Time{}, free); err != nil {
-		t.Fatal(err)
-	}
+	must(0, tr.WriteExt4File(f, time.Time{}, free))
 	return path
 }
 
@@ -77,20 +66,11 @@ func TestWriteExt4File(t *testing.T) {
 			for i, size := range tc.sizes {
 				h, data := hostFile(t, dir, string(rune('a'+i)), size)
 				name := "/" + string(rune('a'+i))
-				if err := mem.Put(name, Node{Kind: File, Mode: 0o644, Data: data}); err != nil {
-					t.Fatal(err)
-				}
-				if err := host.Put(name, Node{Kind: File, Mode: 0o644, Source: h}); err != nil {
-					t.Fatal(err)
-				}
+				must(0, mem.Put(name, Node{Kind: File, Mode: 0o644, Data: data}))
+				must(0, host.Put(name, Node{Kind: File, Mode: 0o644, Source: h}))
 			}
 			want := image(t, mem)
-			path := imageFile(t, host, 0)
-			got, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(got, want) {
+			if got := must(os.ReadFile(imageFile(t, host, 0))); !bytes.Equal(got, want) {
 				t.Errorf("the image from host files differs from the image from memory (%d and %d bytes)", len(got), len(want))
 			}
 		})
@@ -103,9 +83,7 @@ func TestSourceChecks(t *testing.T) {
 	good, _ := hostFile(t, dir, "good", 5000)
 	other, _ := hostFile(t, dir, "other", 5000)
 	link := filepath.Join(dir, "link")
-	if err := os.Symlink(good.Path, link); err != nil {
-		t.Fatal(err)
-	}
+	must(0, os.Symlink(good.Path, link))
 	tests := []struct {
 		name string
 		h    HostFile
@@ -120,13 +98,8 @@ func TestSourceChecks(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tr := NewTree()
-			if err := tr.Put("/f", Node{Kind: File, Mode: 0o644, Source: &tc.h}); err != nil {
-				t.Fatal(err)
-			}
-			f, err := os.Create(filepath.Join(t.TempDir(), "i"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			must(0, tr.Put("/f", Node{Kind: File, Mode: 0o644, Source: &tc.h}))
+			f := must(os.Create(filepath.Join(t.TempDir(), "i")))
 			defer f.Close()
 			if err := tr.WriteExt4File(f, time.Time{}, 0); (err == nil) != tc.ok {
 				t.Errorf("WriteExt4File: %v, want success %v", err, tc.ok)
@@ -154,15 +127,10 @@ func TestFreeSpace(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := hostFile(t, t.TempDir(), "f", tc.size)
 			tr := NewTree()
-			if err := tr.Put("/f", Node{Kind: File, Mode: 0o644, Source: h}); err != nil {
-				t.Fatal(err)
-			}
+			must(0, tr.Put("/f", Node{Kind: File, Mode: 0o644, Source: h}))
 			path := imageFile(t, tr, tc.free)
 			e2fsck(t, path)
-			fi, err := os.Stat(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			fi := must(os.Stat(path))
 			if min := tc.free + tc.size; fi.Size() < min {
 				t.Errorf("image of %d bytes, want at least %d", fi.Size(), min)
 			}
@@ -173,9 +141,7 @@ func TestFreeSpace(t *testing.T) {
 				return
 			}
 			fill := filepath.Join(t.TempDir(), "fill")
-			if err := os.WriteFile(fill, pattern(8<<20), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			must(0, os.WriteFile(fill, pattern(8<<20), 0o600))
 			for _, cmd := range []string{"write " + fill + " fill", "mkdir d", "write " + fill + " d/fill"} {
 				if out, err := exec.Command("debugfs", "-w", "-R", cmd, path).CombinedOutput(); err != nil {
 					t.Fatalf("debugfs %q: %v\n%s", cmd, err, out)

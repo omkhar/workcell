@@ -131,8 +131,7 @@ func fetch(dest string, use func(int, *manifest, source) error) (int, error) {
 	return 0, err
 }
 
-// named is the error for a directory, open as dir (unix.AT_FDCWD for this process's own), that name does not name now. holds and the TMPDIR rule judge the
-// name; a guest that renamed the directory away and put a link under its name in between would have had another directory judged than the one taken (C61).
+// named is the error for a directory, open as dir (unix.AT_FDCWD for this process's own), that name does not name now. holds and the TMPDIR rule judge the name; a guest that renamed the directory away and put a link under its name in between would have had another directory judged than the one taken (C61).
 func named(dir int, name string) error {
 	if opened := id(dir, ".", 0); opened == [2]uint64{} || opened != id(unix.AT_FDCWD, name, 0) { // a name gone for the instant is refused with the rest
 		return fmt.Errorf("%q no longer names the directory it did a moment ago: it was renamed or replaced", name)
@@ -248,10 +247,15 @@ func (p *pulled) end() error {
 	return p.odd(f)
 }
 
-// write puts the tree into the directory open as root, in manifest order, so that each directory is there before what it holds. Every path is the guest's (R6): it is opened beneath root one component at a time, through no symlink (dirBeneath, createBeneath), and no component may be a .git of the destination or what one names (I8). Every .git beneath root is read first (gits), since a gitfile names any directory, beside it as well as below (C91, C99), and what each names is resolved again after every entry, so an entry that makes or redirects one is taken away again. What is there already is kept when both are directories, removed first otherwise and never written through. A directory that is not empty is not removed: that is refused, with the error of unlinkat. What is on the host and not in the tree is left alone, and a directory with no .git before the pull has none after.
+// write puts the tree into the directory open as root, in manifest order, so that each directory is there before what it holds. Every path is the guest's (R6): it is opened beneath root one component at a time, through no symlink (dirBeneath, createBeneath), and no component may be a .git of the destination or what one names (I8). Every .git beneath root is read first (gits), since a gitfile names any directory, beside it as well as below (C91, C99), and so is the commondir of each directory named, since git goes on from a linked worktree's git directory to the common one it names (C100); what each names is resolved again after every entry, so an entry that makes or redirects one is taken away again. What is there already is kept when both are directories, removed first otherwise and never written through. A directory that is not empty is not removed: that is refused, with the error of unlinkat. What is on the host and not in the tree is left alone, and a directory with no .git before the pull has none after.
 func write(root int, m *manifest, data source) error {
 	g := gits{known: map[[2]uint64]bool{}}
 	err := g.walk(root, ".", ".")
+	for _, p := range g.paths { // the common directory each names, absolute as is or relative from the named directory, is named too and may name nothing yet; git reads one commondir, not the common directory's own
+		if c := text(root, p+"/commondir"); c != "" {
+			g.paths = append(g.paths, map[bool]string{true: c, false: p + "/" + c}[c[0] == '/'])
+		}
+	}
 	for _, p := range g.paths {
 		i := id(root, p, 0)
 		g.was, g.known[i] = append(g.was, i), i != [2]uint64{} // the zero identity, of a path that names nothing yet, is never known: a name not there yet has it too
@@ -264,7 +268,7 @@ func write(root int, m *manifest, data source) error {
 	return err
 }
 
-// gits is every .git of the destination, read once before the write (walk): known holds their identities taken without following (C44: HFS+ ignores some code points, so a name is judged by inode) and those of what they name; paths lead from root to what each names, for the kernel to follow as git does, a link's own name or a gitfile's "gitdir: " path from the directory that holds it; was is what each path named before the write, and put refuses what changes it.
+// gits is every .git of the destination, read once before the write (walk): known holds their identities taken without following (C44: HFS+ ignores some code points, so a name is judged by inode) and those of what they name; paths lead from root to what each names, for the kernel to follow as git does, a link's own name or a gitfile's "gitdir: " path from the directory that holds it, and the commondir path of each from the directory it names (C100); was is what each path named before the write, and put refuses what changes it.
 type gits struct {
 	known map[[2]uint64]bool
 	paths []string
@@ -278,7 +282,7 @@ func id(dir int, name string, flags int) [2]uint64 {
 	return [2]uint64{uint64(st.Dev), st.Ino}
 }
 
-// walk takes the .git of the directory name in the one open as parent, and of every directory beneath it, dir being its path from root. Only a regular file is opened, through no link, and read, if what was opened is still one, for as many bytes as a path can hold (I12, C98); without the prefix the whole text is taken, looser than git, so it refuses more.
+// walk takes the .git of the directory name in the one open as parent, and of every directory beneath it, dir being its path from root. Only a regular file is read (text); without the prefix the whole text is taken, looser than git, so it refuses more.
 func (g *gits) walk(parent int, name, dir string) error {
 	fd, err := dirBeneath(parent, name)
 	if err != nil {
@@ -287,21 +291,13 @@ func (g *gits) walk(parent int, name, dir string) error {
 	d := os.NewFile(uintptr(fd), dir)
 	defer d.Close()
 	var git unix.Stat_t // zero, of no kind, where there is no .git
-	if unix.Fstatat(fd, ".git", &git, unix.AT_SYMLINK_NOFOLLOW) == nil {
-		g.known[[2]uint64{uint64(git.Dev), git.Ino}] = true
-	}
+	unix.Fstatat(fd, ".git", &git, unix.AT_SYMLINK_NOFOLLOW)
+	g.known[[2]uint64{uint64(git.Dev), git.Ino}] = git.Ino != 0 // the zero identity, of no .git, is never known
 	if kind := uint32(git.Mode) & unix.S_IFMT; kind == unix.S_IFLNK {
 		g.paths = append(g.paths, dir+"/.git")
 	} else if kind == unix.S_IFREG {
-		if gfd, err := fileBeneath(fd, ".git"); err == nil {
-			f := os.NewFile(uintptr(gfd), ".git")
-			if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() { // what took the name since the fstatat and is not a regular file is never read: a FIFO with a silent writer would park the read
-				b, _ := io.ReadAll(io.LimitReader(f, unix.PathMax+16))
-				if path, _ := strings.CutPrefix(strings.TrimRight(string(b), "\r\n"), "gitdir: "); path != "" { // a gitfile that names nothing names nothing here either
-					g.paths = append(g.paths, map[bool]string{true: path, false: dir + "/" + path}[path[0] == '/'])
-				}
-			}
-			f.Close()
+		if path, _ := strings.CutPrefix(text(fd, ".git"), "gitdir: "); path != "" { // a gitfile that names nothing names nothing here either
+			g.paths = append(g.paths, map[bool]string{true: path, false: dir + "/" + path}[path[0] == '/'])
 		}
 	}
 	entries, err := d.ReadDir(-1)
@@ -311,6 +307,19 @@ func (g *gits) walk(parent int, name, dir string) error {
 		}
 	}
 	return err
+}
+
+// text is what the file at path, from the directory open as dir, holds, less its line ends, or "" where there is none: the way to it is followed as git and id follow it, its last name is opened through no link and with no wait on a FIFO, and it is read, if what was opened is a regular file, for as many bytes as a path can hold (I12, C98).
+func text(dir int, path string) string {
+	var b []byte
+	if fd, err := unix.Openat(dir, path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0); err == nil {
+		f := os.NewFile(uintptr(fd), path)
+		if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() { // a FIFO with a silent writer, or a device, would park the read
+			b, _ = io.ReadAll(io.LimitReader(f, unix.PathMax+16))
+		}
+		f.Close()
+	}
+	return strings.TrimRight(string(b), "\r\n")
 }
 
 // changed reports whether a path that named nothing before the write names something now, and, when all, whether any path names something else. A fresh name cannot bend a way that was whole, since no lookup on it ever asked for that name, and nor can the loss of a regular file, which can only end a way, not lie on it; so all is needed only after a directory or a link was unlinked (I10: the paths that resolved, the many of a tree of submodules, are not read again for every entry).

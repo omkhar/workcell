@@ -15,12 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Walk describes what lies under the directory open as root, which it closes: one Entry
-// per member, in name order, every directory before what it holds. It goes by directory
-// descriptors and reports a symlink as the link it is, never following one; it leaves out
-// sockets, FIFOs and devices, and anything named .git in any case. The init walks the
-// guest's workspace with it and the host walks its own directory with it, so both see a
-// tree by the same rules; it describes, and enforces nothing (A1).
+// Walk describes what lies under the directory open as root, which it closes: one Entry per member, in name order, every directory before what it holds. It goes by directory descriptors and reports a symlink as the link it is, never following one; it leaves out sockets, FIFOs and devices, and anything named .git in any case. The init walks the guest's workspace with it and the host walks its own directory with it, so both see a tree by the same rules; it describes, and enforces nothing (A1).
 func Walk(root int, visit func(Entry) error) error { return walk(root, "", visit) }
 
 func walk(fd int, rel string, visit func(Entry) error) error {

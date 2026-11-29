@@ -24,6 +24,14 @@ func pattern(n int) []byte {
 	return b
 }
 
+// must is the value of a setup step that cannot fail in a working test; a failure panics.
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
 // fullTree holds every entry kind, a file over 48 KiB, a directory over one block and ids over 65535.
 func fullTree(t *testing.T) *Tree {
 	t.Helper()
@@ -44,27 +52,19 @@ func fullTree(t *testing.T) *Tree {
 		{"/dev/fifo", Node{Kind: FIFO, Mode: 0o600}},
 	}
 	for _, p := range puts {
-		if err := tr.Put(p.path, p.n); err != nil {
-			t.Fatal(err)
-		}
+		must(0, tr.Put(p.path, p.n))
 	}
 	for i := range 400 {
-		if err := tr.Put(fmt.Sprintf("/many/file-%04d", i), Node{Kind: File, Mode: 0o644, Data: []byte{byte(i)}}); err != nil {
-			t.Fatal(err)
-		}
+		must(0, tr.Put(fmt.Sprintf("/many/file-%04d", i), Node{Kind: File, Mode: 0o644, Data: []byte{byte(i)}}))
 	}
-	if err := tr.Link("/bin/busybox", "/bin/ls"); err != nil {
-		t.Fatal(err)
-	}
+	must(0, tr.Link("/bin/busybox", "/bin/ls"))
 	return tr
 }
 
 func image(t *testing.T, tr *Tree) []byte {
 	t.Helper()
 	var b bytes.Buffer
-	if err := tr.WriteExt4(&b, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	must(0, tr.WriteExt4(&b, time.Time{}))
 	return b.Bytes()
 }
 
@@ -77,15 +77,11 @@ func TestDeterministic(t *testing.T) {
 	tr := fullTree(t)
 	for _, p := range []string{"/many/file-0007", "/dev/null", "/bin"} {
 		n := *tr.Lookup(p)
-		if err := tr.Remove(p); err != nil {
-			t.Fatal(err)
-		}
+		must(0, tr.Remove(p))
 		if n.Kind == Dir {
 			continue
 		}
-		if err := tr.Put(p, n); err != nil {
-			t.Fatal(err)
-		}
+		must(0, tr.Put(p, n))
 	}
 	if c := image(t, tr); bytes.Equal(a, c) {
 		t.Fatal("removing /bin left the image unchanged")
@@ -132,14 +128,9 @@ func e2fsck(t *testing.T, path string) {
 func writeImage(t *testing.T, tr *Tree) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "root.ext4")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := must(os.Create(path))
 	defer f.Close()
-	if err := tr.WriteExt4(f, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	must(0, tr.WriteExt4(f, time.Time{}))
 	return path
 }
 
@@ -195,20 +186,13 @@ func TestMultiGroup(t *testing.T) {
 	big := pattern(64 << 20)
 	tr := NewTree()
 	for _, n := range []string{"a", "b", "c"} {
-		if err := tr.Put("/"+n, Node{Kind: File, Mode: 0o644, Data: big}); err != nil {
-			t.Fatal(err)
-		}
+		must(0, tr.Put("/"+n, Node{Kind: File, Mode: 0o644, Data: big}))
 	}
 	path := writeImage(t, tr)
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := must(os.Open(path))
 	defer f.Close()
 	sb := make([]byte, 8)
-	if _, err := f.ReadAt(sb, 1024); err != nil {
-		t.Fatal(err)
-	}
+	must(f.ReadAt(sb, 1024))
 	st, _ := f.Stat()
 	if blocks := le.Uint32(sb[4:]); int64(blocks)*blockSize != st.Size() || blocks <= blocksPerGroup {
 		t.Fatalf("superblock says %d blocks, file has %d bytes", blocks, st.Size())

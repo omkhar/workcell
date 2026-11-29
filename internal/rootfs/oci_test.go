@@ -41,9 +41,7 @@ func tarOf(ms ...mem) []byte {
 		if m.typ == tar.TypeReg {
 			h.Size = int64(len(m.body))
 		}
-		if err := w.WriteHeader(h); err != nil {
-			panic(err)
-		}
+		must(0, w.WriteHeader(h))
 		_, _ = w.Write([]byte(m.body))
 	}
 	_ = w.Close()
@@ -164,9 +162,7 @@ func TestPullLayers(t *testing.T) {
 	top := tarOf(reg("etc/hello", "v2"), reg("etc/.wh.gone", ""), reg("opt/.wh..wh..opq", ""), reg("opt/c", "c"), reg("new/deep/file", "d"), reg("a/.wh.absent", ""))
 	f := newFixture(t, base, top)
 	tree := NewTree()
-	if err := f.pull(tree); err != nil {
-		t.Fatal(err)
-	}
+	must(0, f.pull(tree))
 	for _, c := range []struct {
 		path string
 		kind Kind
@@ -249,9 +245,7 @@ func TestPullTokenStaysWithRegistry(t *testing.T) {
 	f := newFixture(t, tarOf(reg("f", "x")))
 	f.redir["registry.test/v2/lib/x/blobs/"+f.blobs[0]] = "https://cdn.test/blob"
 	f.routes["cdn.test/blob"] = f.routes["registry.test/v2/lib/x/blobs/"+f.blobs[0]]
-	if err := f.pull(NewTree()); err != nil {
-		t.Fatal(err)
-	}
+	must(0, f.pull(NewTree()))
 	if got := f.seen["cdn.test"]; len(got) != 1 || got[0] != "" {
 		t.Errorf("the CDN saw Authorization %q", got)
 	}
@@ -290,9 +284,7 @@ func TestApplyLayerRefusals(t *testing.T) {
 			tree := NewTree()
 			_ = tree.Put("/keep", Node{Kind: File, Data: []byte("k")})
 			if c.pre != nil {
-				if _, err := applyLayer(tree, bytes.NewReader(c.pre), c.limit); err != nil {
-					t.Fatal(err)
-				}
+				must(applyLayer(tree, bytes.NewReader(c.pre), c.limit))
 			}
 			before := dump(t, tree)
 			_, err := applyLayer(tree, bytes.NewReader(c.layer), c.limit)
@@ -314,10 +306,7 @@ func TestApplyLayerRefusals(t *testing.T) {
 // A gzip bomb: a megabyte of gzip that holds far more than the cap.
 func TestApplyLayerBomb(t *testing.T) {
 	bomb := gz(tarOf(reg("zeros", strings.Repeat("\x00", 8<<20))))
-	zr, err := gzip.NewReader(bytes.NewReader(bomb))
-	if err != nil {
-		t.Fatal(err)
-	}
+	zr := must(gzip.NewReader(bytes.NewReader(bomb)))
 	tree := NewTree()
 	if _, err := applyLayer(tree, zr, 1<<20); err == nil || !strings.Contains(err.Error(), "size cap") {
 		t.Fatalf("got %v", err)

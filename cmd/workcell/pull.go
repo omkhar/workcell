@@ -92,8 +92,6 @@ func fold(s string) string {
 
 // shown is a path the guest chose, fit for one line of output: quoted if a terminal could misread any of it.
 func shown(p string) string {
-	if q := strconv.Quote(p); q != `"`+p+`"` {
-		return q
-	}
-	return p
+	q := strconv.Quote(p)
+	return map[bool]string{true: p, false: q}[q == `"`+p+`"`]
 }
