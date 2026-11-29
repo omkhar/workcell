@@ -36,11 +36,7 @@ func pull(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: workcell pull [dir]\n  writes the work tree of the newest session run here into dir (default: here);\n  what the guest deleted stays, and workcell diff shows it")
 		return 2
 	}
-	dest := "."
-	if len(args) == 1 {
-		dest = args[0]
-	}
-	code, err := fetch(dest, write)
+	code, err := fetch(append(args, ".")[0], write) // dir, or the current directory
 	if err != nil {
 		fmt.Fprintln(stderr, "workcell pull:", err)
 		return 1
@@ -63,10 +59,7 @@ func diff(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "workcell diff:", err)
 		return 2
 	}
-	if code == 0 && differs {
-		return 1
-	}
-	return code
+	return cmp.Or(code, map[bool]int{true: 1}[differs]) // a signal's code first
 }
 
 // source hands out the next bytes of the files, at most n and at least one, in manifest order.
@@ -75,11 +68,8 @@ type source func(n int) ([]byte, error)
 // fetch boots the newest session of the current directory, asks its init for the work tree and gives use the directory dest open as root, the judged manifest and the files' bytes. A dest that holds workcell's own directory is refused first (holds), and so is one whose name names another directory after the judgement than the one opened (named, C61). The whole tree must follow, and the Exit after it, or the result is an error. SIGINT and SIGTERM end the VM, as in run, and give a code of 128 plus the signal.
 func fetch(dest string, use func(int, *manifest, source) error) (int, error) {
 	root, err := unix.Open(dest, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return 0, err
-	}
-	defer unix.Close(root)
-	if err := holds(dest); err != nil {
+	defer unix.Close(root) // nothing, when the open failed
+	if err = cmp.Or(err, holds(dest)); err != nil {
 		return 0, err
 	} else if within(dest, os.TempDir()) { // the VMM's sockets, of a session running now or of one begun during the pull, would lie under it, for the guest's tree to swap for a link to any host socket of the operator's (I1, I4, I7)
 		return 0, fmt.Errorf("%q holds the temp directory %s, where the VMM's sockets lie, which no pull may write over: set TMPDIR elsewhere", dest, os.TempDir())
@@ -120,17 +110,14 @@ func fetch(dest string, use func(int, *manifest, source) error) (int, error) {
 	if err := c.WriteFrame(wire.Frame{Type: guest.TypePull}); err != nil {
 		return 0, fmt.Errorf("guest channel: %w", err)
 	}
-	frames := make(chan framed)
+	p := &pulled{frames: make(chan framed), sigs: sigs}
 	go func() {
-		for {
-			f, err := c.ReadFrame()
-			frames <- framed{f, err}
-			if err != nil {
-				return
-			}
+		for err := error(nil); err == nil; { // up to the first error, which is the last frame
+			var f wire.Frame
+			f, err = c.ReadFrame()
+			p.frames <- framed{f, err}
 		}
 	}()
-	p := &pulled{frames: frames, sigs: sigs}
 	m, err := p.manifest(st.Size() + inodes*block) // what the image holds: its bytes, and a block for each entry an inode could be
 	if err == nil {
 		err = use(root, m, p.data)
@@ -147,9 +134,7 @@ func fetch(dest string, use func(int, *manifest, source) error) (int, error) {
 // named is the error for a directory, open as dir (unix.AT_FDCWD for this process's own), that name does not name now. holds and the TMPDIR rule judge the
 // name; a guest that renamed the directory away and put a link under its name in between would have had another directory judged than the one taken (C61).
 func named(dir int, name string) error {
-	var opened, now unix.Stat_t
-	err := cmp.Or(unix.Fstatat(dir, ".", &opened, 0), unix.Stat(name, &now))
-	if err != nil || opened.Dev != now.Dev || opened.Ino != now.Ino { // a name gone for the instant is refused with the rest
+	if opened := id(dir, ".", 0); opened == [2]uint64{} || opened != id(unix.AT_FDCWD, name, 0) { // a name gone for the instant is refused with the rest
 		return fmt.Errorf("%q no longer names the directory it did a moment ago: it was renamed or replaced", name)
 	}
 	return nil
@@ -158,15 +143,12 @@ func named(dir int, name string) error {
 // newest is the directory of the newest session whose repo file names dir: session directories sort by time.
 func newest(sessions, dir string) (string, error) {
 	l, err := list(sessions)
-	if err != nil {
-		return "", err
-	}
-	for i := len(l) - 1; i >= 0; i-- {
+	for i := len(l) - 1; err == nil && i >= 0; i-- {
 		if l[i].repo == dir {
 			return filepath.Join(sessions, l[i].id), nil
 		}
 	}
-	return "", fmt.Errorf("no session has run in %q: workcell run one first", dir)
+	return "", cmp.Or(err, fmt.Errorf("no session has run in %q: workcell run one first", dir))
 }
 
 type framed struct {
@@ -176,7 +158,7 @@ type framed struct {
 
 // pulled is the init's answer as it arrives, on a goroutine so that a signal or a stalled guest ends a wait (I12).
 type pulled struct {
-	frames <-chan framed
+	frames chan framed
 	sigs   <-chan os.Signal
 	rest   []byte         // the unread bytes of the last Data frame
 	sig    syscall.Signal // the signal that ended the wait for the guest, if one did
@@ -204,11 +186,9 @@ func (p *pulled) manifest(limit int64) (*manifest, error) {
 		f, err := p.frame()
 		if err != nil {
 			return nil, err
-		}
-		if f.Type != guest.TypeEntry {
+		} else if f.Type != guest.TypeEntry {
 			return nil, p.odd(f)
-		}
-		if len(f.Payload) == 0 {
+		} else if len(f.Payload) == 0 {
 			return m, nil
 		}
 		e, err := guest.DecodeEntry(f.Payload)
@@ -223,14 +203,11 @@ func (p *pulled) manifest(limit int64) (*manifest, error) {
 
 // odd is the error for a frame out of place: an Exit there says the init stopped, with its reason if any.
 func (p *pulled) odd(f wire.Frame) error {
-	if f.Type != guest.TypeExit {
+	if e, err := guest.DecodeExit(f.Payload); f.Type != guest.TypeExit {
 		return fmt.Errorf("frame type %d from the guest", f.Type)
-	}
-	e, err := guest.DecodeExit(f.Payload)
-	if err != nil {
+	} else if err != nil {
 		return err
-	}
-	if e.Err != "" {
+	} else if e.Err != "" {
 		return fmt.Errorf("the guest could not read its tree: %q", e.Err)
 	}
 	return errors.New("the guest ended its tree early")
@@ -242,11 +219,9 @@ func (p *pulled) data(n int) ([]byte, error) {
 		f, err := p.frame()
 		if err != nil {
 			return nil, err
-		}
-		if f.Type != guest.TypeData {
+		} else if f.Type != guest.TypeData {
 			return nil, p.odd(f)
-		}
-		if len(f.Payload) == 0 {
+		} else if len(f.Payload) == 0 {
 			return nil, errors.New("an empty data frame from the guest")
 		}
 		p.rest = f.Payload
@@ -273,45 +248,87 @@ func (p *pulled) end() error {
 	return p.odd(f)
 }
 
-// write puts the tree into the directory open as root, in manifest order, so that each directory is there before what it holds. Every path is the guest's (R6): it is opened beneath root one component at a time, through no symlink (dirBeneath, createBeneath), and no component may be its directory's .git (isGit, I8). What is there already is kept when both are directories, removed first otherwise and never written through. A directory that is not empty is not removed: that is refused, with the error of unlinkat. What is on the host and not in the tree is left alone, and a directory with no .git before the pull has none after.
+// write puts the tree into the directory open as root, in manifest order, so that each directory is there before what it holds. Every path is the guest's (R6): it is opened beneath root one component at a time, through no symlink (dirBeneath, createBeneath), and no component may be a .git of the destination or what one names (I8). Every .git beneath root is read first (gits), since a gitfile names any directory, beside it as well as below (C91, C99), and what each names is resolved again after every entry, so an entry that makes or redirects one is taken away again. What is there already is kept when both are directories, removed first otherwise and never written through. A directory that is not empty is not removed: that is refused, with the error of unlinkat. What is on the host and not in the tree is left alone, and a directory with no .git before the pull has none after.
 func write(root int, m *manifest, data source) error {
-	for _, e := range m.entries {
-		if err := put(root, e, data); err != nil {
-			return fmt.Errorf("%s: %w", shown(e.Path), err)
+	g := gits{known: map[[2]uint64]bool{}}
+	err := g.walk(root, ".", ".")
+	for _, p := range g.paths {
+		i := id(root, p, 0)
+		g.was, g.known[i] = append(g.was, i), i != [2]uint64{} // the zero identity, of a path that names nothing yet, is never known: a name not there yet has it too
+	}
+	for i := 0; err == nil && i < len(m.entries); i++ {
+		if err = put(root, m.entries[i], data, &g); err != nil {
+			err = fmt.Errorf("%s: %w", shown(m.entries[i].Path), err)
 		}
 	}
-	return nil
+	return err
 }
 
-// isGit reports whether name, in the directory open as dir, is the .git of dir or of a directory above it, however name is spelled (C44: HFS+ ignores some code points), or the directory that one of them names (C91): by device and inode, read in this put and never remembered. It adds dir's own to known first: .git itself and what it names, a link followed by the kernel or a gitfile's "gitdir: " path resolved from dir as git reads it. Only a regular file is opened, through no link, and read, if what was opened is still one, for as many bytes as a path can hold; a .git that is absent, or names nothing that exists, adds itself or nothing.
-func isGit(dir int, name string, known *[]unix.Stat_t) bool {
-	var git, named, opened, st unix.Stat_t
-	path, there := ".git", unix.Fstatat(dir, ".git", &git, unix.AT_SYMLINK_NOFOLLOW) == nil
-	if there && uint32(git.Mode)&unix.S_IFMT == unix.S_IFREG {
-		if fd, err := fileBeneath(dir, ".git"); err == nil {
-			f := os.NewFile(uintptr(fd), ".git")
-			if unix.Fstat(fd, &opened) == nil && uint32(opened.Mode)&unix.S_IFMT == unix.S_IFREG { // what took the name since the fstatat and is not a regular file is never read: a FIFO with a silent writer would park the read (I12, C98)
+// gits is every .git of the destination, read once before the write (walk): known holds their identities taken without following (C44: HFS+ ignores some code points, so a name is judged by inode) and those of what they name; paths lead from root to what each names, for the kernel to follow as git does, a link's own name or a gitfile's "gitdir: " path from the directory that holds it; was is what each path named before the write, and put refuses what changes it.
+type gits struct {
+	known map[[2]uint64]bool
+	paths []string
+	was   [][2]uint64
+}
+
+// id is the identity of name in the directory open as dir, its device and inode, flags as for fstatat; the zero identity where name names nothing, since fstatat writes nothing then and no file has inode 0.
+func id(dir int, name string, flags int) [2]uint64 {
+	var st unix.Stat_t
+	unix.Fstatat(dir, name, &st, flags)
+	return [2]uint64{uint64(st.Dev), st.Ino}
+}
+
+// walk takes the .git of the directory name in the one open as parent, and of every directory beneath it, dir being its path from root. Only a regular file is opened, through no link, and read, if what was opened is still one, for as many bytes as a path can hold (I12, C98); without the prefix the whole text is taken, looser than git, so it refuses more.
+func (g *gits) walk(parent int, name, dir string) error {
+	fd, err := dirBeneath(parent, name)
+	if err != nil {
+		return fmt.Errorf("open %s to read its .git: %w", dir, err)
+	}
+	d := os.NewFile(uintptr(fd), dir)
+	defer d.Close()
+	var git unix.Stat_t // zero, of no kind, where there is no .git
+	if unix.Fstatat(fd, ".git", &git, unix.AT_SYMLINK_NOFOLLOW) == nil {
+		g.known[[2]uint64{uint64(git.Dev), git.Ino}] = true
+	}
+	if kind := uint32(git.Mode) & unix.S_IFMT; kind == unix.S_IFLNK {
+		g.paths = append(g.paths, dir+"/.git")
+	} else if kind == unix.S_IFREG {
+		if gfd, err := fileBeneath(fd, ".git"); err == nil {
+			f := os.NewFile(uintptr(gfd), ".git")
+			if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() { // what took the name since the fstatat and is not a regular file is never read: a FIFO with a silent writer would park the read
 				b, _ := io.ReadAll(io.LimitReader(f, unix.PathMax+16))
-				path, _ = strings.CutPrefix(strings.TrimRight(string(b), "\r\n"), "gitdir: ") // without the prefix the whole text is taken: looser than git, so it refuses more
+				if path, _ := strings.CutPrefix(strings.TrimRight(string(b), "\r\n"), "gitdir: "); path != "" { // a gitfile that names nothing names nothing here either
+					g.paths = append(g.paths, map[bool]string{true: path, false: dir + "/" + path}[path[0] == '/'])
+				}
 			}
 			f.Close()
 		}
 	}
-	if there {
-		*known = append(*known, git)
+	entries, err := d.ReadDir(-1)
+	for _, de := range entries {
+		if err == nil && de.IsDir() {
+			err = g.walk(fd, de.Name(), dir+"/"+de.Name())
+		}
 	}
-	if unix.Fstatat(dir, path, &named, 0) == nil {
-		*known = append(*known, named)
-	}
-	return unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && slices.ContainsFunc(*known, func(k unix.Stat_t) bool { return st.Dev == k.Dev && st.Ino == k.Ino })
+	return err
 }
 
-func put(root int, e guest.Entry, data source) error {
-	refused := errors.New("a component is the .git of its directory, or the directory that a .git names")
+// changed reports whether a path that named nothing before the write names something now, and, when all, whether any path names something else. A fresh name cannot bend a way that was whole, since no lookup on it ever asked for that name, and nor can the loss of a regular file, which can only end a way, not lie on it; so all is needed only after a directory or a link was unlinked (I10: the paths that resolved, the many of a tree of submodules, are not read again for every entry).
+func (g *gits) changed(root int, all bool) bool {
+	for i, p := range g.paths {
+		if (all || g.was[i] == [2]uint64{}) && id(root, p, 0) != g.was[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// put writes one entry: no component of its path may be in g.known, and after the make the .git of its directory may not be what was made (C44), nor may what any .git names have changed (changed), by the entry being it or a link on its way.
+func put(root int, e guest.Entry, data source, g *gits) error {
+	refused := errors.New("a component is a .git or what a .git names, or the entry would make or redirect one")
 	pfd, err := dirBeneath(root, ".")
-	var known []unix.Stat_t // the .git of each directory on the way down, and what it names
 	name, rest, deeper := strings.Cut(e.Path, "/")
-	for ; err == nil && deeper && !isGit(pfd, name, &known); name, rest, deeper = strings.Cut(rest, "/") {
+	for ; err == nil && deeper && !g.known[id(pfd, name, unix.AT_SYMLINK_NOFOLLOW)]; name, rest, deeper = strings.Cut(rest, "/") {
 		up := pfd
 		pfd, err = dirBeneath(up, name)
 		unix.Close(up)
@@ -320,20 +337,16 @@ func put(root int, e guest.Entry, data source) error {
 		return fmt.Errorf("open its directory: %w", err)
 	}
 	defer unix.Close(pfd)
-	if isGit(pfd, name, &known) { // the last name, or the directory at which the walk stopped
+	if g.known[id(pfd, name, unix.AT_SYMLINK_NOFOLLOW)] { // the last name, or the directory at which the walk stopped
 		return refused
 	}
-	var st unix.Stat_t
+	st, bent := unix.Stat_t{}, false // bent: a directory or a link was unlinked, which can change where a path that resolved leads (changed)
 	if unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil {
-		isDir := uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR
-		if isDir && e.Kind == guest.KindDir {
+		kind := uint32(st.Mode) & unix.S_IFMT
+		if bent = kind != unix.S_IFREG; kind == unix.S_IFDIR && e.Kind == guest.KindDir {
 			return nil
 		}
-		flags := 0
-		if isDir {
-			flags = unix.AT_REMOVEDIR
-		}
-		if err := unix.Unlinkat(pfd, name, flags); err != nil {
+		if err := unix.Unlinkat(pfd, name, map[bool]int{true: unix.AT_REMOVEDIR}[kind == unix.S_IFDIR]); err != nil {
 			return fmt.Errorf("remove what is there: %w", err)
 		}
 	}
@@ -346,7 +359,7 @@ func put(root int, e guest.Entry, data source) error {
 	default:
 		fd, err = createBeneath(pfd, name, mode)
 	}
-	if err == nil && isGit(pfd, name, &known) { // no .git was here, and this name has just made one, or what a .git names: take it away again
+	if err == nil && (id(pfd, ".git", unix.AT_SYMLINK_NOFOLLOW) == id(pfd, name, unix.AT_SYMLINK_NOFOLLOW) || g.changed(root, bent)) { // no .git was here and this name has just made one (C44), or what a .git names has changed, this name being it or a link on its way: take it away again
 		unix.Close(fd) // -1 unless a file was made
 		unix.Unlinkat(pfd, name, rm)
 		return refused
@@ -356,20 +369,15 @@ func put(root int, e guest.Entry, data source) error {
 	}
 	f := os.NewFile(uintptr(fd), shown(e.Path))
 	defer f.Close()
-	if err := unix.Fchmod(fd, mode); err != nil {
-		return err
-	}
-	for left := e.Size; left > 0; {
-		b, err := data(int(min(left, wire.MaxPayload)))
-		if err != nil {
-			return err
-		}
-		if _, err := f.Write(b); err != nil {
-			return err
+	err = unix.Fchmod(fd, mode)
+	for left := e.Size; left > 0 && err == nil; {
+		var b []byte
+		if b, err = data(int(min(left, wire.MaxPayload))); err == nil {
+			_, err = f.Write(b)
 		}
 		left -= int64(len(b))
 	}
-	return nil
+	return err
 }
 
 // compare writes one line per difference between the tree and the directory open as root: A for what only the guest has, M for what differs in kind, executable bit, link target or bytes, D for what only the host has. The host's directory is walked by the rules the init walked the guest's. The bytes are compared here, file by file as they arrive; nothing the guest says about sameness counts.
@@ -391,14 +399,10 @@ func compare(root int, m *manifest, data source, out io.Writer) (differs bool, e
 				return false, err
 			}
 		}
-		switch {
-		case !there:
-			fmt.Fprintln(out, "A", shown(e.Path))
-		case !same:
-			fmt.Fprintln(out, "M", shown(e.Path))
-		default:
+		if there && same {
 			continue
 		}
+		fmt.Fprintln(out, map[bool]string{true: "A", false: "M"}[!there], shown(e.Path))
 		differs = true
 	}
 	for _, p := range slices.Sorted(maps.Keys(host)) {
@@ -418,8 +422,8 @@ func sameBytes(root int, e guest.Entry, data source, check bool) (bool, error) {
 		}
 		f = os.NewFile(uintptr(fd), shown(e.Path))
 		defer f.Close()
-		var st unix.Stat_t // what took the name since the walk and is not a regular file differs, and is never read: a FIFO with a silent writer would park the read (I12, C87)
-		check = unix.Fstat(fd, &st) == nil && uint32(st.Mode)&unix.S_IFMT == unix.S_IFREG
+		fi, err := f.Stat() // what took the name since the walk and is not a regular file differs, and is never read: a FIFO with a silent writer would park the read (I12, C87)
+		check = err == nil && fi.Mode().IsRegular()
 	}
 	mine := make([]byte, wire.MaxPayload)
 	for left := e.Size; left > 0; {

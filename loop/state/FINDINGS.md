@@ -13069,3 +13069,62 @@ fix unit S-F86, since the maintainer added S-F84 and S-F85.
 Gate at this unit: product 15000 of 15000, test 28451 of 28500 (49 lines of room, the deleted test), Markdown
 1526 of 2500 (7 more), VM suite deferred to hosted CI. No VM, no session and no provider ran: the change is
 three documents, a deleted file and state.
+
+## S-F85: C99, a gitfile beside its git directory (I8, medium): fixed, with two parts left open in PARKED.md
+
+C99. ID I8. Source: the PARKED line `S-F77 not closed`, written by the reviewer of S-F77, which S-1013, R-4 and the
+S-1017 verdict left standing and the maintainer made this unit. Attacker: root in the guest of a clone session.
+Precondition, the operator's own and so medium (S6): the destination of the pull holds a work tree whose `.git` is
+a gitfile that names a directory beside it and not below, `a/.git` holding `gitdir: ../b/gitdir`, as `git init
+--separate-git-dir ../b/gitdir a` writes it. On main the writer read the `.git` of the directories on a guest
+path's own way alone (isGit of S-F77), so the guest path `b/gitdir/hooks/pre-commit` met no `.git`, the hook
+landed, and the operator's next `git -C a commit` ran it. This is no row of sweep 4: no auditor and no verifier
+ruled on it (the flow is boundary, not audit). It rests on the test below, which the redteam wrote before any fix
+and the orchestrator ran on main, and on the reviewer's own probes against the writer of main.
+
+Test (S4, T6): cmd/workcell/c99_test.go, TestC99SiblingGitfile, 45 lines, by the redteam, through the real write of
+pull_vm.go with the helpers of pull_vm_test.go. Three arms: the gitfile in its relative and in its absolute form,
+where the hook must not land, and a control whose gitfile names a directory that does not exist, where the same
+guest path must land, so a fix that refuses every destination with a gitfile fails. Where git is on PATH the
+repository is git's own and a commit afterwards shows by a canary whether the hook ran. On main (82ba2a3, the
+claim): FAIL in the two real arms, at :36 (the hook lies in b/gitdir) and :41 (the commit ran it), PASS in the
+control. The redteam also ran, on main and with no test kept, a deeper sibling (`a/x/.git` naming
+`../../b/gitdir`), a git directory absent on the host and written whole by the guest, `b/gitdir/config` with
+core.hooksPath and core.fsmonitor, and a worktree of such a repository: all landed and all were obeyed by git.
+
+C99 FIXED by S-F85, commits ba67bc2 and f9feb28 (PR #392; the test is 8bc0f80). Shape: the one the parked line
+named, every gitfile of the destination read, at the writer. write in cmd/workcell/pull_vm.go first walks every
+directory beneath the destination once (gits.walk: dirBeneath, through no link, R6) and takes each `.git`: its own
+device and inode without following (C44), and the path of what it names, a link's own name or a gitfile's `gitdir:
+` text from the directory that holds it, read under the guard of C98. put refuses a component whose identity is a
+`.git` or what one named before the write. After each entry it makes, it refuses and removes the entry if that is
+now the `.git` of its directory, or if what a gitfile names has changed: the paths that named nothing before are
+looked up again after every entry, and all of them after an entry that replaced anything but a regular file, since
+only a link or a directory can lie on a path's way. isGit is gone. To stay in the budget the builder folded pull.go
+and pull_vm.go (pull, diff, fetch, newest, the manifest and data chains, compare, sameBytes, named); the reviewer
+checked each fold and found the behaviour kept, with one change it judged harmless: fetch now runs holds when the
+open failed too, and still returns the error of the open. Product 15000 to 14999 of 15000. No test line beyond
+c99_test.go: test 28451 to 28496 of 28498.
+
+Review, one round, one finding, accepted under R2 (I10, guest root, measured through the real write): the first
+shape of the fix, ba67bc2, looked up every gitfile's path after every entry and searched a list per component, so a
+pull cost entries times gitfiles: 35.77 s at 8000 by 8000 where main took 0.97 s at 4000. The fix round, f9feb28,
+keeps the identities in a map and looks up again only what an entry can have changed. Measured by the builder with
+a throwaway test, P gitfiles by E empty files at 1000, 2000, 4000 and 8000: gitfiles that resolve, 36, 64, 164 and
+433 ms, against 106 ms, 286 ms, 1.02 s and 1.34 s on main; gitfiles that name nothing, 556 ms, 2.28 s, 8.64 s and
+37.5 s, against 108, 287, 925 ms and 1.85 s on main. So the finding is closed for the gitfiles a hostile repository
+can bring, those of submodules, which resolve, and not for a gitfile that names nothing, which only the operator or
+a --mount guest can plant. There is no second fix round (R1): that part is in PARKED.md.
+
+Not closed, and in PARKED.md as the line `S-F85 not closed`: a worktree whose gitfile is the only `.git` of the
+destination that leads to a git directory inside it. The writer refuses what the gitfile names, the worktree's own
+directory under `worktrees/`, and does not read the `commondir` that git follows from there to the hooks, so a
+guest's `b/gitdir/hooks/pre-commit` lands. The builder said so and ran it with a throwaway test; no reviewer judged
+it and no test is kept. The three shapes that this unit's line left out also stand there: a `.git` above the
+destination, core.hooksPath on the host, and --mount (C40). The parked line `S-F77 not closed` is deleted.
+
+Shown here: loop/gate.sh GATE PASS on f9feb28 with no hypervisor, and the hosted checks of ba67bc2, VM suite
+included, on Linux and macOS. Not shown: the fix round in a real VM before this record was written (the delivery
+runs it); the writer on macOS beyond the hosted gate-macos, which runs TestC99; a pull in a real session against
+such a destination, since the test drives the writer and not the CLI. pull.go and pull_vm.go are not ported from
+v1, so there is no `also in v1 main` line. The next candidate number is C100 and the next fix unit S-F86.

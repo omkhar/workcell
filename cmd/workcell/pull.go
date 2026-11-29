@@ -31,25 +31,20 @@ const block = 4096
 func (m *manifest) add(e guest.Entry) error {
 	if len(m.entries) >= guest.MaxEntries {
 		return fmt.Errorf("more than %d entries", guest.MaxEntries)
-	}
-	if err := checkPath(e.Path); err != nil {
+	} else if err := checkPath(e.Path); err != nil {
 		return fmt.Errorf("path %s: %w", shown(e.Path), err)
-	}
-	if e.Kind == guest.KindLink && (e.Target == "" || strings.IndexByte(e.Target, 0) >= 0) {
+	} else if e.Kind == guest.KindLink && (e.Target == "" || strings.IndexByte(e.Target, 0) >= 0) {
 		return fmt.Errorf("link %s: the target is empty or holds NUL", shown(e.Path))
-	}
-	if m.names += len(e.Path) + len(e.Target); m.names > guest.MaxNames {
+	} else if m.names += len(e.Path) + len(e.Target); m.names > guest.MaxNames {
 		return fmt.Errorf("more than %d bytes of names", guest.MaxNames)
-	}
-	if e.Size > m.limit-m.bytes-block { // never a sum: with sizes up to MaxInt64 one would wrap
+	} else if e.Size > m.limit-m.bytes-block { // never a sum: with sizes up to MaxInt64 one would wrap
 		return fmt.Errorf("more than %d bytes of files and entries, a block for each, which the session's image cannot hold", m.limit)
 	}
 	m.bytes += e.Size + block
 	key := fold(e.Path)
 	if m.folded[key] {
 		return fmt.Errorf("path %s: another path is the same under case folding", shown(e.Path))
-	}
-	if m.folded == nil {
+	} else if m.folded == nil {
 		m.folded = map[string]bool{}
 	}
 	m.folded[key] = true
