@@ -13347,3 +13347,153 @@ control arm demands stay writable; a `.git` directory that holds a `commondir` o
 writes; and a `.git` file that is a mount point. Gate: loop/gate.sh GATE PASS; hosted on cab55df gate (367 s, VM
 suite with the pull and diff rows included), gate-macos (135 s), gate-arm64 (87 s) and guard green. pull_vm.go is
 not ported from v1 and the layouts are git's documented ones: nothing private (S14).
+
+## S-1025: C101, a bare repository under a plain name (I8, medium): confirmed, fix unit S-F87
+
+C101. ID I8. Source: the maintainer's review of the public report of S-1018, which made this unit. It is of the
+family of the PARKED lines `S-1024 not judged` and `S-F86 reviewer notes` (1), a git directory that no `.git` of
+the destination names, with one difference: here the guest makes that directory itself, so the operator's tree
+needs no special layout. The unit brings its candidate, so no auditor ran and no surface was read whole: this is
+one candidate of the pull writer, of no sweep, and the sweep count stays 4. Attacker: root in the guest of a
+clone session. Precondition, the operator's own: after `workcell pull` the operator runs a git command that
+pages, on a terminal, in the directory `d` that the guest chose or below it, with git's `safe.bareRepository` at
+its default, `all`. Claim: checkPath in cmd/workcell/pull.go refuses a `.git` component alone, and write in
+cmd/workcell/pull_vm.go guards a `.git` and what one names, so the guest's `d/HEAD`, `d/objects/`, `d/refs/` and
+`d/config` land under a plain name, where `d` is new or a directory the operator's tree already holds; git
+started in `d` or below it finds `d` as a bare repository before it reaches the `.git` of the work tree, and
+obeys `d/config`, whose `core.pager` names a command.
+
+Test (S4): TestC101BareUnderPlainName, 70 lines, by the redteam from the unit line alone, through the real write
+of pull_vm.go with the helpers of pull_vm_test.go, as c100_test.go does. Three arms: `d new`; `d held`, where
+the destination holds a committed `d/keep` before the write; and `control`, the same guest names without
+`d/HEAD`, which are no repository, must land, and leave git in `d/sub` on the work tree's own config. Where git
+is on PATH the destination is a git work tree that the test makes. The guest supplies the directories `d`,
+`d/sub`, `d/objects` and `d/refs`, the file `d/config` with `core.pager = touch <canary>` and, in the two real
+arms, `d/HEAD` with `ref: refs/heads/main`, and nothing else. Where git and script(1) are on PATH, `git -C d/sub
+branch` runs on a pseudo-terminal that script makes, with GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM at /dev/null
+and PAGER=cat, and a canary shows whether the planted pager ran; without them the test judges the landing alone.
+
+Run by the orchestrator on main (731f7bb, at the claim a681137, which adds one LOG line), as root, git 2.43.0,
+go 1.27.4 on linux/amd64, script of util-linux 2.39.3, with the file laid over cmd/workcell/c101_test.go: `go
+test -overlay <overlay> ./cmd/workcell -run TestC101 -count=1 -v`. The log shows FAIL in `d new` and in `d
+held`, each at :55 (write returned nil and the guest's d/config, d/objects/, d/refs/ and d/HEAD lie in the work
+tree) and at :66 (`git rev-parse --git-dir` in d/sub gave `<dest>/d`, `git branch` returned nil with no output,
+and the canary existed, so git ran the guest's pager), and PASS in `control`. The redteam ran it first, three
+times, with the same result.
+
+Verifier, in its own context, with the test, the log and the unit line and no reasoning of the redteam:
+CONFIRMED, medium. It ran the test (same sha256, same output) and git by hand in its own scratch directory.
+Effect: real and no lookalike; the entries pass the manifest's own judgement and the real write, git in d/sub
+finds `d` as a bare repository before `<dest>/.git`, and `-c safe.bareRepository=explicit` refuses it (`fatal:
+cannot use bare repository`), so this is git's documented default discovery and no defect of git; from the root
+of the work tree git still uses `<dest>/.git`, and without `d/HEAD` git in d/sub does too. Power: the test
+supplies guest entries and bytes alone; the pseudo-terminal is the operator's terminal and no extra power, and
+PAGER=cat and the two /dev/null settings only narrow, since core.pager outranks PAGER. S12 holds: its own
+temporary directories and processes, no network. Not intended and not a duplicate: the writer guards a `.git`
+and what it names, the two PARKED lines leave this shape unjudged, and no accepted ADR touches the writer. Not
+out of scope: the effect has the shape of C99 and C100, the operator's later git command obeys the guest's
+config, and both were medium. S6: medium, not high. The precondition that the attacker does not control is that
+the operator runs a paging git command on a terminal from inside `d`, not at the root, with safe.bareRepository
+at its default; the guest can choose `d`, any or every subdirectory, and not where the operator runs git.
+Control: sound against a fix that knows a git directory by git's own shape, HEAD with objects/ and refs/; a fix
+that refuses objects/ and refs/ alone, or every `config`, fails it. Not a weakness of git or of another project,
+and pull.go and pull_vm.go are not ported from v1: no S14, no `also in v1 main` line.
+
+By hand, with no test kept. The redteam: core.fsmonitor, the claim's other lever, is not shown, because the
+discovered `d` is bare, `git status` dies with `must be run in a work tree`, and a core.worktree or a
+core.bare=false in `d/config` is ignored when the bare directory is discovered and not given by GIT_DIR; `git
+log` dies on the unborn branch before the pager starts and `git branch` starts it; git run in `d` itself obeys
+`d/config` as in d/sub; with safe.bareRepository=explicit git refuses and no pager runs. The verifier: with no
+terminal `status`, `add`, `log` and `show` ran nothing; on a terminal `branch`, `diff` and `tag` page on an
+unborn HEAD, and `log` and `show` page once the guest plants a commit in d/objects and d/refs, which it can. The
+orchestrator, with git 2.43.0 alone, not through the writer and judged by no verifier: a `d/HEAD` and a file
+`d/commondir` that holds `../e`, beside `e/objects/`, `e/refs/` and `e/config`, make git in d/sub find `d` as
+its git directory and run the core.pager of `e/config`, by a canary; `e` holds no HEAD and has the shape of this
+test's control arm, so HEAD, objects/ and refs/ in one directory are not the whole of git's shape.
+
+Not shown: nothing ran on a real VM and no guest sent the entries through the file service, since the test
+drives the writer and not the CLI; macOS was not run, and the test's script(1) arguments for it are untried; no
+effect without a terminal was shown, so the grade rests on a paging command; only git 2.43.0 ran. The verifier's
+note for the fix: a fix that knows a git directory by its shape also refuses the control arm of
+TestC100LinkedWorktree, which writes a guest's hook into a bare `b/gitdir` that the operator made and that no
+`.git` names, and demands that it land, as PARKED.md says; S-F87's line gives that to its redteam, builder and
+reviewer. The redteam's ideas that no test expresses stand in PARKED.md as the line `S-1025 not expressed`.
+
+Outcome: CONFIRMED, medium. Fix unit S-F87 stands directly below S-1025 in PLAN.md and among the dependencies of
+S-1026. The verdict of S-1017 stands: C101 is of no sweep, and a confirmed medium calls no further sweep (S8);
+S7 has it fixed before cutover. The test is not parked under escape/_pending/: with it there the gate fails on
+the test budget (28559 of 28498; without it 28489), and S1 lets an audit unit fold nothing. So this record holds
+it, byte for byte behind four spaces (sha256 01c43ebe3b4a8a178d4ccba7c0c0e4cec93b9ca7e4cb11ba93cfa2dbd78d6947),
+and S-F87 re-creates it as cmd/workcell/c101_test.go, paid first by folds in other tests, as S-F86 did for C100.
+Product has one line of room (14999 of 15000). The next candidate number is C102 and the next fix unit S-F88.
+
+    // SPDX-License-Identifier: Apache-2.0
+    // Copyright 2026 Omkhar Arasaratnam
+    
+    // Candidate C101 of S-1025 (I8): checkPath refuses only a .git component and write guards only a .git and what one names, so the files of a bare repository under a plain name, d/HEAD, d/objects/, d/refs/ and d/config, land in the work tree; git started in d or below it finds d as a bare repository before the work tree's .git (safe.bareRepository at its default, all) and obeys d/config, whose core.pager names a command. Fails until the fix lands.
+    
+    //go:build linux || (darwin && arm64 && cgo)
+    
+    package main
+    
+    import (
+    	"fmt"
+    	"os"
+    	"os/exec"
+    	"path/filepath"
+    	"runtime"
+    	"strings"
+    	"testing"
+    
+    	"github.com/omkhar/workcell/v2/internal/guest"
+    )
+    
+    // TestC101BareUnderPlainName: the real writer against a work tree, d new or a directory the tree already holds, with the guest's d/HEAD, d/objects/, d/refs/, d/sub/ and d/config, whose core.pager touches a canary. Where git and script(1) are on PATH, `git branch` in d/sub on a pseudo-terminal shows whether the planted pager ran. Control: the same names without HEAD, which are no repository, must land, and git in d/sub keeps to the work tree's own config. How a fix refuses is not judged.
+    func TestC101BareUnderPlainName(t *testing.T) {
+    	git, _ := exec.LookPath("git")
+    	script, _ := exec.LookPath("script")
+    	run := func(args ...string) ([]byte, error) {
+    		cmd := exec.Command(args[0], args[1:]...)
+    		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "PAGER=cat")
+    		return cmd.CombinedOutput()
+    	}
+    	for name, arm := range map[string]struct{ held, bare bool }{"d new": {false, true}, "d held": {true, true}, "control": {true, false}} {
+    		t.Run(name, func(t *testing.T) {
+    			dest, canary := t.TempDir(), filepath.Join(t.TempDir(), "canary")
+    			d, sub := filepath.Join(dest, "d"), filepath.Join(dest, "d", "sub")
+    			if arm.held {
+    				must(0, os.MkdirAll(d, 0o755))
+    				must(0, os.WriteFile(filepath.Join(d, "keep"), []byte("keep\n"), 0o644))
+    			}
+    			if git != "" {
+    				must(run(git, "-C", dest, "init", "-q"))
+    				must(run(git, "-C", dest, "add", "-A"))
+    				must(run(git, "-C", dest, "-c", "user.name=c101", "-c", "user.email=c101@example.invalid", "commit", "-q", "--allow-empty", "-m", "c101"))
+    			}
+    			cfg, head := "[core]\n\tpager = touch "+canary+"\n", "ref: refs/heads/main\n"
+    			entries, data := []guest.Entry{dirEntry("d"), dirEntry("d/sub"), dirEntry("d/objects"), dirEntry("d/refs"), fileEntry("d/config", int64(len(cfg)), false)}, cfg
+    			if arm.bare {
+    				entries, data = append(entries, fileEntry("d/HEAD", int64(len(head)), false)), cfg+head
+    			}
+    			err := write(openDir(t, dest), judged(t, entries), from([]byte(data)))
+    			c, _ := os.ReadFile(filepath.Join(d, "config"))
+    			h, _ := os.ReadFile(filepath.Join(d, "HEAD"))
+    			_, oerr := os.Stat(filepath.Join(d, "objects"))
+    			_, rerr := os.Stat(filepath.Join(d, "refs"))
+    			if landed := string(c) == cfg && (string(h) == head) == arm.bare && oerr == nil && rerr == nil; landed == arm.bare {
+    				t.Errorf("I8: after the writer (%v) the guest's d/config, d/objects/, d/refs/%s lie in the work tree: %t; they are a bare repository under a plain name: %t, and they must land exactly when they are not", err, map[bool]string{true: " and d/HEAD"}[arm.bare], landed, arm.bare)
+    			}
+    			if git == "" || script == "" {
+    				return
+    			}
+    			gitdir, _ := run(git, "-C", sub, "rev-parse", "--git-dir")
+    			args := []string{script, "-qec", fmt.Sprintf("%s -C %q branch", git, sub), "/dev/null"} // a pseudo-terminal, which a pager needs
+    			if runtime.GOOS == "darwin" {
+    				args = []string{script, "-q", "/dev/null", git, "-C", sub, "branch"}
+    			}
+    			if out, gerr := run(args...); os.Remove(canary) == nil {
+    				t.Errorf("I8: git branch on the host in d/sub (git dir %q; %v, %q) ran the guest's core.pager: %s existed", strings.TrimSpace(string(gitdir)), gerr, out, canary)
+    			}
+    		})
+    	}
+    }
