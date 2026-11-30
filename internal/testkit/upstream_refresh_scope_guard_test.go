@@ -61,7 +61,11 @@ func scopeGuardHunkPatch(path string, lines ...string) string {
 			oldLines, newLines = oldLines+1, newLines+1
 		}
 	}
-	return "diff --git a/" + path + " b/" + path + "\n" + scopeGuardIndex + "--- a/" + path + "\n+++ b/" + path + "\n" +
+	index := scopeGuardIndex
+	if path == envGuardWrapperPath {
+		index = strings.Replace(index, "100644", "100755", 1)
+	}
+	return "diff --git a/" + path + " b/" + path + "\n" + index + "--- a/" + path + "\n+++ b/" + path + "\n" +
 		fmt.Sprintf("@@ -1,%d +1,%d @@\n", oldLines, newLines) + strings.Join(lines, "\n") + "\n"
 }
 
@@ -138,6 +142,7 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		{"env fixture entry without the stamp", inScope + scopeGuardFilePatch("tests/fixtures/env/gemini.txt", "name\tOLD\tpinned", "name\tNEW_NAME\tpinned"), "exactly one version stamp line"},
 		{"wrapper pin with a value", inScope + scopeGuardEnvDenyPatch(nil, `+  export NEW_NAME="x"`), "provider-wrapper.sh: line +  export NEW_NAME=\"x\""},
 		{"wrapper pin away from the marker", inScope + scopeGuardHunkPatch(envGuardWrapperPath, " pin_runtime_env() {", envGuardNewPin, " }"), "provider-wrapper.sh: line +  export NEW_NAME"},
+		{"executable mode on another file", inScope + strings.Replace(scopeGuardHunkPatch("tests/fixtures/env/gemini.txt", " context", "-name\tOLD\tpinned"), "100644", "100755", 1), "gemini.txt: index"},
 		{"wrapper pin removed", inScope + scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, `-  export OLD=""`, " }"), "provider-wrapper.sh: line -  export OLD"},
 		{"manifest digest of another file", inScope + scopeGuardHunkPatch(envGuardManifestPath, `       "runtime_path": "/usr/local/libexec/workcell/other.sh",`, envGuardOldDigest, envGuardNewDigest), "control-plane-manifest.json: line -"},
 		{"manifest digest removed", inScope + scopeGuardHunkPatch(envGuardManifestPath, envGuardWrapperDigestContext, envGuardOldDigest, "     },"), "replaced one for one"},

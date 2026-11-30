@@ -236,7 +236,8 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 		case strings.HasPrefix(line, "GIT binary patch") || strings.HasPrefix(line, "Binary files "):
 			fail("%s: binary change", file)
 		case strings.HasPrefix(line, "index "):
-			if len(fields) > 3 || len(fields) < 2 || len(fields) == 3 && fields[2] != "100644" {
+			// The provider wrapper is the one executable file in scope.
+			if len(fields) > 3 || len(fields) < 2 || len(fields) == 3 && fields[2] != "100644" && (file != scopeGuardWrapperPath || fields[2] != "100755") {
 				fail("%s: %s", file, line)
 			}
 		case strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "):
