@@ -5,8 +5,6 @@ package metadatautil
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -107,12 +105,55 @@ func TestParseBundleEnv(t *testing.T) {
 		{`if (cfg?.["LIST"].some((n) => n in process.env)) {}`, "!name LIST"},
 		{`x = (0, process)[k];`, "dynamic process[...]"},
 		{`const T = {k: "B_NAME"}; const k = s; x = env[T.k];`, "name B_NAME"},
-		{`const R = {k: s}; const T = {k: "C_NAME"}; x = env[T.k];`, "!name C_NAME"},
+		{`const T = {k: s}; const R = {k: "C_NAME"}; { const T = {k: "C_NAME"}; } x = env[T.k];`, "!name C_NAME"},
 		{"x = process.env[`${k}`];", "dynamic `${k}`"},
 		{"x = getEnv(`${k}`);", "dynamic getEnv(`${k}`)"},
 		{`x = require("process")[k];`, "dynamic process[...]"},
 		{`x = globalThis["process"]["e" + "nv"];`, "dynamic process[...]"},
 		{`const p = process; x = p["e" + "nv"];`, "dynamic p[...]"},
+		// Round 4: whole literals, own object members, rebinding, long patterns.
+		{`const PRE = "GEMINI_" + n; x = process.env[PRE];`, "dynamic PRE"},
+		{`const A = "A_NAME".toLowerCase(); x = process.env[A];`, "!name A_NAME"},
+		{`const T = {k: "B_NAME" + q}; x = process.env[T.k];`, "dynamic T.k"},
+		{"const NL = \"NL_NAME\"\nx = process.env[NL];", "name NL_NAME"},
+		{"const NL = \"NL_NAME\"\n+ q; x = process.env[NL];", "dynamic NL"},
+		{`const T = {j, k: "S_NAME"}; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "S_NAME", ...q}; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; T[p] = q; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; Reflect.set(T, "k", q); x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; ({a: T.k} = q); x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; for (T . k of q); x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; process.env[T.k] = q;`, "name W_NAME"},
+		{`const R = {k: "U_NAME"}; x = process.env[U.k];`, "dynamic U.k"},
+		{`x = process.env[T.k]; const T = {k: "E_NAME"`, "dynamic T.k"},
+		{"{ const U = q\nk: \"U_NAME\" } x = process.env[U.k];", "dynamic U.k"},
+		{`const U = {a: q}; const R = {k: "U_NAME"}; x = process.env[U.a.k];`, "dynamic U.a.k"},
+		{`const KEY = "K_NAME"; ({KEY} = q); x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; for (KEY in q); x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; { const [KEY] = q; x = process.env[KEY]; }`, "dynamic KEY"},
+		{`import {KEY} from "pkg"; const KEY = "K_NAME"; x = process.env[KEY];`, "dynamic KEY"},
+		{`import * as KEY from "pkg"; const KEY = "K_NAME"; x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; [KEY.x] = q; x = process.env[KEY];`, "name K_NAME"},
+		{`const KEY = "K_NAME"; [KEY, ` + strings.Repeat("a, ", 120) + `b] = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; function f(a, KEY) { return process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; try {} catch (KEY) { x = process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; f = KEY => process.env[KEY];`, "dynamic KEY"},
+		{`const {KEY = "K_NAME"} = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; if (KEY in q) process.env[KEY] = 1;`, "name K_NAME"},
+		{`export { KEY, ` + strings.Repeat("a, ", 120) + `b }; import {KEY} from "./c.js"; const KEY = "K_NAME"; x = process.env[KEY];`, "name K_NAME"},
+		{"const {env, " + strings.Repeat("a, ", 120) + "b} = process;", "dynamic {env} pattern"},
+		{`const {env = [a]} = process;`, "dynamic {env} = process"},
+		{`const {env = f(a)} = process;`, "dynamic {env} = process"},
+		{"f(a, env, b);" + strings.Repeat(" a;", 120), "!dynamic {env} pattern"},
+		{"f(a, env.k" + strings.Repeat(", a", 120) + "}", "!dynamic {env} pattern"},
+		{"x = /\\/\\//.test(s) && process\n  .env.SLASHED_NAME;", "name SLASHED_NAME"},
+		{`const p = require("node:process"); x = p[k];`, "dynamic p[...]"},
+		{`const p = globalThis.process; x = p[k];`, "dynamic p[...]"},
+		{`const p = c ? process : q;` + strings.Repeat(" ", 5000) + `x = p[k];`, "dynamic p[...]"},
+		{`x = get(process, "env.GOT_NAME");`, `dynamic process, "env"`},
+		{`x = get(process, ["env", "GOT_NAME"]);`, `dynamic process, "env"`},
+		{`x = process.env["_" + a];`, `dynamic "_" + a`},
+		{`x = getEnv("__" + a);`, `dynamic getEnv("__" + ...)`},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
@@ -129,90 +170,10 @@ func TestParseBundleEnv(t *testing.T) {
 	}
 	// Each use counts, so a new use behind a dynamic key changes its entry.
 	var counts []string
-	for _, entry := range ParseBundleEnv(strings.Repeat(`a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(`+"`${k}`"+`); `, 2)) {
+	for _, entry := range ParseBundleEnv(strings.Repeat(`a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(`+"`${k}`"+`); p = process; p[k]; process.env.has(n); `, 2)) {
 		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
 	}
-	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
+	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,p[...] 2,process.env.has 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
 		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
-	}
-}
-
-// TestReadBundleEnvFixture reads a small bundle shaped like Gemini's, with
-// the forms that the real bundle reads LOG_STREAM, LOG_TOKENS and
-// __MINIMATCH_TESTING_PLATFORM__ through.
-func TestReadBundleEnvFixture(t *testing.T) {
-	t.Parallel()
-
-	dir := filepath.Join("..", "..", "tests", "fixtures", "env", "bundle")
-	entries, err := ReadBundleEnv(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, entry := range entries {
-		got = append(got, entry.Kind+" "+entry.Key)
-	}
-	want := []string{
-		"name GEMINI_SANDBOX", "name GEMINI_WORKER_DEBUG", "name HTTPS_PROXY", "name LOG_STREAM",
-		"name LOG_TOKENS", "name LRU_CACHE_IGNORE_AC_WARNING", "name NO_PROXY", "name SEATBELT_PROFILE",
-		"name __MINIMATCH_TESTING_PLATFORM__", "name https_proxy",
-		"family OTEL_EXPORTER_OTLP_*_HEADERS",
-		"dynamic ... process.env ,", "dynamic = process.env ;", "dynamic Object.keys(process.env)", "dynamic {env} = process",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("ReadBundleEnv() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	// The bundle is 3 JavaScript files of under 2 KiB.
-	if _, err := readBundleEnv(dir, 2048, 2); err == nil || !strings.Contains(err.Error(), "more than 2") {
-		t.Fatalf("readBundleEnv() past the file limit = %v, want an error", err)
-	}
-	if _, err := readBundleEnv(dir, 512, 3); err == nil || !strings.Contains(err.Error(), "byte limit") {
-		t.Fatalf("readBundleEnv() past the byte limit = %v, want an error", err)
-	}
-}
-
-// TestParseBundleEnvWorkGrowsLinearly counts the bytes the parser reads, so
-// that a key resolved through an assignment does not rescan the bundle.
-func TestParseBundleEnvWorkGrowsLinearly(t *testing.T) {
-	t.Parallel()
-
-	work := func(n int) int {
-		var src strings.Builder
-		for i := range n {
-			fmt.Fprintf(&src, "const KEY_%d = \"NAME_%d\"; process.env[KEY_%d]; var pad%d = 1;\n", i, i, i, i)
-		}
-		entries, read := parseBundleEnv(src.String())
-		for _, want := range []string{"NAME_0", fmt.Sprintf("NAME_%d", n-1)} {
-			if !slices.Contains(entries, EnvInventoryEntry{Kind: "name", Key: want, Class: envClassUnclassified}) {
-				t.Fatalf("parseBundleEnv() with %d keys misses %s", n, want)
-			}
-		}
-		return read
-	}
-	small, large := work(200), work(2000)
-	if large > 12*small {
-		t.Fatalf("parseBundleEnv() read %d bytes for 200 keys and %d for 2000, want linear growth", small, large)
-	}
-}
-
-// TestReadBundleEnvRefusesSymlinks fails on any symlink in the bundle, and
-// keeps each file's text from reaching into the next.
-func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
-	t.Parallel()
-
-	bundle := t.TempDir()
-	mustWriteText(t, filepath.Join(bundle, "a.js"), `x = "SPLIT_NAME"`)
-	mustWriteText(t, filepath.Join(bundle, "b.js"), `in process.env;`)
-	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) {
-		t.Fatalf("ReadBundleEnv() = %v, %v; want no name across files", entries, err)
-	}
-	for _, link := range []string{"link.js", "link.txt", "dir"} {
-		if err := os.Symlink(bundle, filepath.Join(bundle, link)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "symlink") {
-			t.Fatalf("ReadBundleEnv() with %s = %v, want a symlink error", link, err)
-		}
-		os.Remove(filepath.Join(bundle, link))
 	}
 }

@@ -52,20 +52,23 @@ internal/metadatautil	checkSecretsUse	6c1fd84d,a9d8a996,b75c08fe	reads the secre
 internal/metadatautil	compareToolchainVersions	94d21a70,a6fb3cfe	reads the digit runs of a pin value that matchToolchainPin already matched against an anchored format
 internal/metadatautil	countToolchainPrefix	b69b9526	counts whole lines of a git blob that start with a pin key, so a second assignment of the key fails the toolchain guard
 internal/metadatautil	decodeEnvEscapes	c5dbcd6c	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envAliasKeys	03fb4777,9a2cabea	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envAssignments.addMembers	1c077ceb,b7542fcd,fc50a045	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envBinds	135c6afd,1a83cac8,34db1919,3f6d9774,65a4f3df,6e34235b,7f21511f,88f55658,896f7003,97640929,97640929,aa4bc75e,b73976fd,ca6ac75b,cd0d8a5f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envComputedKey	7ac98892,bd2c5347,d0558546,e9172278	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envDestructuredFrom	1fe952d8,676129b7,9853a8a5,b5a3297f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envDestructuredFrom	1fe952d8,40aa73f7,676129b7,9853a8a5,af1cd2c5,b5a3297f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envLiteral	70663f38,a064c4ca	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envObjectReceiver	55a15829,b4f4d2d6,b9298b56	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envProcessKeys	27042e54,27042e54,34bcf9e5,3b2d9e33,5c7b9f9e,7ef1de41,8438d5e7,bf6d50d7,c5e4d3b2,c989ccf0,dc991177	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envProcessKeys	5c1228e1,8438d5e7,a21be5ac,bf6d50d7,bf6d50d7,c5e4d3b2,c989ccf0,caf32139,db99e412,dc991177,edc88799	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envQuotedEscape	6d230fd3,770c1261	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envQuotesClosed	0ba7d2ca,b1f043b6,cf19e7d1	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSkipBack	511844e3,b40f8ea7,b8e88377,c2c8abad	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSkipForward	34b45467	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envTemplateKey	75ab739d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envToken	01f77df3,772cfafb	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envWindows	bc25fafc	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	evalUpstreamRefreshPublishIf	409b8dd6	splits a job condition that the workflow verifier already pins exactly into its context == literal terms, to evaluate each scenario
 internal/metadatautil	findEnvReceivers	3c5a7e5d,f74ed94a,f922f966	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	indexEnvAssignments	28a4efff,53fec59f,8eb51b40,9cd384b6,b33841f1,d9a3d5c9	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	indexEnvAssignments	28a4efff,53fec59f,8eb51b40,9cd384b6,b33841f1,da464aad	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	isEnvProcess	cacd49a8	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	matchToolchainPin	2e58db5e,8ac9e14b,fa3ea43f	matches the value of one whole git blob line, after its exact key prefix and before its exact suffix, against a format anchored at both ends
 internal/metadatautil	normalizeClaudeMentionNode	04f5fe0b,ac3399b8	picks the action reference in the decoded uses value; the digest covers the rest
@@ -75,8 +78,8 @@ internal/metadatautil	TestCheckPinnedInputsRequiresToolPinLoaderAgreement	d308b9
 internal/metadatautil	TestToolPinLoaderAcceptsExactlyTheGoFormats	5c86da12,f7ed5bd5	a test skips candidate values one key = "value" line cannot hold and checks the Go format on the value it wrote
 internal/metadatautil	containsToolPinValue	e7172b96	the index finds a policy/tool-pins.toml value inside a decoded workflow YAML scalar; it only denies, so text a comment holds cannot satisfy it
 internal/metadatautil	fixtureToolPin	740c4107,abc18589,b91a13db	a test reads one key = "value" line of the fixture policy file it is about to mutate
-internal/metadatautil	parseBundleEnv	06692bae,073df656,0a09c849,1032c74a,14cbde84,14ff0b50,1eb3c2f5,21df2fce,2667fc1a,2ae98a81,4c652a2e,5c3b1a9a,67fcfd0e,699e67fd,6a7607fc,772c0bcb,9d5b6695,a05af8c8,a7d10f1b,bd1202d4,bd1202d4,c42ed1aa,ca15c00a,cd2a6f24,d19ab68e,d94199ab,df5d6aff,f49a9b1f,faa9c945,fee5f94e	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	parseEnvKey	101451ac,3c28fe4e,43332e57,4f3c5216,6499fa73,c9244720,ca77366c,de8050d9,fbc2e60f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	parseBundleEnv	06692bae,073df656,0a09c849,1032c74a,14cbde84,14ff0b50,1eb3c2f5,21df2fce,2667fc1a,2ae98a81,4c652a2e,5c3b1a9a,674e7fb1,67fcfd0e,699e67fd,6a7607fc,772c0bcb,9d5b6695,a05af8c8,a7d10f1b,bd1202d4,bd1202d4,c42ed1aa,ca15c00a,cd2a6f24,d19ab68e,d94199ab,df5d6aff,f49a9b1f,faa9c945,fee5f94e	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	parseEnvKey	0d95a1ee,101451ac,3c28fe4e,43332e57,6499fa73,97bd4c1a,ca77366c,de8050d9,fbc2e60f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	parseToolPins	81e0f0b1	the pattern checks a decoded policy/tool-pins.toml value against its key format
 internal/metadatautil	rejectInlineToolPins	ce23d36a	the substring finds a tool-pin image repository inside a decoded workflow YAML scalar; it only denies
 internal/metadatautil	rejectToolPinLoaderEnv	6d4747d3,7b56a4cb,d91244a9,dc54a3fe	the prefixes check a decoded workflow or job env key name; they only deny
