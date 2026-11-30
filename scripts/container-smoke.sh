@@ -1000,7 +1000,7 @@ check() {
     # The admin policy leaves these calls to the planted policy files.
     def mcp: {mcp: "deny"};
     # Each such call has its own line, so it can change on its own.
-    def agent: {agent: "allow"};
+    def agent: {agent: "deny"};
     def planted: mcp + agent;
     .copies > 0 and .gaps == [] and ('"${filter}"')' "${c}/out.json" >/dev/null || {
     echo "Gemini admin policy canary (${name}) failed:" >&2

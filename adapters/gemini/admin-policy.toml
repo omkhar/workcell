@@ -37,6 +37,16 @@ decision = "deny"
 priority = 999
 modes = ["default", "autoEdit"]
 
+# Gemini runs no subagent outside yolo mode. A subagent that the agent defines
+# starts its own MCP servers, and a prompt for invoke_agent does not guard it:
+# Gemini asks again under the subagent's own name, which a policy file or a
+# name such as glob can allow.
+[[rule]]
+toolName = "invoke_agent"
+decision = "deny"
+priority = 999
+modes = ["default", "autoEdit", "plan"]
+
 # Plan mode keeps the limits of Gemini's own plan policy, so a policy that the
 # agent writes cannot lift them. Gemini runs no shell command, asks before a
 # web fetch, a skill or leaving plan mode, and changes only plan files.

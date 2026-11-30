@@ -189,6 +189,8 @@ The GitHub Releases page contains old details that are not in this file.
   outside yolo mode (`scripts/container-smoke.sh`). A run with no terminal can
   no longer enter plan mode. Gemini saves no "always allow" answer and runs no
   tool discovery command.
+- Outside yolo mode, Gemini runs no subagent
+  (`adapters/gemini/admin-policy.toml`).
 
 ### Security hardening
 

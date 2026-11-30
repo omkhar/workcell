@@ -177,6 +177,10 @@ before `write_file`, `replace` and `web_fetch`. A run with no terminal turns
 each prompt into a refusal, so it cannot enter plan mode. Outside plan mode,
 `exit_plan_mode` stays refused, because it would switch such a run to yolo.
 
+Outside yolo mode, Gemini runs no subagent, since `invoke_agent` stays refused
+there. A subagent starts its own MCP servers. A prompt for `invoke_agent` would
+not guard it, because Gemini checks the subagent under its own name.
+
 In plan mode, Gemini runs no shell command and changes only plan files. It
 asks before `web_fetch`, `activate_skill` and leaving plan mode.
 
@@ -199,11 +203,11 @@ The policy covers tool calls only. These paths remain open:
 - An MCP server in Gemini's settings starts without a prompt.
 - A read-only shell command such as `ls`, `cat` or `id` on workspace files
   runs without a prompt, as in Gemini's own policy.
-- A subagent that the agent defines in `~/.gemini/agents` runs without a
-  prompt and starts its own MCP servers.
 - In autoEdit mode, a file change or a web fetch shows no prompt, as upstream.
   Gemini skips the prompt for those tools in that mode even when a policy asks.
 - The agent can change `trustedFolders.json` during a session.
+- In plan mode, a policy file that the agent writes can allow `write_todos`
+  and the tracker tools. Those tools change only Gemini's own task list.
 
 ### Provider trust and permissions
 
