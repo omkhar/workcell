@@ -2525,6 +2525,15 @@ export GOOGLE_API_CERTIFICATE_CONFIG=""
 export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=""
 export NODE_TLS_REJECT_UNAUTHORIZED=""
 export GITHUB_TOKEN=""
+export OAUTH_CALLBACK_HOST=""
+export OAUTH_CALLBACK_PORT=""
+export GOOGLE_CLOUD_WORKSTATIONS=""
+export WEB_HOST=""
+export TEST_SRCDIR=""
+export TEST_WORKSPACE=""
+export BAZEL_TEST=""
+export RUNFILES_DIR=""
+export DEV=""
 unset GH_CONFIG_DIR
 copilot_github_token="$(workcell_load_copilot_github_token)"
 token_file="$(head -n1 "${WORKCELL_RUNTIME_COPILOT_TOKEN_FILE_PATH}")"
@@ -2766,11 +2775,11 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 }
 
 // TestCheckProviderLauncherAuthorityCount asserts the check list contains
-// exactly eighty-eight invariants, guarding against an accidentally truncated or
+// exactly ninety-seven invariants, guarding against an accidentally truncated or
 // duplicated migration of the shell block.
 func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 	got := len(providerLauncherAuthorityChecks())
-	const want = 88
+	const want = 97
 	if got != want {
 		t.Fatalf("providerLauncherAuthorityChecks() has %d checks, want %d", got, want)
 	}
@@ -2778,7 +2787,7 @@ func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 
 // TestCheckProviderLauncherAuthorityRealRepo asserts that the real
 // provider-wrapper.sh, workcell-launcher.rs, launcher_common.rs, and lib.rs in
-// this repository satisfy all eighty-eight provider-launcher-authority invariants.
+// this repository satisfy all ninety-seven provider-launcher-authority invariants.
 // This is the key guard against a mis-transcribed needle, a mis-resolved
 // variable needle, or a wrong target file: if any Go pattern is not a byte-exact
 // substring of the actual file (or the wrong file), this test fails with the

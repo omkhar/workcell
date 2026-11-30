@@ -150,6 +150,11 @@ The authentication and token storage choices are pinned too, as are
 variables such as `GOOGLE_GEMINI_BASE_URL` and `CODE_ASSIST_ENDPOINT` and the
 proxy variables stay with the egress controls.
 
+It pins the OAuth callback host and port and the Cloud Workstations redirect
+host of Gemini's sign-ins. It pins the Bazel test variables, which make Gemini
+trust executables under the working directory. It pins `DEV`, which connects
+the terminal UI to React DevTools.
+
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
 `--is-command` (`internal/providerpolicy/providerpolicy.go`).

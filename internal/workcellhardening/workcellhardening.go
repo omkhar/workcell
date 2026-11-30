@@ -2105,9 +2105,18 @@ var geminiTrustEnvKnobs = []string{
 	`export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=""`,
 	`export NODE_TLS_REJECT_UNAUTHORIZED=""`,
 	`export GITHUB_TOKEN=""`,
+	`export OAUTH_CALLBACK_HOST=""`,
+	`export OAUTH_CALLBACK_PORT=""`,
+	`export GOOGLE_CLOUD_WORKSTATIONS=""`,
+	`export WEB_HOST=""`,
+	`export TEST_SRCDIR=""`,
+	`export TEST_WORKSPACE=""`,
+	`export BAZEL_TEST=""`,
+	`export RUNFILES_DIR=""`,
+	`export DEV=""`,
 }
 
-// providerLauncherAuthorityChecks returns the eighty-eight provider-launcher-authority
+// providerLauncherAuthorityChecks returns the ninety-seven provider-launcher-authority
 // invariants in the same order as the former inline block in
 // scripts/verify-invariants.sh (the block between the Copilot / docker-run
 // group `go_verify_citools` call and the pinned-native-Claude-exec probe at the
@@ -2297,7 +2306,7 @@ func providerLauncherAuthorityChecks() []check {
 	return cs
 }
 
-// CheckProviderLauncherAuthority runs the eighty-eight provider-launcher-authority
+// CheckProviderLauncherAuthority runs the ninety-seven provider-launcher-authority
 // invariants against the repo rooted at rootDir, in the shell's original order.
 // It returns nil when every invariant holds (the shell's exit 0), or an error
 // whose message equals the shell's stderr for the first violated invariant (the

@@ -445,6 +445,18 @@ sanitize_gemini_sandbox_env() {
   export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=""
   export NODE_TLS_REJECT_UNAUTHORIZED=""
   export GITHUB_TOKEN=""
+  # The OAuth callback listener and redirect host of Gemini's sign-ins.
+  export OAUTH_CALLBACK_HOST=""
+  export OAUTH_CALLBACK_PORT=""
+  export GOOGLE_CLOUD_WORKSTATIONS=""
+  export WEB_HOST=""
+  # A Bazel test variable makes Gemini trust executables under the working
+  # directory, and DEV=true connects the terminal UI to React DevTools.
+  export TEST_SRCDIR=""
+  export TEST_WORKSPACE=""
+  export BAZEL_TEST=""
+  export RUNFILES_DIR=""
+  export DEV=""
 }
 
 gemini_provider_script_path() {

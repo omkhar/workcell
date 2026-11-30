@@ -225,7 +225,8 @@ The fixes are below.
   variables, so a `.env` file cannot turn telemetry on or log prompts to a
   file (`runtime/container/provider-wrapper.sh`). It also pins the
   `GEMINI_PROMPT_*` section switches, the log file variables and the
-  authentication and TLS variables that Gemini reads.
+  authentication and TLS variables that Gemini reads. The OAuth callback and
+  redirect host variables, the Bazel test variables and `DEV` are pinned too.
 
 ### Added
 
