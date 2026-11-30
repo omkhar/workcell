@@ -754,6 +754,7 @@ internal/metadatautil	lanePatternEnds	8326705d	the check reads the syntax a clos
 internal/metadatautil	upstreamRefreshPublishLine	9c76a6ff,be9a3ebb,c34e5f3c,ca49f605,de3ca2d8	a test helper cuts the publish job of the real upstream-refresh workflow at its fixed job keys and returns the one line with a fixed prefix, so a test can pin that line; it reads a checked-in workflow, not untrusted text
 internal/testkit	newToolchainGuardRepo	a049c102	picks a file mode for a fixture path from a fixed list by its .sh suffix; it reads a path, not script text
 internal/testkit	toolchainGuardEdit	49c85789	keeps a fixture script executable after an edit by its .sh suffix; it reads a path, not script text
+internal/testkit	TestUpstreamRefreshPublishListsCLIOptionChanges	7dd7468c,d988821c,db60c1a4	a test assertion on the rendered output that the test itself produces
 internal/metadatautil	checkToolchainPinOrder	4ba4ae12,4ecccba8	splits a pin value that toolchainPinRule matched against an anchored format at its @ to compare tracks; it reads a checked value, not free text
 internal/metadatautil	laneOneWord	5c8393e9,7ca10c1f	the check refuses a skipped argument word whose syntax, from a closed reader, holds an unquoted expansion, brace or pattern, or whose spelling holds an @; a refused word makes every branch run, which fails closed
 internal/metadatautil	laneStartupStep	313e3c8c,d2689201,ed1c281b	the checks read a step's run text from a workflow's YAML for a ${{ expression, for a GITHUB_PATH name outside the lines laneToolLines blanks, and for a GITHUB_ENV write of a startup name; a match moves the step and every later one, which only fails closed
@@ -783,6 +784,9 @@ internal/metadatautil	laneIfParser.compare	51b05ee3,b961a694	the check reads the
 internal/metadatautil	laneIfParser.operand	a8a59df2,cc5012e4	the check reads the tokens of a closed tokenizer of a GitHub if expression for literals, names, calls and property access; any token outside that grammar fails the parse, which voids the event subject
 internal/metadatautil	laneIfParser.parse	e40fa2fa	the check splits a GitHub if expression with a closed tokenizer and refuses fromJSON and format; any text the tokenizer does not take fails the parse, which voids the event subject
 internal/metadatautil	laneReachable	208dccaf,77852a45	the check strips one ${{ }} around a GitHub if expression before the closed parser reads it; any text it cannot parse voids the event subject
+internal/metadatautil	TestReconcileFlagInventoryDeniesNewAndDropsGoneOptions	3a298bfd,4bbfccab	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	TestReconcileFlagInventoryFailsClosed	599349e2,a0b5881c	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	editFlagsArray	baaed7af,bdaf16d7,c538bc69,fcb8df4f	the matches find the one [flags] array in the reviewed manifest text and refuse any other layout; reconcileManifest then decodes the result with ParseManifest and fails unless only allow and deny changed
 internal/metadatautil	DependabotInputs.Run	aa414388	the regexp checks a branch name from the GitHub API against a whole-name pattern; a miss skips the PR
 internal/metadatautil	DependabotInputs.git	cf9ea60e	the prefix drops GIT_ variables from the child environment; it reads variable names, not content
 internal/metadatautil	DependabotInputs.review	d75374a2	the regexp checks the shape of a commit name from the GitHub API; a miss leaves the PR
