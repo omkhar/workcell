@@ -58,6 +58,11 @@ var codexUnsafeAttached = []string{
 	"--search", "--ignore-rules",
 }
 
+// CodexBooleanShorts are the allowed short options of the pinned Codex CLI
+// that take no value, so clap reads the next letter of a bundled group as one
+// more option. -c, -i, -m and -o take a value.
+const CodexBooleanShorts = "hV"
+
 const codexMalformedKey = "__workcell_malformed__"
 
 // Codex is the reviewed Codex CLI argument policy. Value-taking global
@@ -65,7 +70,10 @@ const codexMalformedKey = "__workcell_malformed__"
 // is never read as the command (`--model gpt-5 plugin`). Keep the
 // value-taking set in lockstep with codex_first_subcommand in
 // runtime/container/provider-wrapper.sh.
-func Codex(args []string, s Session) error {
+func Codex(args []string, s Session) error { return codex(args, s, Adapters["codex"].Deny) }
+
+// codex is Codex with deny, the manifest deny list (see manifestDenied).
+func codex(args []string, s Session, deny []string) error {
 	if s.allowsBreakglass() {
 		return nil
 	}
@@ -219,6 +227,13 @@ func Codex(args []string, s Session) error {
 			v := shortValue(arg)
 			if err := config(v, v); err != nil {
 				return err
+			}
+		default:
+			// The cases above own -p and --profile, which the manifest
+			// denies but the managed profile may use. clap compares option
+			// names exactly.
+			if shown, ok := manifestDenied(deny, arg, exactName, CodexBooleanShorts); ok {
+				return refuse(unsafe + shown)
 			}
 		}
 	}
