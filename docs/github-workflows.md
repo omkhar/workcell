@@ -56,7 +56,7 @@ For an approved large adapter PR, use both required options:
 | `bench.yml` | Measures exec-guard performance on a schedule or manual run. |
 | `ci-insights.yml` | Writes weekly flake and cost reports. See [CI reliability](ci-efficiency-and-reliability.md). |
 | `claude-mention.yml` | Answers an `@claude` mention by the repository owner. See [Claude mention](#claude-mention). |
-| `bot-merge.yml` | Merges bot PRs that pass every check, and commits the action inputs table of a Dependabot bump. See [Bot merge](#bot-merge). |
+| `bot-merge.yml` | Merges bot PRs that pass every check. See [Bot merge](#bot-merge). |
 | `ci.yml` | Runs repository validation, smoke tests, reproducibility, install checks, PR-shape checks, and required hostile-environment reruns. |
 | `codeql.yml` | Scans the shipped Go, Rust, and JavaScript code. |
 | `dependabot-follow-up.yml` | Makes the action inputs patch that a Dependabot bump needs. See [Dependabot follow-up](#dependabot-follow-up). |
@@ -401,12 +401,11 @@ The comment lists each PR, its commit, the merge decision, the cool-off policy, 
 
 ### Accepted risk: writer push before bot merge
 
-Bot merge merges only the head it checked, but a repository writer can push to the bump branch before the check.
-GitHub verifies a commit's signature, not its author, so the writer can name the bot as the author.
-The scope guard of the PR's kind still limits what that commit can change.
-
-The repository has one writer, so the owner accepted this risk.
-Revisit this risk when a second maintainer gets write access.
+`branch-writers` excludes `codex/upstream-refresh-*`, so a repository writer can push to a bump branch.
+A writer can sign a commit with their own key and name the bot as its author.
+Bot merge holds such a commit, because GitHub signed none of it as `web-flow` (see [Bot merge](#bot-merge)).
+A writer branch can also run a workflow that posts a check run under GitHub Actions.
+Step 3 of [Bot merge administrator steps](#bot-merge-administrator-steps) closes both.
 
 ### Upstream refresh administrator steps
 
@@ -559,7 +558,6 @@ Its row must match the `action.yml` at that commit, which `--verify` fetches aga
 ### Daily Dependabot check
 
 The daily Dependabot check applies the patch with no new credential.
-It is the fallback when [bot merge](#bot-merge) cannot commit the patch.
 
 Run these steps for each open Dependabot PR whose `Validate repository` check is red.
 Every command runs from a clean checkout of `origin/main` at `MAIN`.
@@ -647,40 +645,49 @@ The job does not push: a `GITHUB_TOKEN` push starts no CI, and an App token need
 ## Bot merge
 
 `bot-merge.yml` runs `workcell-citools bot-merge` from `main` every 20 minutes, in the `upstream-refresh` environment (`internal/metadatautil/bot_merge.go`).
-It writes only with the App token, and reads the bot branches only as data.
-Any doubt holds a PR, and the run summary lists each bot PR and its result.
+It writes only with the App token, reads the bot branches only as data, and holds a PR on any doubt.
 
 It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refresh[bot]` (user 336560412) only when all of these hold:
 
-- The PR is open, ready, and based on `main`, with no `needs-human-review` label.
-- Its branch is in this repository, and the branch name matches its bot.
-- Each commit has a verified signature. The bot wrote it, or it is an App commit of the action inputs table, or it merges in `main`.
-- The change from the merge base passes the provider or toolchain scope guard, or the Dependabot line rules.
-- No latest review requests changes, and no review thread is open.
-- No latest check run or commit status failed or still runs, and each required check passed in a GitHub Actions run (app 15368).
+- The PR is open, ready, based on `main`, from a branch of this repository named for its bot, and not labeled `needs-human-review`.
+- Each commit has a `valid` signature. A one-parent commit has the bot as author and `web-flow` (user 19864447) as committer.
+  Each merge is the clean `git merge-tree` result of a parent and a commit of `main`.
+- The change from the merge base passes the provider or toolchain scope guard, or the Dependabot rules.
+- No latest review requests changes, and no review thread is open, before the checks and again before the merge.
+- Each required check is a job that passed, and no job failed or still runs.
+  A job counts in the latest attempt of a run of a workflow on `main`, for this head and branch.
+  The run is not cancelled, and its event is `pull_request`, `pull_request_target`, or `push`.
+  Any workflow can post a check run of GitHub Actions (app 15368), so those do not count.
+  No other check run or status may fail or still run.
 
-A PR behind `main` gets a branch update, and CI runs again.
-GitHub turns down an App update that brings in a workflow change from `main`, so that PR waits for a rebase.
-Otherwise the job reads the PR again, and merges the head it checked with the merge method.
-It merges one PR a run, and a PR that GitHub turns down waits for the next run.
+The App's one-parent commits come only from `publish`, which ran the scope guard, the re-derivation, and the cool-off.
+GitHub signs a commit as `web-flow` only when the bot makes it through GitHub, so a writer's key cannot.
 
-The App has no Workflows permission and must not get one.
-So a PR that changes `.github/workflows/` waits for a person.
-For a Dependabot action bump, the job first runs the [Dependabot follow-up](#dependabot-follow-up) commands from `main`, in a worktree of the head.
-It commits a changed table alone with `createCommitOnBranch` and `expectedHeadOid`, so GitHub signs it on the checked head.
+The Dependabot rules allow a changed line of `go.mod`, `go.sum`, or an image `ARG` of the two Dockerfiles.
+A `go.mod` bump only moves a listed module to a newer release `vX.Y.Z`.
+`replace`, `exclude`, `toolchain`, and pseudo-versions wait for a person, as do npm files, since a lockfile is not a line format.
+
+A PR behind `main` gets a branch update, and CI runs again; Dependabot then no longer rebases it.
+Otherwise the job reads the PR again, and merges the head it checked, one PR a run.
+
+The App lacks the Workflows permission, so a PR that changes `.github/workflows/`, such as an action bump, waits for a person.
 
 ### Bot merge administrator steps
 
-An administrator makes these ruleset changes; this repository does not make them:
+The hosted-controls policy and audit limit the `upstream-refresh` environment to `main`, so no other branch gets the App key.
+An administrator makes these ruleset changes, step 3 first; until step 1, GitHub turns down each merge of the App.
 
-1. On `main-review` (14248109), add the bypass actor `Integration` 5150266 with `bypass_mode` `pull_request`.
-   The App can then merge a PR with no approval, but it still cannot push to `main`.
-   The bypass skips the whole pull request rule, so the job checks review threads and requested changes itself.
-   The status-check ruleset keeps no Integration bypass, and the hosted-controls audit allows only this actor here.
-2. Exclude `refs/heads/dependabot/**` from `branch-writers` (26765625).
-   Add a ruleset on `refs/heads/dependabot/**` with the same rules and three bypass actors.
-   They are administrators, Dependabot (`Integration` 29110), and the App (`Integration` 5150266, `always`).
-   The App can then update Dependabot branches and commit the table to them.
+1. On `main-review` (14248109), add this bypass actor:
+   `{"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "pull_request"}`.
+   The bypass skips the whole pull request rule, so the job checks reviews and threads itself.
+2. Add `refs/heads/dependabot/**` to the `exclude` list of `branch-writers` (26765625).
+   Add the ruleset below with `dependabot/**` in place of the name pattern, and also `Integration` 29110 (Dependabot) with `always`.
+   The App can then update a Dependabot branch.
+3. Add this ruleset, so that only an administrator and the App write a bump branch:
+
+   ```json
+   {"name": "upstream-refresh-writers", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/codex/upstream-refresh-*"], "exclude": []}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}, {"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "always"}]}
+   ```
 
 ## Validator identity
 

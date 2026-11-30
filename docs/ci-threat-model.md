@@ -104,7 +104,7 @@ It mints a GitHub App token with `contents: write` and `pull-requests: write`.
 It uses that token to create a signed branch commit and a bump PR for each candidate.
 It labels a PR whose scope guard did not pass `needs-human-review`.
 
-The bot-merge job uses the same App to update a branch, merge a PR, or commit the action inputs table to a Dependabot branch.
+The bot-merge job uses the same App to update a branch or merge a PR.
 It reads the bot branches only as data, and merges only the head it checked (see `docs/github-workflows.md`).
 The App has no Workflows permission, so the job does not publish a candidate that changes `.github/workflows/`.
 

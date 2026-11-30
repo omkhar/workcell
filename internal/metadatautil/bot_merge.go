@@ -6,7 +6,6 @@ package metadatautil
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,16 +21,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/omkhar/workcell/internal/rootio"
 	"github.com/omkhar/workcell/internal/tomlsubset"
 )
 
-// Bot merge merges bot PRs that pass every check below, and commits the action
-// inputs table of Dependabot action bumps. See docs/github-workflows.md.
+// Bot merge merges bot PRs that pass every check below. See
+// docs/github-workflows.md.
 const (
-	botMergeActionsAppID = 15368     // GitHub Actions: only its check runs count.
+	botMergeActionsAppID = 15368     // GitHub Actions: its checks are read as workflow jobs.
+	botMergeJobApp       = -1        // a job of a workflow run from main, not a check run
 	botMergeDependabotID = 49699333  // dependabot[bot]
 	botMergeRefreshBotID = 336560412 // workcell-upstream-refresh[bot]
+	botMergeWebFlowID    = 19864447  // web-flow, which commits what GitHub signs
 	botMergeHoldLabel    = "needs-human-review"
 )
 
@@ -40,24 +40,19 @@ var (
 	botMergeRefreshRE    = regexp.MustCompile(`^codex/upstream-refresh-(provider|toolchain)-[0-9]+$`)
 	botMergeDependabotRE = regexp.MustCompile(`^dependabot/[a-z_]+(/[A-Za-z0-9_.-]+)+$`)
 	botMergeWorkflowRE   = regexp.MustCompile(`^\.github/workflows/[^/]+\.ya?ml$`)
-	botMergeUsesRE       = regexp.MustCompile(`^ *(?:- )?uses: ([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@[0-9a-f]{40}(?: # \S+)?$`)
-	botMergeResolvedRE   = regexp.MustCompile(`^ *"resolved": "https://registry\.npmjs\.org/[^"\s]+",?$`)
 	botMergeImageRE      = regexp.MustCompile(`^ARG ([A-Z0-9_]+_IMAGE=[a-z0-9./_-]+):[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}$`)
-	botMergePackageRE    = regexp.MustCompile(`^ +"((?:@[a-z0-9._-]+/)?[a-z0-9._-]+)": "[~^]?[0-9][0-9A-Za-z.+-]*",?$`)
-	botMergeAnyLineRE    = regexp.MustCompile(`^.*$`)
+	botMergeReleaseRE    = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 	// botMergeDependabotRules gives each file a Dependabot PR may edit the shape
-	// of its changed lines. A group pairs them: a bump removes each name it adds.
+	// of its changed lines. Group 1 pairs them: a bump removes each name it
+	// adds. Group 2 is a release version that must go up. Go checks each go.sum
+	// line when it downloads a module, and a module enters only through go.mod.
+	// npm files are held, because a lockfile is not a line format.
 	botMergeDependabotRules = map[string]*regexp.Regexp{
-		"go.mod":                       regexp.MustCompile(`^(?:require |\t)[A-Za-z0-9_.~/-]+ v[0-9A-Za-z.+-]+(?: // indirect)?$`),
+		"go.mod":                       regexp.MustCompile(`^(?:require |\t)([A-Za-z0-9_.~/-]+) (v[0-9A-Za-z.+-]+)(?: // indirect)?$`),
 		"go.sum":                       regexp.MustCompile(`^[A-Za-z0-9_.~/-]+ v[0-9A-Za-z.+-]+(?:/go\.mod)? h1:[A-Za-z0-9+/]+=*$`),
 		"runtime/container/Dockerfile": botMergeImageRE,
 		"tools/validator/Dockerfile":   botMergeImageRE,
-		"runtime/container/providers/package.json":      botMergePackageRE,
-		"tools/markdownlint/package.json":               botMergePackageRE,
-		"runtime/container/providers/package-lock.json": botMergeAnyLineRE,
-		"tools/markdownlint/package-lock.json":          botMergeAnyLineRE,
-		workflowActionInputsPath:                        regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}\t[A-Za-z0-9_.,-]*$`),
 	}
 )
 
@@ -157,10 +152,15 @@ type (
 		}
 	}
 	botMergeCommit struct {
-		SHA     string
-		Author  *botMergeUser
-		Parents []struct{ SHA string }
-		Commit  struct{ Verification struct{ Verified bool } }
+		SHA               string
+		Author, Committer *botMergeUser
+		Parents           []struct{ SHA string }
+		Commit            struct {
+			Verification struct {
+				Verified bool
+				Reason   string
+			}
+		}
 	}
 	botMergeRun struct {
 		ID                       int64
@@ -175,7 +175,6 @@ type BotMerge struct {
 	Repo, Root  string
 	Required    []string
 	Read, Write BotMergeClient
-	Fetch       ActionMetadataFetcher
 	Out         io.Writer
 }
 
@@ -183,7 +182,7 @@ type BotMerge struct {
 // unsets the tokens, so that no git child inherits them.
 func NewBotMergeFromEnv(root string, out io.Writer) (BotMerge, error) {
 	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	b := BotMerge{Repo: os.Getenv("GITHUB_REPOSITORY"), Root: root, Fetch: FetchActionMetadata, Out: out,
+	b := BotMerge{Repo: os.Getenv("GITHUB_REPOSITORY"), Root: root, Out: out,
 		Read: BotMergeClient{"https://api.github.com", os.Getenv("WORKCELL_BOT_MERGE_READ_TOKEN"), client}, Write: BotMergeClient{"https://api.github.com", os.Getenv("WORKCELL_BOT_MERGE_WRITE_TOKEN"), client}}
 	_ = os.Unsetenv("WORKCELL_BOT_MERGE_READ_TOKEN")
 	_ = os.Unsetenv("WORKCELL_BOT_MERGE_WRITE_TOKEN")
@@ -222,7 +221,7 @@ func (b BotMerge) git(args ...string) (string, error) {
 	return string(bytes.TrimSpace(out)), err
 }
 
-// Merge merges, updates, patches, or holds each bot PR. It merges one PR at
+// Merge merges, updates, or holds each bot PR. It merges one PR at
 // most, because a merge moves main. A hold is a result, not an error.
 func (b BotMerge) Merge(ctx context.Context) error {
 	var ref struct{ Object struct{ SHA string } }
@@ -234,9 +233,11 @@ func (b BotMerge) Merge(ctx context.Context) error {
 		fmt.Fprintf(b.Out, "main is at %s, not at this checkout; the next run reviews the PRs\n", main)
 		return err
 	}
-	// A bot PR past the first 100 waits for a later run.
 	var prs []botMergePR
 	err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+"/pulls?state=open&base=main&per_page=100", nil, &prs)
+	if len(prs) == 100 {
+		fmt.Fprintln(b.Out, "- more than one page of open PRs: a bot PR past it waits for a later run")
+	}
 	errs, merged := []error{err}, false
 	for _, pr := range prs {
 		if pr.User != (botMergeUser{"dependabot[bot]", botMergeDependabotID}) && pr.User != (botMergeUser{"workcell-upstream-refresh[bot]", botMergeRefreshBotID}) {
@@ -268,8 +269,7 @@ func (b BotMerge) identify(pr botMergePR) (kind string, authors []int64, hold st
 	case slices.Contains(pr.Labels, botMergeLabel{botMergeHoldLabel}):
 		return "", nil, "labeled " + botMergeHoldLabel
 	case pr.User.ID == botMergeDependabotID && botMergeDependabotRE.MatchString(pr.Head.Ref):
-		// The App may add a commit of the action inputs table; commits checks it.
-		return "dependabot", []int64{botMergeDependabotID, botMergeRefreshBotID}, ""
+		return "dependabot", []int64{botMergeDependabotID}, ""
 	case pr.User.ID == botMergeRefreshBotID && botMergeRefreshRE.MatchString(pr.Head.Ref):
 		return botMergeRefreshRE.FindStringSubmatch(pr.Head.Ref)[1], []int64{botMergeRefreshBotID}, ""
 	}
@@ -289,13 +289,8 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	if err != nil {
 		return "", err
 	}
-	if hold, err := b.commits(ctx, pr, kind, authors, main); hold != "" || err != nil {
+	if hold, err := b.commits(ctx, pr, authors, main); hold != "" || err != nil {
 		return "held: " + hold, err
-	}
-	if kind == "dependabot" && strings.HasPrefix(pr.Head.Ref, "dependabot/github_actions/") {
-		if outcome, err := b.patchInputs(ctx, pr); outcome != "" || err != nil {
-			return outcome, err
-		}
 	}
 	if hold, err := b.scope(kind, base, head); hold != "" || err != nil {
 		return "held: " + hold, err
@@ -303,7 +298,7 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	if hold, err := b.reviews(ctx, pr); hold != "" || err != nil {
 		return "held: " + hold, err
 	}
-	pending, failed, err := b.checks(ctx, head)
+	pending, failed, err := b.checks(ctx, pr)
 	if err != nil {
 		return "", err
 	}
@@ -326,14 +321,17 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	}
 	if _, _, hold := b.identify(now); hold != "" || now.Head.SHA != head {
 		return "held: the PR changed during the review", nil
+	} else if hold, err := b.reviews(ctx, now); hold != "" || err != nil {
+		return "held: " + hold, err
 	}
 	// The sha binds the merge to the reviewed head.
 	return botMergeOutcome(b.Write.do(ctx, http.MethodPut, path+"/merge", map[string]string{"sha": head, "merge_method": "merge"}, nil), "the merge", "merged "+head)
 }
 
-// commits needs a verified signature on each commit, an allowed author on one
-// with one parent, and other parents on main for a merge commit.
-func (b BotMerge) commits(ctx context.Context, pr botMergePR, kind string, authors []int64, main string) (string, error) {
+// commits needs a valid signature on each commit. A commit with one parent
+// must come from an allowed author through GitHub, which signs it as web-flow;
+// a writer's own key cannot. A merge must bring in main, as git merges it.
+func (b BotMerge) commits(ctx context.Context, pr botMergePR, authors []int64, main string) (string, error) {
 	// A PR of more than 100 commits does not end at its head here, so it holds.
 	var list []botMergeCommit
 	err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/pulls/%d/commits?per_page=100", b.Repo, pr.Number), nil, &list)
@@ -342,43 +340,19 @@ func (b BotMerge) commits(ctx context.Context, pr botMergePR, kind string, autho
 	}
 	for _, c := range list {
 		switch {
-		case !c.Commit.Verification.Verified || !botMergeSHARE.MatchString(c.SHA):
-			return "commit " + c.SHA + " has no verified signature", nil
-		case len(c.Parents) > 1:
-			for _, parent := range c.Parents[1:] {
-				if _, err := b.git("merge-base", "--is-ancestor", "--end-of-options", parent.SHA, main); err != nil {
-					return "merge " + c.SHA + " brings in a commit that is not on main", nil
-				}
+		case !c.Commit.Verification.Verified || c.Commit.Verification.Reason != "valid" || !botMergeSHARE.MatchString(c.SHA):
+			return "commit " + c.SHA + " has no valid signature", nil
+		case len(c.Parents) == 2:
+			merged, err := b.git("merge-tree", "--write-tree", "--end-of-options", c.Parents[0].SHA, c.Parents[1].SHA)
+			tree, _ := b.git("rev-parse", "--verify", "--end-of-options", c.SHA+"^{tree}")
+			if _, onMain := b.git("merge-base", "--is-ancestor", "--end-of-options", c.Parents[1].SHA, main); err != nil || onMain != nil || merged != tree {
+				return "merge " + c.SHA + " is not a clean merge of main", nil
 			}
-		case c.Author == nil || !slices.Contains(authors, c.Author.ID):
-			return "commit " + c.SHA + " has another author", nil
-		case kind == "dependabot" && c.Author.ID == botMergeRefreshBotID:
-			if names, err := b.git("diff-tree", "--no-commit-id", "--name-only", "-r", "--no-renames", "--root", "--end-of-options", c.SHA); names != workflowActionInputsPath || err != nil {
-				return "App commit " + c.SHA + " changes more than " + workflowActionInputsPath, err
-			}
+		case len(c.Parents) != 1 || c.Author == nil || !slices.Contains(authors, c.Author.ID) || c.Committer == nil || c.Committer.ID != botMergeWebFlowID:
+			return "commit " + c.SHA + " is not a bot commit that GitHub made", nil
 		}
 	}
 	return "", nil
-}
-
-// botMergeScratch runs use on a new private directory, and then removes it.
-func botMergeScratch(use func(dir *os.File, path string) error) error {
-	scratch, err := os.MkdirTemp("", "workcell-bot-merge-")
-	if err != nil {
-		return err
-	}
-	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(scratch)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	defer rootio.RemoveAllAtNoFollow(parent, filepath.Base(cleaned)) //nolint:errcheck // private scratch directory
-	dir, err := rootio.OpenDirectoryAtNoFollow(parent, filepath.Base(cleaned))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return use(dir, cleaned)
 }
 
 // scope checks the change from the merge base with the guard of the PR kind.
@@ -387,26 +361,21 @@ func (b BotMerge) scope(kind, base, head string) (string, error) {
 	if err != nil || kind == "dependabot" {
 		return b.dependabotScope(string(raw), base, head, err)
 	}
-	err = botMergeScratch(func(dir *os.File, path string) error {
-		if kind == "toolchain" {
-			// The toolchain rules read only commits, so the private index stays empty.
-			problems, err := checkToolchainScopeTree(toolchainScopeGit{b.Root, filepath.Join(path, "index")}, string(raw))
-			if err == nil && len(problems) > 0 {
-				err = errors.New(strings.Join(problems, "\n"))
-			}
-			return err
+	var problems []string
+	if kind == "toolchain" {
+		// The toolchain rules read only objects, never the index.
+		problems, err = checkToolchainScopeTree(toolchainScopeGit{b.Root, os.DevNull}, string(raw))
+	} else {
+		var patch []byte
+		if patch, err = b.run("diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--end-of-options", base, head); err == nil {
+			err = checkUpstreamRefreshScopePatch(patch)
 		}
-		patch, err := b.run("diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--end-of-options", base, head)
-		if err == nil {
-			err = rootio.WriteFileAtomicAtNoFollow(dir, "patch", patch, 0o600, ".patch-")
-		}
-		if err != nil {
-			return err
-		}
-		return CheckUpstreamRefreshScope(filepath.Join(path, "patch"))
-	})
+	}
 	if err != nil {
-		return "the " + kind + " scope guard did not pass: " + strings.ReplaceAll(err.Error(), "\n", "; "), nil
+		problems = append(problems, err.Error())
+	}
+	if len(problems) > 0 {
+		return "the " + kind + " scope guard did not pass: " + strings.ReplaceAll(strings.Join(problems, "\n"), "\n", "; "), nil
 	}
 	return "", nil
 }
@@ -416,14 +385,12 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 	if err != nil || len(raw) == 0 || len(fields)%2 != 0 {
 		return "the change list is empty or cannot be read", err
 	}
-	workflows := false
 	for i := 0; i < len(fields); i += 2 {
 		meta, path := strings.Fields(strings.TrimPrefix(fields[i], ":")), fields[i+1]
 		rule, ok := botMergeDependabotRules[path]
 		if botMergeWorkflowRE.MatchString(path) {
-			rule, ok, workflows = botMergeUsesRE, true, true
-		}
-		if !ok || len(meta) != 5 || meta[0] != "100644" || meta[1] != "100644" || meta[4] != "M" {
+			return "it changes .github/workflows/, and the App has no Workflows permission, so a person merges it", nil
+		} else if !ok || len(meta) != 5 || meta[0] != "100644" || meta[1] != "100644" || meta[4] != "M" {
 			return path + " is out of the Dependabot scope (an edit in place of a listed file)", nil
 		}
 		diff, err := b.run("diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--end-of-options", base, head, "--", path)
@@ -431,28 +398,39 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 			return "", err
 		}
 		// Every + or - line after the first hunk header is content.
-		hunks, keys := false, map[string]int{}
+		hunks, keys, versions := false, map[string]int{}, map[string][2]string{}
 		for _, line := range strings.Split(string(diff), "\n") {
 			hunks = hunks || strings.HasPrefix(line, "@@ ")
 			if !hunks || line == "" || line[0] != '+' && line[0] != '-' {
 				continue
 			}
-			match := rule.FindStringSubmatch(line[1:])
-			if match == nil || strings.Contains(line, `"resolved":`) && !botMergeResolvedRE.MatchString(line[1:]) {
+			match, side := rule.FindStringSubmatch(line[1:]), strings.Index("-+", line[:1])
+			if match == nil {
 				return fmt.Sprintf("%s: the line %q is out of the Dependabot scope", path, line), nil
+			} else if len(match) > 1 {
+				keys[match[1]] += 2*side - 1
 			}
-			keys[strings.Join(match[1:], "\x00")] += map[byte]int{'+': 1, '-': -1}[line[0]]
+			if len(match) > 2 {
+				v := versions[match[1]]
+				v[side] = match[2]
+				versions[match[1]] = v
+			}
 		}
 		for key, count := range keys {
-			if count != 0 && rule.NumSubexp() > 0 {
+			if v := versions[key]; count != 0 {
 				return fmt.Sprintf("%s: %q is added or removed, not bumped", path, key), nil
+			} else if rule.NumSubexp() > 1 && !botMergeUpgrade(v[0], v[1]) {
+				return fmt.Sprintf("%s: %q goes from %s to %s, not to a newer release", path, key, v[0], v[1]), nil
 			}
 		}
 	}
-	if workflows {
-		return "it changes .github/workflows/, and the App has no Workflows permission, so a person merges it", nil
-	}
 	return "", nil
+}
+
+// botMergeUpgrade reports whether to is a newer release than from.
+func botMergeUpgrade(from, to string) bool {
+	order, ok := compareToolchainVersions(to, from)
+	return ok && order > 0 && botMergeReleaseRE.MatchString(from) && botMergeReleaseRE.MatchString(to)
 }
 
 // reviews holds a request for changes or an open thread, since the App
@@ -487,47 +465,88 @@ func (b BotMerge) reviews(ctx context.Context, pr botMergePR) (string, error) {
 	return "", nil
 }
 
-// checks returns the first check that runs and the first that failed on sha.
-func (b BotMerge) checks(ctx context.Context, sha string) (pending, failed string, err error) {
+// checks returns the first check that runs and the first that failed on the
+// head of pr. Any workflow can post a check run of GitHub Actions, so those
+// count only as jobs of a workflow run of main on this branch. A cancelled run
+// is skipped: a later run replaces it, and a cancel alone passes no check.
+func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed string, err error) {
 	var runs struct {
 		TotalCount int           `json:"total_count"`
 		CheckRuns  []botMergeRun `json:"check_runs"`
 	}
-	if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/commits/%s/check-runs?filter=all&per_page=100", b.Repo, sha), nil, &runs); err != nil {
-		return "", "", err
-	} else if runs.TotalCount != len(runs.CheckRuns) {
-		return "", "the check run list, which is longer than one page,", nil
-	}
 	var combined struct {
-		Statuses []struct{ Context, State string }
+		TotalCount int `json:"total_count"`
+		Statuses   []struct{ Context, State string }
 	}
-	if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/commits/%s/status?per_page=100", b.Repo, sha), nil, &combined); err != nil {
-		return "", "", err
+	var workflows struct {
+		TotalCount   int `json:"total_count"`
+		WorkflowRuns []struct {
+			ID                      int64
+			Path, Event, Conclusion string
+			Branch                  string              `json:"head_branch"`
+			SHA                     string              `json:"head_sha"`
+			Repo                    *struct{ ID int64 } `json:"head_repository"`
+		} `json:"workflow_runs"`
 	}
+	sha := pr.Head.SHA
+	for path, out := range map[string]any{"/commits/" + sha + "/check-runs?filter=all&per_page=100": &runs, "/commits/" + sha + "/status?per_page=100": &combined, "/actions/runs?per_page=100&head_sha=" + sha: &workflows} {
+		if err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+path, nil, out); err != nil {
+			return "", "", err
+		}
+	}
+	if runs.TotalCount != len(runs.CheckRuns) || combined.TotalCount != len(combined.Statuses) || workflows.TotalCount != len(workflows.WorkflowRuns) {
+		return "", "a list of checks, which is longer than one page,", nil
+	}
+	all := slices.DeleteFunc(runs.CheckRuns, func(run botMergeRun) bool { return run.App != nil && run.App.ID == botMergeActionsAppID })
 	// A commit status counts as a run of no app, so it is never a required check.
 	for _, status := range combined.Statuses {
 		run := botMergeRun{Name: "status " + status.Context, Status: "completed", Conclusion: status.State}
 		if status.State == "pending" {
 			run.Status = "queued"
 		}
-		runs.CheckRuns = append(runs.CheckRuns, run)
+		all = append(all, run)
 	}
-	pending, failed = botMergeCheckState(runs.CheckRuns, b.Required)
+	for _, run := range workflows.WorkflowRuns {
+		_, onMain := b.git("cat-file", "-e", "--end-of-options", "HEAD:"+run.Path)
+		if run.SHA != sha || run.Branch != pr.Head.Ref || run.Repo == nil || run.Repo.ID != pr.Base.Repo.ID || run.Conclusion == "cancelled" ||
+			!slices.Contains([]string{"pull_request", "pull_request_target", "push"}, run.Event) || !botMergeWorkflowRE.MatchString(run.Path) || onMain != nil {
+			continue
+		}
+		// The jobs of the latest attempt: a rerun replaces a failed attempt.
+		var jobs struct {
+			TotalCount int `json:"total_count"`
+			Jobs       []botMergeRun
+		}
+		if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", b.Repo, run.ID), nil, &jobs); err != nil {
+			return "", "", err
+		} else if jobs.TotalCount != len(jobs.Jobs) {
+			return "", "a list of jobs, which is longer than one page,", nil
+		}
+		for _, job := range jobs.Jobs {
+			job.App = &struct{ ID int64 }{botMergeJobApp}
+			all = append(all, job)
+		}
+	}
+	pending, failed = botMergeCheckState(all, b.Required)
 	return pending, failed, nil
 }
 
-// botMergeCheckState reads the latest run of each name and app. A required
-// check needs a successful run of GitHub Actions. Any failed run holds the PR.
+// botMergeCheckState reads each workflow job and the latest run of each other
+// name and app. A required check needs a successful workflow job. Any failed
+// run holds the PR.
 func botMergeCheckState(runs []botMergeRun, required []string) (pending, failed string) {
 	type key struct {
-		name string
-		app  int64
+		name    string
+		app, id int64
 	}
-	latest := map[key]botMergeRun{}
+	latest, passed := map[key]botMergeRun{}, map[string]bool{}
 	for _, run := range runs {
 		k := key{name: run.Name}
 		if run.App != nil {
 			k.app = run.App.ID
+		}
+		if k.app == botMergeJobApp {
+			k.id, passed[run.Name] = run.ID, passed[run.Name] || run.Status == "completed" && run.Conclusion == "success"
 		}
 		if old, ok := latest[k]; !ok || run.ID > old.ID {
 			latest[k] = run
@@ -547,54 +566,9 @@ func botMergeCheckState(runs []botMergeRun, required []string) (pending, failed 
 		}
 	}
 	for _, name := range required {
-		switch run, ok := latest[key{name, botMergeActionsAppID}]; {
-		case !ok || run.Status != "completed":
+		if !passed[name] {
 			note(&pending, name)
-		case run.Conclusion != "success":
-			note(&failed, name)
 		}
 	}
 	return pending, failed
-}
-
-// patchInputs makes the action inputs table of an action bump with main's code,
-// as dependabot-follow-up.yml does, and commits it on the head. It returns ""
-// when the table is up to date.
-func (b BotMerge) patchInputs(ctx context.Context, pr botMergePR) (string, error) {
-	head, blob := pr.Head.SHA, []byte(nil)
-	err := botMergeScratch(func(_ *os.File, scratch string) error {
-		tree := filepath.Join(scratch, "tree")
-		if _, err := b.run("worktree", "add", "--detach", "--", tree, head); err != nil {
-			return err
-		}
-		defer b.run("worktree", "remove", "--force", "--", tree) //nolint:errcheck // the scratch removal follows
-		var patch []byte
-		_, err := RefreshActionInputs(ctx, tree, b.Fetch, false)
-		if err == nil {
-			err = VerifyActionInputs(ctx, b.Root, tree, b.Fetch)
-		}
-		if err == nil {
-			// The patch covers the table alone, and the App commit check holds any other file.
-			patch, err = FixturePatch(tree)
-		}
-		if err == nil && len(patch) > 0 {
-			blob, err = rootio.ReadFileNoFollow(filepath.Join(tree, workflowActionInputsPath), "action inputs table", 16<<20)
-		}
-		return err
-	})
-	if err != nil || blob == nil {
-		return "", err
-	}
-	input := map[string]any{
-		"branch":          map[string]string{"repositoryNameWithOwner": b.Repo, "branchName": pr.Head.Ref},
-		"message":         map[string]string{"headline": fmt.Sprintf(".f Add action input rows for the pins that Dependabot PR #%d bumps (refresh-action-inputs --verify passed against main)", pr.Number)},
-		"expectedHeadOid": head,
-		"fileChanges":     map[string]any{"additions": []map[string]string{{"path": workflowActionInputsPath, "contents": base64.StdEncoding.EncodeToString(blob)}}},
-	}
-	var data struct {
-		CreateCommitOnBranch struct{ Commit struct{ Oid string } }
-	}
-	const mutation = `mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }`
-	err = b.Write.graphql(ctx, mutation, map[string]any{"input": input}, &data)
-	return botMergeOutcome(err, "the action inputs commit", "committed the action inputs table as "+data.CreateCommitOnBranch.Commit.Oid)
 }

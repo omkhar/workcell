@@ -97,7 +97,7 @@ jobs:
           {
             echo "### Patch waiting: tests/fixtures/actions/inputs.tsv"
             echo "The \`dependabot-follow-up\` artifact adds ${added} and removes ${removed} rows."
-            echo "Bot merge makes it again from main, and GitHub signs its commit to this branch."
+            echo "The daily Dependabot check verifies it, signs a commit, and pushes it to this branch."
             echo "Added rows (each ref and input name passed the table's character check):"
             echo '```text'
             grep '^+[^+]' "${patch}" | cut -c2-

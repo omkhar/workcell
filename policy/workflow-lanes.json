@@ -28,7 +28,7 @@
       ],
       "authority": "github-only",
       "local_mode": "none",
-      "github_only_reason": "the job reads GitHub check runs, reviews, and PR state, and merges PRs and commits the action inputs table with the GitHub App token from the upstream-refresh environment"
+      "github_only_reason": "the job reads GitHub workflow runs, check runs, reviews, and PR state, and updates and merges PRs with the GitHub App token from the upstream-refresh environment"
     },
     {
       "id": "ci-insights.yml/cost-report",

@@ -1,7 +1,6 @@
 name: Bot merge
 
-# Merges bot PRs and commits the action inputs table of Dependabot action
-# bumps, with code from main. See docs/github-workflows.md.
+# Merges bot PRs with code from main. See docs/github-workflows.md.
 on:
   schedule:
     - cron: "7,27,47 * * * *"
@@ -30,6 +29,7 @@ jobs:
       pull-requests: read # Read PRs, commits, reviews, and review threads.
       checks: read # Read the check runs of each head.
       statuses: read # Read the commit statuses of each head.
+      actions: read # Read the workflow runs and jobs of each head.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,7 +48,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       # Output quotes the bot branches, so the runner reads no command from it.
-      - name: Merge, update, patch, or hold each bot PR
+      - name: Merge, update, or hold each bot PR
         env:
           WORKCELL_BOT_MERGE_READ_TOKEN: ${{ github.token }}
           WORKCELL_BOT_MERGE_WRITE_TOKEN: ${{ steps.app-token.outputs.token }}
