@@ -80,23 +80,60 @@ func TestParseBundleEnv(t *testing.T) {
 		{`x = process.\u{65}nv;`, "dynamic = process.env ;"},
 		{`x = process.\u0065nv.ESCAPED_NAME;`, "name ESCAPED_NAME"},
 		{`x = process_1.env;`, "dynamic = process_.env ;"},
+		{`x = process.\u{0000065}nv.LONG_ESCAPE;`, "name LONG_ESCAPE"},
+		// Round 3: a key that is only part of an operand, a value that is not
+		// a literal, and quoted, nested or method forms name nothing.
+		{`Object.hasOwn(process.env, "GEMINI_" + name);`, "dynamic ( process.env ,"},
+		{`Reflect.get(process.env, "PREFIX_" + n);`, "!name PREFIX_"},
+		{`if (prefix + "_TOKEN" in process.env) {}`, "dynamic in process.env"},
+		{`if (cfg["LIST"].some((n) => n in process.env)) {}`, "!name LIST"},
+		{`let envVar = "https_proxy"; x = process.env[setting.envVar];`, "dynamic setting.envVar"},
+		{`let tag = {envVar: "HTTPS_PROXY"}; x = process.env[tag.envVar];`, "dynamic tag.envVar"},
+		{`const KEY = "A_NAME"; KEY = userInput; x = process.env[KEY];`, "dynamic KEY"},
+		{`const T = {k: "B_NAME"}; T.k += s; x = env[T.k];`, "!name B_NAME"},
+		{`const {"env": e} = process;`, "dynamic {env} = process"},
+		{`const {["env"]: e} = process;`, "dynamic {env} = process"},
+		{`x = Reflect.get(process, "env");`, `dynamic process, "env"`},
+		{`x = Object.getOwnPropertyDescriptor(process, "env");`, `dynamic process, "env"`},
+		{`import {"env" as e} from "process";`, "dynamic import {env} from process"},
+		{`const {env = {}} = process;`, "dynamic {env} = process"},
+		{`const {env: e = {}} = process;`, "dynamic {env} = process"},
+		{`const {process: {env}} = globalThis;`, "dynamic {env} = globalThis"},
+		{`const f = ({env}) => env;`, "dynamic {env} parameter"},
+		{`x = process.env.hasOwnProperty(name);`, "dynamic process.env.hasOwnProperty"},
+		{`x = process.env.hasOwnProperty.call(process.env, n);`, "!name hasOwnProperty"},
+		{`x = process.env.lookup(name);`, "dynamic process.env.lookup"},
+		{`const b = {x: "D_NAME"}; const a = {b: "F_NAME"}; process.env[a.b]; process.env[b.x];`, "name F_NAME"},
+		{`if (cfg?.["LIST"].some((n) => n in process.env)) {}`, "!name LIST"},
+		{`x = (0, process)[k];`, "dynamic process[...]"},
+		{`const T = {k: "B_NAME"}; const k = s; x = env[T.k];`, "name B_NAME"},
+		{`const R = {k: s}; const T = {k: "C_NAME"}; x = env[T.k];`, "!name C_NAME"},
+		{"x = process.env[`${k}`];", "dynamic `${k}`"},
+		{"x = getEnv(`${k}`);", "dynamic getEnv(`${k}`)"},
+		{`x = require("process")[k];`, "dynamic process[...]"},
+		{`x = globalThis["process"]["e" + "nv"];`, "dynamic process[...]"},
+		{`const p = process; x = p["e" + "nv"];`, "dynamic p[...]"},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
 			got = append(got, entry.Kind+" "+entry.Key)
 		}
-		if !slices.Contains(got, tc.want) {
-			t.Errorf("ParseBundleEnv(%q) = %q, want it to hold %q", tc.src, got, tc.want)
+		if absent, ok := strings.CutPrefix(tc.want, "!"); ok == slices.Contains(got, absent) {
+			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
 		}
 	}
-	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`} {
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;"} {
 		if got := ParseBundleEnv(src); len(got) != 0 {
 			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
 		}
 	}
-	// Each use counts, so a new alias changes its entry.
-	if got := ParseBundleEnv(`a = process.env; b = process.env;`); len(got) != 1 || got[0].Count != 2 {
-		t.Errorf("ParseBundleEnv() of two aliases = %v, want one entry of count 2", got)
+	// Each use counts, so a new use behind a dynamic key changes its entry.
+	var counts []string
+	for _, entry := range ParseBundleEnv(strings.Repeat(`a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(`+"`${k}`"+`); `, 2)) {
+		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
+	}
+	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
+		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
 	}
 }
 
@@ -158,85 +195,24 @@ func TestParseBundleEnvWorkGrowsLinearly(t *testing.T) {
 	}
 }
 
-const envInventoryFixture = `# gemini-version: 1.2.3
-reason	ui	Changes only how Gemini draws its UI.
-name	HOME	set
-name	LOOP_LOGS_ENDPOINT	pinned
-name	LOOP_TRACES_HEADERS	pinned
-name	PINNED_ONE	pinned
-name	SET_ONE	set
-name	TERM	ui
-family	LOOP_*_ENDPOINT	pinned
-family	LOOP_*_HEADERS	pinned
-dynamic	key	ui	1
-`
-
-func writeEnvInventoryRepo(t *testing.T, fixture string) string {
-	t.Helper()
-	root := t.TempDir()
-	for _, dir := range []string{"adapters/gemini", "runtime/container/providers", "tests/fixtures/env"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustWriteText(t, filepath.Join(root, "adapters", "gemini", "adapter.toml"), "schema = 1\nid = \"gemini\"\ntier = \"certified\"\nbinary = \"gemini\"\n\n[install]\nmethod = \"npm\"\npackage = \"@google/gemini-cli\"\nprovenance = \"scripts/verify.sh\"\n")
-	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.2.3"}}`)
-	if fixture != "" {
-		mustWriteText(t, EnvFixturePath(root), fixture)
-	}
-	return root
-}
-
-func TestEnvInventoryWriteKeepsClasses(t *testing.T) {
+// TestReadBundleEnvRefusesSymlinks fails on any symlink in the bundle, and
+// keeps each file's text from reaching into the next.
+func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 	t.Parallel()
 
-	root := writeEnvInventoryRepo(t, envInventoryFixture)
-	bundle := filepath.Join(root, "bundle")
-	if err := os.MkdirAll(filepath.Join(bundle, "nested"), 0o755); err != nil {
-		t.Fatal(err)
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `x = "SPLIT_NAME"`)
+	mustWriteText(t, filepath.Join(bundle, "b.js"), `in process.env;`)
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) {
+		t.Fatalf("ReadBundleEnv() = %v, %v; want no name across files", entries, err)
 	}
-	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.PINNED_ONE; process.env.NEW_ONE; process.env[key]; process.env[key];")
-	mustWriteText(t, filepath.Join(bundle, "nested", "b.mjs"), "process.env.HOME;")
-	mustWriteText(t, filepath.Join(bundle, "notes.txt"), "process.env.IGNORED;")
-	if err := CompareEnvInventory(root, bundle); err == nil {
-		t.Fatal("CompareEnvInventory() = nil, want a difference")
-	}
-	if err := WriteEnvInventory(root, bundle); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(EnvFixturePath(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(got)
-	for _, line := range []string{"# gemini-version: 1.2.3\n", "reason\tui\t", "name\tHOME\tset\n", "name\tNEW_ONE\tunclassified\n", "name\tPINNED_ONE\tpinned\n", "name\tTERM\tui\n", "dynamic\tkey\tunclassified\t2\n"} {
-		if !strings.Contains(body, line) {
-			t.Errorf("written fixture lacks %q:\n%s", line, body)
+	for _, link := range []string{"link.js", "link.txt", "dir"} {
+		if err := os.Symlink(bundle, filepath.Join(bundle, link)); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if strings.Contains(body, "IGNORED") || strings.Contains(body, "LOOP_") {
-		t.Errorf("written fixture keeps an entry the bundle does not read:\n%s", body)
-	}
-	if err := CompareEnvInventory(root, bundle); err != nil {
-		t.Fatalf("CompareEnvInventory() after write = %v", err)
-	}
-
-	// A symlink in the bundle fails the read instead of being skipped.
-	if err := os.Symlink(filepath.Join(bundle, "a.js"), filepath.Join(bundle, "link.js")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadBundleEnv(bundle); err == nil {
-		t.Fatal("ReadBundleEnv() with a symlink = nil, want an error")
-	}
-	// A symlinked fixture folder cannot redirect the write.
-	outside, dir := t.TempDir(), filepath.Dir(EnvFixturePath(root))
-	if err := os.RemoveAll(dir); err != nil || os.Symlink(outside, dir) != nil {
-		t.Fatal("cannot replace the fixture folder with a symlink")
-	}
-	if err := os.Remove(filepath.Join(bundle, "link.js")); err != nil || WriteEnvInventory(root, bundle) == nil {
-		t.Fatalf("WriteEnvInventory() through a symlinked folder = nil (%v), want an error", err)
-	}
-	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-		t.Fatalf("wrote %v outside the checkout", entries)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("ReadBundleEnv() with %s = %v, want a symlink error", link, err)
+		}
+		os.Remove(filepath.Join(bundle, link))
 	}
 }

@@ -4,18 +4,14 @@
 package metadatautil
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/omkhar/workcell/internal/adapters"
 	"github.com/omkhar/workcell/internal/rootio"
 )
 
@@ -34,25 +30,13 @@ type EnvInventoryEntry struct {
 	Count            int
 }
 
-// EnvInventory is a parsed fixture.
-type EnvInventory struct {
-	Version string
-	Reasons map[string]string
-	Entries []EnvInventoryEntry
-}
-
 const (
-	envClassPinned       = "pinned"
-	envClassSet          = "set"
 	envClassUnclassified = "unclassified"
-	envInventoryLimit    = 1 << 20
 	envBundleLimit       = 256 << 20
 )
 
 var (
-	envFixtureStampRE = regexp.MustCompile(`^# gemini-version: ([0-9]+\.[0-9]+\.[0-9]+)$`)
-	envReasonIDRE     = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	envNameRE         = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	// envShapeRE is the shape of a variable name read through an alias of
 	// process.env, so that a property of an unrelated env object is not read.
 	envShapeRE     = regexp.MustCompile(`^(?:_?[A-Z][A-Z0-9_]*|[a-z][a-z0-9]*(?:_[a-z0-9]+)+)$`)
@@ -65,25 +49,22 @@ var (
 	// A helper call or a key that starts "NAME_" + ... reads a family.
 	envHelperConcatRE = regexp.MustCompile("(?:^|[^\\w$])[\\w$]*[Ee]nv[\\w$]*\\)?\\s*\\(\\s*(?:\"([A-Za-z_][A-Za-z0-9_]*)\"|'([A-Za-z_][A-Za-z0-9_]*)')\\s*\\+")
 	envConcatRE       = regexp.MustCompile(`^(?:"([A-Za-z_][A-Za-z0-9_]*)"|'([A-Za-z_][A-Za-z0-9_]*)')\s*\+`)
-	envSomeInRE       = regexp.MustCompile(`\[((?:\s*(?:"[A-Za-z_][A-Za-z0-9_]*"|'[A-Za-z_][A-Za-z0-9_]*')\s*,?)+)\]\.some\(\s*\(?\s*([\w$]+)\s*\)?\s*=>\s*([\w$]+)\s+in$`)
+	envSomeInRE       = regexp.MustCompile(`[^\w$\]).\s]\s*\[((?:\s*(?:"[A-Za-z_][A-Za-z0-9_]*"|'[A-Za-z_][A-Za-z0-9_]*')\s*,?)+)\]\.some\(\s*\(?\s*([\w$]+)\s*\)?\s*=>\s*([\w$]+)\s+in$`)
 	envListNameRE     = regexp.MustCompile(`"([A-Za-z_][A-Za-z0-9_]*)"|'([A-Za-z_][A-Za-z0-9_]*)'`)
 	envInWordRE       = regexp.MustCompile(`(?:^|[^\w$])in$`)
 	// Gemini reads GEMINI_PROMPT_<SECTION> for each section named here.
 	envPromptSectionRE = regexp.MustCompile(`(?:withSection|isSectionEnabled)\(\s*"([A-Za-z]+)"`)
-	envInRE            = regexp.MustCompile(`(?:"([^"\\\n]+)"|'([^'\\\n]+)')\s*in$`)
+	envInRE            = regexp.MustCompile(`(?:[(,;{\[?:&|^]|[^<>]=|=>|\breturn)\s*(?:"([^"\\\n]+)"|'([^'\\\n]+)')\s*in$`)
 	envHasOwnRE        = regexp.MustCompile(`(?:hasOwn(?:Property\.call)?|Reflect\.(?:get|has))\($`)
-	envHasOwnKeyRE     = regexp.MustCompile(`^\s*,\s*(?:"([^"\\\n]+)"|'([^'\\\n]+)')`)
+	envHasOwnKeyRE     = regexp.MustCompile(`^\s*,\s*(?:"([^"\\\n]+)"|'([^'\\\n]+)')\s*\)`)
 	envTrailingDigits  = regexp.MustCompile(`\b([A-Za-z_$]+)[0-9]+\b`)
-	// The rest of { env: env2, argv } = process or import { env as e } from
-	// "process", up to the source of env.
-	envOutOfRE  = regexp.MustCompile(`^\s*(?::\s*[\w$]+\s*|\s+as\s+[\w$]+\s*)?(?:,[^}]*)?\}\s*(?:=\s*([\w$][\w$.]*|[^\s=>])|from\s*["']([^"']+)["'])`)
-	envEscapeRE = regexp.MustCompile(`\\u(?:[0-9A-Fa-f]{4}|\{[0-9A-Fa-f]{1,6}\})`)
+	// The source of a destructuring pattern, after its closing brace.
+	envOutOfRE  = regexp.MustCompile(`^(?:=\s*([\w$][\w$.]*|[^\s=>])|from\s*["']([^"']+)["'])`)
+	envEscapeRE = regexp.MustCompile(`\\u(?:[0-9A-Fa-f]{4}|\{0*[0-9A-Fa-f]{1,6}\})`)
+	// envFileSeparator ends each bundle file, so no look-back or look-ahead
+	// window reaches the next.
+	envFileSeparator = "\n" + strings.Repeat(";", 2*envCommentReach) + "\n"
 )
-
-// EnvFixturePath is the checked-in inventory of the Gemini bundle.
-func EnvFixturePath(root string) string {
-	return filepath.Join(root, "tests", "fixtures", "env", "gemini.txt")
-}
 
 func firstGroup(match []string) string {
 	for _, group := range match[1:] {
@@ -118,11 +99,21 @@ func isEnvSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c ==
 // envCommentReach bounds the search for the other end of a comment.
 const envCommentReach = 1 << 10
 
-// envSkipBack moves i back over whitespace and block comments.
+// envSkipBack moves i back over whitespace and comments. A // outside quotes
+// on the line before a skipped line break starts a comment.
 func envSkipBack(src string, i int) int {
 	for {
+		end := i
 		for i > 0 && isEnvSpace(src[i-1]) {
 			i--
+		}
+		if strings.IndexByte(src[i:end], '\n') >= 0 {
+			from := max(0, i-envCommentReach)
+			line := from + strings.LastIndexByte(src[from:i], '\n') + 1
+			if c := strings.Index(src[line:i], "//"); c >= 0 && (line > from || from == 0) && envQuotesClosed(src[line:line+c]) {
+				i = line + c
+				continue
+			}
 		}
 		if i < 2 || src[i-2:i] != "*/" {
 			return i
@@ -134,6 +125,10 @@ func envSkipBack(src string, i int) int {
 		}
 		i = from + j
 	}
+}
+
+func envQuotesClosed(s string) bool {
+	return strings.Count(s, `"`)%2+strings.Count(s, "'")%2+strings.Count(s, "`")%2 == 0
 }
 
 // envSkipForward moves i forward over whitespace and comments.
@@ -230,6 +225,8 @@ func findEnvReceivers(src string) []envReceiver {
 			if start > 0 && strings.IndexByte("\"'`", src[start-1]) >= 0 {
 				if receiver, ok := envQuotedReceiver(src, start, end); ok {
 					found = append(found, receiver)
+				} else if escape := envQuotedEscape(src, start, end); escape != "" {
+					found = append(found, envReceiver{escape: escape})
 				}
 				continue
 			}
@@ -310,52 +307,124 @@ func envObjectReceiver(src string, at, envStart, end int, access string) (envRec
 	return envReceiver{start: begin, end: end, direct: direct, positional: true, text: text}, true
 }
 
-// envDestructuredFrom returns a dynamic entry for env taken out of an object
-// or a module, as in const { env: env2 } = process or import { env } from
-// "process", and "" for any other env.
+// envQuotedEscape returns a dynamic entry for a quoted env key in a pattern,
+// such as {"env": e} = process or {["env"]: e} = process, or after a process
+// argument, as in Reflect.get(process, "env").
+func envQuotedEscape(src string, start, end int) string {
+	if end != start+3 || end >= len(src) || src[end] != src[start-1] {
+		return ""
+	}
+	open, close := start-1, end+1
+	if b, k := envSkipBack(src, open), envSkipForward(src, close); b > 0 && src[b-1] == '[' && k < len(src) && src[k] == ']' {
+		open, close = b-1, k+1
+	}
+	if b := envSkipBack(src, open); b > 0 && src[b-1] == ',' {
+		if _, object := envObjectBefore(src, b-1); isEnvProcess(object[strings.LastIndexByte(object, '.')+1:]) {
+			return envTrailingDigits.ReplaceAllString(object, "$1") + `, "env"`
+		}
+	}
+	return envDestructuredFrom(src, open, close)
+}
+
+// envDestructuredFrom returns a dynamic entry for an env key, from start to
+// end, in a destructuring pattern: {env} = process, {env: e = {}} = x,
+// {process: {env}} = globalThis, import {env as e} from "process", or a
+// parameter or loop pattern. It returns "" when the braces close on anything
+// else, such as an object literal.
 func envDestructuredFrom(src string, start, end int) string {
 	if open := envSkipBack(src, start); open == 0 || src[open-1] != '{' && src[open-1] != ',' {
 		return ""
 	}
-	m := envOutOfRE.FindStringSubmatch(src[end:min(len(src), end+300)])
-	switch {
-	case m == nil:
-		return ""
-	case m[2] != "":
-		return "import {env} from " + m[2]
+	depth := 0
+	for i := end; i < min(len(src), end+300); i++ {
+		switch src[i] {
+		case '{', '[', '(':
+			depth++
+		case ']', ')':
+			depth--
+		case '}':
+			if depth--; depth >= 0 {
+				continue
+			}
+			rest := envSkipForwardText(src[i+1 : min(len(src), i+200)])
+			if rest != "" && (rest[0] == '}' || rest[0] == ',') {
+				continue
+			}
+			if m := envOutOfRE.FindStringSubmatch(rest); m != nil && m[2] != "" {
+				return "import {env} from " + m[2]
+			} else if m != nil {
+				return "{env} = " + envTrailingDigits.ReplaceAllString(m[1], "$1")
+			}
+			if after := envSkipForwardText(strings.TrimPrefix(rest, ")")); after != rest && (strings.HasPrefix(after, "=>") || strings.HasPrefix(after, "{")) || envToken(rest, true) == "of" {
+				return "{env} parameter"
+			}
+			return ""
+		}
 	}
-	return "{env} = " + envTrailingDigits.ReplaceAllString(m[1], "$1")
+	return ""
 }
 
+// envAliasReach bounds how far after p = process a computed key p[k] counts.
+const envAliasReach = 4 << 10
+
 // envProcessKeys counts each computed key on a process object, such as
-// process["e" + "nv"], which shows no env token. A literal key is left to
-// the receivers.
-func envProcessKeys(src, needle string, dynamic map[string]int) {
+// process["e" + "nv"], require("process")[k] or globalThis["process"][k],
+// which shows no env token, and on an alias p of p = process within
+// envAliasReach. A literal key is left to the receivers. It returns the bytes
+// it read for aliases.
+func envProcessKeys(src, needle string, dynamic map[string]int) (read int) {
 	for i := 0; ; {
 		j := strings.Index(src[i:], needle)
 		if j < 0 {
-			return
+			return read
 		}
 		at := i + j
 		i = at + len(needle)
 		start, end := envIdentBefore(src, at), envIdentAfter(src, at)
 		k := envSkipForward(src, end)
+		if lead := strings.TrimSuffix(src[max(0, start-6):start], "node:"); lead != "" && end < len(src) && lead[len(lead)-1] == src[end] && strings.IndexByte(`"'`, src[end]) >= 0 {
+			k = envSkipForward(src, end+1)
+		}
+		if k < len(src) && (src[k] == ')' || src[k] == ']') {
+			if close := envSkipForward(src, k+1); close < len(src) && src[close] == '[' {
+				k = close
+			}
+		}
+		if b := envSkipBack(src, start); b > 1 && src[b-1] == '=' && !strings.ContainsRune("=!<>", rune(src[b-2])) && isEnvProcess(src[start:end]) && (k >= len(src) || strings.ContainsRune(";,)}", rune(src[k])) || strings.HasPrefix(src[k:], "||") || strings.HasPrefix(src[k:], "??")) {
+			n := envSkipBack(src, b-1)
+			if name := src[envIdentBefore(src, n):n]; name != "" && !isEnvProcess(name) {
+				window := src[k:min(len(src), k+envAliasReach)]
+				read += len(window)
+				for at := strings.Index(window, name); at >= 0; at = strings.Index(window, name) {
+					stop := at + len(name)
+					if k := envSkipForward(window, stop); (at == 0 || !isEnvIdentByte(window[at-1])) && envComputedKey(window, k) {
+						dynamic[envTrailingDigits.ReplaceAllString(name, "$1")+"[...]"]++
+					}
+					window = window[stop:]
+				}
+			}
+		}
 		if strings.HasPrefix(src[k:], "?.") {
 			k = envSkipForward(src, k+2)
 		}
-		if !isEnvProcess(src[start:end]) || k >= len(src) || src[k] != '[' {
-			continue
+		if isEnvProcess(src[start:end]) && envComputedKey(src, k) {
+			dynamic[envTrailingDigits.ReplaceAllString(src[start:end], "$1")+"[...]"]++
 		}
-		closing := strings.IndexAny(src[k:min(len(src), k+envKeyLimit+2)], "]\n")
-		key := ""
-		if closing > 0 {
-			key = strings.TrimSpace(src[k+1 : k+closing])
-		}
-		if closing > 0 && src[k+closing] == ']' && (envQuotedRE.MatchString(key) || envTemplateRE.MatchString(key) && !strings.Contains(key, "${")) {
-			continue
-		}
-		dynamic[envTrailingDigits.ReplaceAllString(src[start:end], "$1")+"[...]"]++
 	}
+}
+
+// envComputedKey reports whether src holds, at k, a bracket key that is not
+// a quoted or plain template literal.
+func envComputedKey(src string, k int) bool {
+	if k >= len(src) || src[k] != '[' {
+		return false
+	}
+	closing := strings.IndexAny(src[k:min(len(src), k+envKeyLimit+2)], "]\n")
+	if closing <= 0 || src[k+closing] != ']' {
+		return true
+	}
+	key := strings.TrimSpace(src[k+1 : k+closing])
+	return !envQuotedRE.MatchString(key) && !(envTemplateRE.MatchString(key) && !strings.Contains(key, "${"))
 }
 
 // decodeEnvEscapes decodes each \uXXXX or \u{X} escape that spells an ASCII
@@ -372,17 +441,29 @@ func decodeEnvEscapes(src string) string {
 
 // envWindows returns a window of src around each needle: from the start of
 // the identifier that holds it, one byte earlier, to after bytes past it.
+// Windows that overlap merge, so no match is read twice.
 func envWindows(src, needle string, after int) []string {
 	var windows []string
+	from, to := 0, -1
 	for i := 0; ; {
 		j := strings.Index(src[i:], needle)
 		if j < 0 {
-			return windows
+			break
 		}
 		at := i + j
 		i = at + len(needle)
-		windows = append(windows, src[max(0, envIdentBefore(src, at)-1):min(len(src), at+after)])
+		if start := max(0, envIdentBefore(src, at)-1); start > to {
+			if to >= 0 {
+				windows = append(windows, src[from:to])
+			}
+			from = start
+		}
+		to = min(len(src), at+after)
 	}
+	if to >= 0 {
+		windows = append(windows, src[from:to])
+	}
+	return windows
 }
 
 // envToken returns the last token of text, or its first when first is set:
@@ -403,12 +484,16 @@ func envToken(text string, first bool) string {
 	return text[max(0, len(text)-1):]
 }
 
+// envProtoNames are the members that every object inherits.
+const envProtoNames = " constructor hasOwnProperty isPrototypeOf propertyIsEnumerable toLocaleString toString valueOf __proto__ __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ "
+
 // envKeyLimit bounds a bracket key, so that a key that runs on is dynamic.
 const envKeyLimit = 121
 
 // envLookup is a bracket key that resolves through the strings assigned to
-// a constant or a property, once every key has been read.
-type envLookup struct{ constant, property, key string }
+// a constant or a property, once every key has been read. On a process
+// object, a property resolves only on an object assigned a const literal.
+type envLookup struct{ constant, property, object, key string }
 
 // envEnumerators read every name of the object they are given.
 var envEnumerators = []string{"Object.keys(", "Object.entries(", "Object.values(", "Object.getOwnPropertyNames(", "Object.getOwnPropertyDescriptors("}
@@ -437,8 +522,7 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 	if strings.Contains(src, `\u`) {
 		src = decodeEnvEscapes(src)
 	}
-	envProcessKeys(src, "ocess", dynamic)
-	envProcessKeys(src, "OCESS", dynamic)
+	work += envProcessKeys(src, "ocess", dynamic) + envProcessKeys(src, "OCESS", dynamic)
 	for _, receiver := range findEnvReceivers(src) {
 		if receiver.escape != "" {
 			dynamic[receiver.escape]++
@@ -447,6 +531,9 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 		start, end, direct, text := receiver.start, receiver.end, receiver.direct, receiver.text
 		beforeEnd := envSkipBack(src, start)
 		before := src[max(0, beforeEnd-420):beforeEnd]
+		if beforeEnd <= 420 {
+			before = ";" + before
+		}
 		next := envSkipForward(src, end)
 		rest := src[next:min(len(src), next+envKeyLimit+80)]
 		work += len(before) + len(rest)
@@ -483,6 +570,13 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 		if after, ok := strings.CutPrefix(member, "."); ok {
 			after = envSkipForwardText(after)
 			if stop := envIdentAfter(after, 0); stop > 0 && !isEnvDigit(after[0]) {
+				// process.env.hasOwnProperty(name) reads no name of its own.
+				if strings.HasPrefix(envSkipForwardText(after[stop:]), "(") || strings.Contains(envProtoNames, " "+after[:stop]+" ") {
+					if direct || receiver.positional {
+						dynamic[text+"."+after[:stop]]++
+					}
+					continue
+				}
 				if add(after[:stop], direct) || !receiver.positional {
 					continue
 				}
@@ -529,12 +623,14 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 		}
 	}
 	if len(lookups) > 0 {
-		index, read := indexEnvAssignments(src, lookups)
-		work += read
+		index := indexEnvAssignments(src, lookups)
+		work += len(src)
 		for _, lookup := range lookups {
 			added := false
-			for _, value := range slices.Concat(index[lookup.constant], index["."+lookup.property]) {
-				added = add(value, false) || added
+			if values, ok := index.resolve(lookup); ok {
+				for _, value := range values {
+					added = add(value, false) || added
+				}
 			}
 			if !added {
 				dynamic[lookup.key]++
@@ -548,8 +644,8 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 		}
 		for _, m := range envHelperRE.FindAllStringSubmatch(window, -1) {
 			if m[3] != "" {
-				if envPlaceholder.MatchString(m[3]) {
-					families[envPlaceholder.ReplaceAllString(m[3], "*")] = true
+				if call := m[0][strings.IndexFunc(m[0], func(r rune) bool { return r < 128 && isEnvIdentByte(byte(r)) }):]; envPlaceholder.MatchString(m[3]) {
+					envTemplateKey(m[3], envTrailingDigits.ReplaceAllString(call, "$1")+")", families, dynamic)
 				}
 				continue
 			}
@@ -593,18 +689,24 @@ func parseEnvKey(key string, direct, strict bool, add func(string, bool) bool, f
 		families[firstGroup(m)+"*"] = true
 		return envLookup{}, false
 	}
+	lookup := envLookup{key: envTrailingDigits.ReplaceAllString(strings.ReplaceAll(key, "\t", " "), "$1")}
 	if m := envTemplateRE.FindStringSubmatch(key); m != nil && envPlaceholder.MatchString(m[1]) {
-		families[envPlaceholder.ReplaceAllString(m[1], "*")] = true
+		envTemplateKey(m[1], lookup.key, families, dynamic)
 		return envLookup{}, false
 	}
 	// A constant-named key resolves through its assignments, a member key
 	// through the properties of that name. Any other key is dynamic.
-	lookup := envLookup{key: envTrailingDigits.ReplaceAllString(strings.ReplaceAll(key, "\t", " "), "$1")}
 	if envShapeRE.MatchString(key) && strings.ToUpper(key) == key {
 		lookup.constant = key
 	}
 	if m := envMemberRE.FindStringSubmatch(key); m != nil {
 		lookup.property = m[1]
+		if object, _, _ := strings.Cut(key, "."); direct {
+			lookup.object = object
+			if strings.Count(key, ".") != 1 {
+				lookup.property = ""
+			}
+		}
 	}
 	if lookup.constant == "" && lookup.property == "" {
 		dynamic[lookup.key]++
@@ -613,48 +715,84 @@ func parseEnvKey(key string, direct, strict bool, add func(string, bool) bool, f
 	return lookup, true
 }
 
-// indexEnvAssignments reads src once for the strings assigned to the names
-// that lookups want: NAME = "VALUE" under NAME, and name = "VALUE" or
-// name: "VALUE", also as a member, under ".name". It returns the index and
-// the number of bytes it read.
-func indexEnvAssignments(src string, lookups []envLookup) (map[string][]string, int) {
+// envTemplateKey adds a template key as a family, or as a dynamic entry when
+// it is all placeholders, as in `${k}` or `${a}_${b}`.
+func envTemplateKey(template, key string, families map[string]bool, dynamic map[string]int) {
+	if family := envPlaceholder.ReplaceAllString(template, "*"); strings.Trim(family, "*_") != "" {
+		families[family] = true
+	} else {
+		dynamic[key]++
+	}
+}
+
+// envAssignments holds, for each name that a lookup wants, the strings
+// assigned to it and whether any other assignment was seen.
+type envAssignments struct {
+	values map[string][]string
+	other  map[string]bool
+}
+
+// envUpdates assign a value that is not a string literal.
+var envUpdates = []string{"+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??=", "++", "--"}
+
+// indexEnvAssignments reads src once for the assignments to the names that
+// lookups want: NAME = under NAME, obj.name = and name: under .name, and
+// obj = under {obj, which must be a const object literal.
+func indexEnvAssignments(src string, lookups []envLookup) envAssignments {
 	want := map[string]bool{}
 	for _, lookup := range lookups {
-		want[lookup.constant], want["."+lookup.property] = true, true
+		want[lookup.constant], want["."+lookup.property], want["{"+lookup.object] = true, true, true
 	}
-	index := map[string][]string{}
-	for i := 0; ; {
-		j := strings.IndexAny(src[i:], `"'`)
-		if j < 0 {
-			return index, len(src)
+	index := envAssignments{values: map[string][]string{}, other: map[string]bool{}}
+	for i := 0; i < len(src); {
+		if !isEnvIdentByte(src[i]) {
+			i++
+			continue
 		}
-		open := i + j
-		i = open + 1
-		stop := i
+		start := i
+		i = envIdentAfter(src, i)
+		member := start > 0 && src[start-1] == '.'
+		name := src[start:i]
+		k := envSkipForward(src, i)
+		op := src[k:min(len(src), k+4)]
+		v := envSkipForward(src, k+1)
+		stop := v + 1
 		for stop < len(src) && isEnvIdentByte(src[stop]) && src[stop] != '$' {
 			stop++
 		}
-		if stop == i || stop == len(src) || src[stop] != src[open] || isEnvDigit(src[i]) {
-			continue
+		update := slices.ContainsFunc(envUpdates, func(u string) bool { return strings.HasPrefix(op, u) }) || start > 1 && (src[start-2:start] == "++" || src[start-2:start] == "--")
+		assign := strings.HasPrefix(op, "=") && !strings.HasPrefix(op, "==") && !strings.HasPrefix(op, "=>")
+		for _, key := range []string{name, "{" + name, "." + name} {
+			if !want[key] || member && key[0] != '.' {
+				continue
+			}
+			index.other[key] = index.other[key] || update
+			switch {
+			case !(assign || key[0] == '.' && !member && strings.HasPrefix(op, ":")) || key[0] == '.' && !member && assign:
+			case key[0] == '{':
+				index.other[key] = index.other[key] || v >= len(src) || src[v] != '{' || !strings.HasSuffix(src[max(0, start-6):start], "const ")
+				index.values[key] = nil
+			case stop < len(src) && stop > v+1 && (src[v] == '"' || src[v] == '\'') && src[stop] == src[v] && !isEnvDigit(src[v+1]):
+				index.values[key] = append(index.values[key], src[v+1:stop])
+			default:
+				index.other[key] = true
+			}
 		}
-		op := envSkipBack(src, open)
-		if op == 0 || src[op-1] != '=' && src[op-1] != ':' {
-			continue
-		}
-		nameEnd := envSkipBack(src, op-1)
-		nameStart := envIdentBefore(src, nameEnd)
-		if nameStart == nameEnd || isEnvDigit(src[nameStart]) {
-			continue
-		}
-		name, value := src[nameStart:nameEnd], src[i:stop]
-		if want["."+name] {
-			index["."+name] = append(index["."+name], value)
-		}
-		if want[name] && src[op-1] == '=' && (nameStart == 0 || src[nameStart-1] != '.') {
-			index[name] = append(index[name], value)
-		}
-		i = stop + 1
 	}
+	return index
+}
+
+// resolve returns the names that lookup resolves to, and false when an
+// assignment to its name, or to its object, is not a literal.
+func (index envAssignments) resolve(lookup envLookup) ([]string, bool) {
+	key := lookup.constant
+	if key == "" {
+		key = "." + lookup.property
+	}
+	if _, ok := index.values["{"+lookup.object]; lookup.object != "" && (!ok || index.other["{"+lookup.object]) {
+		return nil, false
+	}
+	return index.values[key], !index.other[key]
 }
 
 func compareEnvEntries(a, b EnvInventoryEntry) int {
@@ -677,10 +815,13 @@ func ReadBundleEnv(dir string) ([]EnvInventoryEntry, error) {
 
 func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEntry, error) {
 	var src strings.Builder
-	files := 0
+	files, read := 0, int64(0)
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s: a symlink", path)
 		}
 		if entry.IsDir() || !slices.Contains([]string{".js", ".mjs", ".cjs"}, filepath.Ext(path)) {
 			return nil
@@ -691,12 +832,13 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 		if files++; files > fileLimit {
 			return fmt.Errorf("%s holds more than %d JavaScript files", dir, fileLimit)
 		}
-		data, err := rootio.ReadFileNoFollow(path, "bundle", max(0, byteLimit-int64(src.Len())))
+		data, err := rootio.ReadFileNoFollow(path, "bundle", max(0, byteLimit-read))
 		if err != nil {
 			return err
 		}
+		read += int64(len(data))
 		src.Write(data)
-		src.WriteByte('\n')
+		src.WriteString(envFileSeparator)
 		return nil
 	})
 	if err != nil {
@@ -706,180 +848,4 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 		return nil, fmt.Errorf("%s holds no JavaScript", dir)
 	}
 	return ParseBundleEnv(src.String()), nil
-}
-
-// ParseEnvInventory parses fixture data read from path.
-func ParseEnvInventory(path string, data []byte) (EnvInventory, error) {
-	inv := EnvInventory{Reasons: map[string]string{}}
-	seen := map[string]bool{}
-	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		if m := envFixtureStampRE.FindStringSubmatch(line); m != nil {
-			if inv.Version != "" {
-				return inv, fmt.Errorf("%s:%d: a second stamp", path, i+1)
-			}
-			inv.Version = m[1]
-			continue
-		}
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Split(line, "\t")
-		switch {
-		case len(fields) == 3 && fields[0] == "reason" && envReasonIDRE.MatchString(fields[1]) && fields[2] != "":
-			if _, ok := inv.Reasons[fields[1]]; ok || fields[1] == envClassPinned || fields[1] == envClassSet || fields[1] == envClassUnclassified {
-				return inv, fmt.Errorf("%s:%d: reason %s is defined twice or reserved", path, i+1, fields[1])
-			}
-			inv.Reasons[fields[1]] = fields[2]
-		case len(fields) == 3 && (fields[0] == "name" || fields[0] == "family") || len(fields) == 4 && fields[0] == "dynamic":
-			entry := EnvInventoryEntry{Kind: fields[0], Key: fields[1], Class: fields[2]}
-			if entry.Kind == "dynamic" {
-				if count, err := strconv.Atoi(fields[3]); err == nil && count > 0 && strconv.Itoa(count) == fields[3] {
-					entry.Count = count
-				}
-			}
-			if seen[entry.Kind+"\t"+entry.Key] || entry.Key == "" || entry.Class == "" || entry.Kind == "dynamic" && entry.Count == 0 {
-				return inv, fmt.Errorf("%s:%d: invalid or repeated entry %q", path, i+1, line)
-			}
-			seen[entry.Kind+"\t"+entry.Key] = true
-			inv.Entries = append(inv.Entries, entry)
-		default:
-			return inv, fmt.Errorf("%s:%d: invalid line %q", path, i+1, line)
-		}
-	}
-	if inv.Version == "" {
-		return inv, fmt.Errorf("%s: want one \"# gemini-version: X.Y.Z\" stamp", path)
-	}
-	if len(inv.Entries) == 0 {
-		return inv, fmt.Errorf("%s: no entries", path)
-	}
-	return inv, nil
-}
-
-// ReadEnvInventory reads the fixture under root without following a symlink.
-func ReadEnvInventory(root string) (EnvInventory, error) {
-	path := EnvFixturePath(root)
-	data, err := rootio.ReadFileNoFollow(path, "env fixture", envInventoryLimit)
-	if err != nil {
-		return EnvInventory{}, err
-	}
-	return ParseEnvInventory(path, data)
-}
-
-// RenderEnvInventory renders inv as fixture text.
-func RenderEnvInventory(inv EnvInventory) []byte {
-	var b strings.Builder
-	b.WriteString("# Environment variables that the PINNED Gemini CLI bundle reads. The stamp must equal the pin.\n")
-	fmt.Fprintf(&b, "# gemini-version: %s\n", inv.Version)
-	b.WriteString("# Regenerate: workcell-citools env-inventory write. A new line is \"unclassified\" until classified.\n")
-	b.WriteString("# Lines are tab-separated. KIND is name, family (\"*\" marks a computed part) or dynamic (a\n")
-	b.WriteString("# use that names no variable, then its count of uses). CLASS is pinned (the provider wrapper\n")
-	b.WriteString("# pins it, so a .env file cannot set it), set (Workcell sets it at the exec) or the id of a\n")
-	b.WriteString("# reason that passes it. A dynamic entry keeps its class only while its count is unchanged.\n")
-	for _, id := range slices.Sorted(maps.Keys(inv.Reasons)) {
-		fmt.Fprintf(&b, "reason\t%s\t%s\n", id, inv.Reasons[id])
-	}
-	entries := slices.Clone(inv.Entries)
-	slices.SortFunc(entries, compareEnvEntries)
-	for _, entry := range entries {
-		fmt.Fprintf(&b, "%s\t%s\t%s", entry.Kind, entry.Key, entry.Class)
-		if entry.Kind == "dynamic" {
-			fmt.Fprintf(&b, "\t%d", entry.Count)
-		}
-		b.WriteString("\n")
-	}
-	return []byte(b.String())
-}
-
-func geminiPin(root string) (string, error) {
-	manifests, err := inventoriedManifests(root)
-	if err != nil {
-		return "", err
-	}
-	i := slices.IndexFunc(manifests, func(m adapters.Manifest) bool { return m.ID == "gemini" })
-	if i < 0 {
-		return "", errors.New("no gemini adapter manifest")
-	}
-	return adapterPin(root, manifests[i])
-}
-
-// RenderEnvInventoryFromBundle renders the fixture for the bundle in dir. It
-// keeps the reasons and the class of each entry that the current fixture
-// already lists, a dynamic entry only at the same count, and stamps the
-// Gemini pin.
-func RenderEnvInventoryFromBundle(root, dir string) ([]byte, error) {
-	entries, err := ReadBundleEnv(dir)
-	if err != nil {
-		return nil, err
-	}
-	pin, err := geminiPin(root)
-	if err != nil {
-		return nil, err
-	}
-	inv := EnvInventory{Version: pin, Reasons: map[string]string{}}
-	current, err := ReadEnvInventory(root)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	classes := map[string]string{}
-	for _, entry := range current.Entries {
-		classes[fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count)] = entry.Class
-	}
-	for _, entry := range entries {
-		if class, ok := classes[fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count)]; ok {
-			entry.Class = class
-		}
-		inv.Entries = append(inv.Entries, entry)
-	}
-	for id, text := range current.Reasons {
-		if slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class == id }) {
-			inv.Reasons[id] = text
-		}
-	}
-	return RenderEnvInventory(inv), nil
-}
-
-// CompareEnvInventory fails when the fixture lists other entries than the
-// bundle in dir, or its stamp differs from the Gemini pin.
-func CompareEnvInventory(root, dir string) error {
-	want, err := RenderEnvInventoryFromBundle(root, dir)
-	if err != nil {
-		return err
-	}
-	path := EnvFixturePath(root)
-	got, err := rootio.ReadFileNoFollow(path, "env fixture", envInventoryLimit)
-	if err != nil {
-		return err
-	}
-	if string(got) != string(want) {
-		return fmt.Errorf("%s differs from the bundle inventory:\n%s", path, want)
-	}
-	return nil
-}
-
-// WriteEnvInventory renders the fixture for the bundle in dir and replaces it
-// through a no-follow parent, so a symlinked directory cannot redirect it.
-func WriteEnvInventory(root, dir string) error {
-	fixture, err := RenderEnvInventoryFromBundle(root, dir)
-	if err != nil {
-		return err
-	}
-	return writeEnvFixture(root, fixture)
-}
-
-func writeEnvFixture(root string, fixture []byte) error {
-	dir := filepath.Dir(EnvFixturePath(root))
-	grandparent, _, err := rootio.OpenParentDirectoryNoFollow(dir)
-	if err != nil {
-		return err
-	}
-	defer grandparent.Close()
-	if err := rootio.MkdirAllSyncedAt(grandparent, filepath.Base(dir), 0o755); err != nil {
-		return err
-	}
-	parent, path, err := rootio.OpenParentDirectoryNoFollow(EnvFixturePath(root))
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	return rootio.WriteFileAtomicAtNoFollow(parent, filepath.Base(path), fixture, 0o600, ".env-fixture-")
 }
