@@ -663,16 +663,15 @@ It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refres
 - Each required check is a job that passed, and no job, other check run, or status failed or still runs.
   A job counts in the latest attempt of a `pull_request` or `pull_request_target` run of a workflow on `main` for this PR alone.
   A cancelled run waits, unless a later run of its workflow and event replaces it.
-  The run reads its workflow from `main`, since the scope holds a change to `.github/workflows/`, and a PR whose base ever changed holds.
-  Any workflow can post a check run of GitHub Actions (app 15368), so those do not count.
+  The run reads its workflow from `main`, since the scope holds a change to `.github/workflows/`.
+  A branch that another PR used, or a PR whose base changed, holds; a check run of GitHub Actions (app 15368) does not count.
 
 The Dependabot rules allow a changed line of `go.mod`, `go.sum`, or an image `ARG` of the two Dockerfiles.
 A `go.mod` line changes only in a `require`, and moves a listed module to a newer release `vX.Y.Z`.
 An image keeps its tag with a new digest, or moves to a newer version with the same tag suffix.
 The App lacks the Workflows permission, so a PR that changes `.github/workflows/`, such as an action bump, waits for a person.
 
-A PR behind `main` gets a branch update, and CI runs again; Dependabot then no longer rebases it.
-Otherwise the job reads the PR again, and merges the head it checked, one PR a run.
+A PR behind `main` gets a branch update, so Dependabot stops rebasing it; otherwise the job merges the checked head, one PR a run.
 
 ### Bot merge administrator steps
 

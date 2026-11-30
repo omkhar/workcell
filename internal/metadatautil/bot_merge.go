@@ -145,8 +145,8 @@ type (
 		Labels  []botMergeLabel
 		Created time.Time `json:"created_at"`
 		Head    struct {
-			Ref, SHA string
-			Repo     *struct {
+			Label, Ref, SHA string
+			Repo            *struct {
 				ID       int64
 				FullName string `json:"full_name"`
 			}
@@ -167,7 +167,6 @@ type (
 			}
 		}
 	}
-	// botMergeRun is a check run, a workflow run, or a job.
 	botMergeRun struct {
 		ID                                    int64
 		Name, Status, Conclusion, Path, Event string
@@ -256,9 +255,6 @@ func (b BotMerge) Merge(ctx context.Context) error {
 	}
 	var prs []botMergePR
 	err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+"/pulls?state=open&base=main&per_page=100", nil, &prs)
-	if len(prs) == 100 {
-		fmt.Fprintln(b.Out, "- more than one page of open PRs: a bot PR past it waits for a later run")
-	}
 	errs, merged := []error{err}, false
 	for _, pr := range prs {
 		if pr.User != (botMergeUser{"dependabot[bot]", botMergeDependabotID}) && pr.User != (botMergeUser{"workcell-upstream-refresh[bot]", botMergeRefreshBotID}) {
@@ -326,13 +322,18 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	if err != nil {
 		return "", err
 	}
-	// A run reads the workflows of the base it ran for, but GitHub lists the
-	// PRs of a run as they are now. So a PR whose base ever changed holds.
+	// A run reads the workflows of the base it ran for, but GitHub lists only
+	// the open PRs of a run, as they are now. So the branch must have had one
+	// PR, whose base never changed. These reads follow the runs.
 	var events []struct{ Event string }
-	if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/events?per_page=100", b.Repo, pr.Number), nil, &events); err != nil {
-		return "", err
-	} else if len(events) == 100 || slices.ContainsFunc(events, func(e struct{ Event string }) bool { return e.Event == "base_ref_changed" }) {
-		return "held: the base of the PR changed, or its event list is longer than one page", nil
+	var prs []botMergePR
+	for p, out := range map[string]any{fmt.Sprintf("/issues/%d/events?per_page=100", pr.Number): &events, "/pulls?state=all&per_page=100&head=" + pr.Head.Label: &prs} {
+		if err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+p, nil, out); err != nil {
+			return "", err
+		}
+	}
+	if len(events) == 100 || len(prs) != 1 || prs[0].Number != pr.Number || slices.ContainsFunc(events, func(e struct{ Event string }) bool { return e.Event == "base_ref_changed" }) {
+		return "held: another PR used the branch, or the base changed", nil
 	}
 	if behind, err := b.git("rev-list", "--count", "--end-of-options", head+".."+main); err != nil || behind != "0" {
 		if err != nil || pending != "" {

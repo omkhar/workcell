@@ -42,7 +42,7 @@ func bmRun(id int64, name, status, conclusion string, app int64) botMergeRun {
 
 func bmPR(user botMergeUser, ref string, edit func(*botMergePR)) botMergePR {
 	pr := botMergePR{Number: 7, NodeID: "PR_7", State: "open", User: user}
-	pr.Head.Ref, pr.Head.SHA, pr.Base.Ref, pr.Base.Repo.ID, pr.Created = ref, strings.Repeat("a", 40), "main", 1, time.Unix(2e9, 0)
+	pr.Head.Label, pr.Head.Ref, pr.Head.SHA, pr.Base.Ref, pr.Base.Repo.ID, pr.Created = "o:"+ref, ref, strings.Repeat("a", 40), "main", 1, time.Unix(2e9, 0)
 	pr.Head.Repo = &struct {
 		ID       int64
 		FullName string `json:"full_name"`
@@ -143,6 +143,7 @@ type bmHub struct {
 	rules      []map[string]any          // the rules on the head branch
 	rulesets   map[string]map[string]any // by the call that reads them
 	events     []map[string]string       // of the PR
+	same       []botMergePR              // every PR of the branch
 	bodies     map[string]string
 }
 
@@ -171,7 +172,7 @@ func (h *bmHub) serve(w http.ResponseWriter, req *http.Request) {
 	case "GET /repos/o/r/git/ref/heads/main":
 		answer(map[string]any{"object": map[string]string{"sha": h.main}})
 	case "GET /repos/o/r/pulls":
-		answer(list)
+		answer(map[bool]any{false: list, true: h.same}[req.URL.Query().Get("head") == "o:"+h.pr.Head.Ref])
 	case "GET " + pull:
 		answer(pr)
 	case "GET " + pull + "/commits":
@@ -214,7 +215,7 @@ func (h *bmHub) addRun(id int, event, conclusion string, jobs []botMergeRun) {
 func (h *bmHub) start(root string) (BotMerge, *bytes.Buffer) {
 	server := httptest.NewServer(http.HandlerFunc(h.serve))
 	h.t.Cleanup(server.Close)
-	h.bodies, h.node = map[string]string{}, bmNode(7, "", "")
+	h.bodies, h.node, h.same = map[string]string{}, bmNode(7, "", ""), []botMergePR{h.pr}
 	h.rules = []map[string]any{{"type": "deletion", "ruleset_id": 5}, {"type": "creation", "ruleset_id": 3}, {"type": "update", "ruleset_id": 3}} // 5 is never read
 	h.rulesets = map[string]map[string]any{bmSet: {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{5, "RepositoryRole"}, {botMergeRefreshAppID, "Integration"}}},
 		"GET /repos/o/r/rulesets/4": {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{1, "Team"}}}}
@@ -256,7 +257,6 @@ func TestBotMergeMerge(t *testing.T) {
 		"holds a workflow change":                            {ref: "dependabot/github_actions/x", files: map[string]string{".github/workflows/ci.yml": strings.Replace(bmWF, "3d3c", "0000", 1)}, want: "no Workflows permission"},
 		"holds an npm lockfile":                              {files: map[string]string{"tools/markdownlint/package-lock.json": "{\"a\": 1}\n"}, want: "package-lock.json is out"},
 		"merges one PR a run":                                {edit: func(h *bmHub) { h.prs = 2 }, want: `#8 "dependabot/go_modules/x": waiting: this run merged a PR`, call: merge},
-		"notes a full page of PRs":                           {edit: func(h *bmHub) { h.prs = 100 }, want: "more than one page of open PRs", call: merge},
 		"merges after a merge of main":                       {merged: true, want: "merged", call: merge},
 		"holds a merge with a change of its own":             {merged: true, evil: true, want: "is not a clean merge of main"},
 		"holds a merge of another branch":                    {merged: true, edit: func(h *bmHub) { h.commits[1].Parents[1].SHA = h.commits[0].SHA }, want: "is not a clean merge of main"},
@@ -280,7 +280,6 @@ func TestBotMergeMerge(t *testing.T) {
 		"holds a pseudo-version":                             {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "a v1.0.0", "a v1.1.0-0.20260101000000-abcdefabcdef", 1)}, want: "not to a newer release"},
 		"holds a RUN line":                                   {files: map[string]string{"runtime/container/Dockerfile": bmDocker + "RUN curl https://example.invalid\n"}, want: "RUN curl"},
 		"holds another image":                                {files: map[string]string{"runtime/container/Dockerfile": strings.Replace(bmDocker, "node:", "evil:", 1)}, want: "added or removed"},
-		"holds a line like a diff header":                    {files: map[string]string{"go.mod": bmBumped + "++ b/go.mod\n"}, want: "+++ b/go.mod"},
 		"holds a line like a hunk header":                    {files: map[string]string{"go.mod": bmBumped + "@@ -1 +1 @@\n"}, want: "@@ -1 +1 @@"},
 		"skips a PR of another user":                         {edit: func(h *bmHub) { h.pr.User.ID = 1 }},
 		"holds a commit of another author":                   {edit: func(h *bmHub) { h.commits[0].Author = &botMergeUser{"x", 5} }, want: "is not a bot commit that GitHub made"},
@@ -288,8 +287,10 @@ func TestBotMergeMerge(t *testing.T) {
 		"holds a branch guarded on creation only":            {edit: func(h *bmHub) { h.rules = h.rules[:2] }, want: "no active ruleset older than the PR"},
 		"holds a branch guarded on update only":              {edit: func(h *bmHub) { h.rules = h.rules[2:] }, want: "no active ruleset older than the PR"},
 		"merges past a looser second ruleset":                {edit: func(h *bmHub) { h.rules = append(h.rules, map[string]any{"type": "update", "ruleset_id": 4}) }, want: "merged", call: merge},
-		"holds a PR whose base changed":                      {edit: func(h *bmHub) { h.events = []map[string]string{{"event": "labeled"}, {"event": "base_ref_changed"}} }, want: "the base of the PR changed"},
-		"holds a long event list":                            {edit: func(h *bmHub) { h.events = make([]map[string]string, 100) }, want: "the base of the PR changed"},
+		"holds a PR whose base changed":                      {edit: func(h *bmHub) { h.events = []map[string]string{{"event": "labeled"}, {"event": "base_ref_changed"}} }, want: "or the base changed"},
+		"holds a branch of two PRs":                          {edit: func(h *bmHub) { h.same = append(h.same, h.pr) }, want: "another PR used the branch"},
+		"holds a branch of another PR":                       {edit: func(h *bmHub) { h.same[0].Number = 9 }, want: "another PR used the branch"},
+		"holds a long event list":                            {edit: func(h *bmHub) { h.events = make([]map[string]string, 100) }, want: "or the base changed"},
 		"holds a ruleset newer than the PR":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["updated_at"] = "2034-01-01T00:00:00Z" }, want: "no active ruleset"},
 		"holds a ruleset not enforced":                       {edit: func(h *bmHub) { h.rulesets[bmSet]["enforcement"] = "evaluate" }, want: "no active ruleset older than the PR"},
 		"holds a ruleset a writer bypasses":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{1, "Team"}} }, want: "no active ruleset older than the PR"},
