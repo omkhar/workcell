@@ -95,8 +95,9 @@ func TestFlagInventoryEntriesMatchProviderPolicy(t *testing.T) {
 			if len(flag) == 2 {
 				forms = append(forms, []string{flag + flagInventoryProbeValue})
 				if yargsProviders[m.ID] {
-					// yargs reads -d<letter> as -d plus the short option.
-					forms = append(forms, []string{"-d" + flag[1:]})
+					// yargs reads -d<letter> as -d plus the short option,
+					// and -m<letter> too, although -m takes a value.
+					forms = append(forms, []string{"-d" + flag[1:]}, []string{"-m" + flag[1:]})
 				}
 			} else {
 				// Every parser takes the attached value form of a long option.
@@ -114,8 +115,8 @@ func TestFlagInventoryEntriesMatchProviderPolicy(t *testing.T) {
 			}
 		}
 		if yargsProviders[m.ID] {
-			// A value-taking short option owns the rest of its group.
-			probes = append(probes, probe{[]string{"-pyes"}, "0"}, probe{[]string{"-dl"}, "0"},
+			// yargs reads each letter of a group, also after -p, which takes a value.
+			probes = append(probes, probe{[]string{"-pyes"}, "2"}, probe{[]string{"-dl"}, "0"},
 				// Text after -- is prompt text, not options.
 				probe{[]string{"--", "-yellow"}, "0"}, probe{[]string{"--", "-safe"}, "0"}, probe{[]string{"-d", "--", "-yellow"}, "0"},
 				probe{[]string{"-y", "--", "text"}, "2"}, probe{[]string{"---", "-y"}, "2"}) // --- is a positional

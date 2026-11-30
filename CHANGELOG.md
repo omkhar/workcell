@@ -200,6 +200,36 @@ The fixes are below.
   existing one with a group or other permission bit to `0700`. It refuses one
   that the user does not own, one with an extended ACL, or a symlink, and never
   changes a symlink target (#945).
+- The Gemini policy now reads arguments as yargs-parser 21 does
+  (`internal/providerpolicy/providerpolicy.go`). It reads each letter of a short
+  option group, also after a value option, so `-my` and `-pyes` no longer turn
+  on `--yolo`. It reads `--y` as `-y`, `--yolo.x` as `--yolo`, and `--yolo_-`
+  as `--yolo`. A `--` right after `-r` or `-w` no longer ends the check,
+  because yargs takes it as that option's value.
+- The Gemini policy now refuses `--skip-trust`, as Claude refuses
+  `--trust-workspace` (`internal/providerpolicy/providerpolicy.go`,
+  `adapters/gemini/adapter.toml`). Workcell already trusts
+  `/workspace`, and in `breakglass` the option would skip Gemini's own
+  folder-trust flow. The policy also refuses `--no-policy` and the other
+  negated unsafe list options, which yargs reads as the path `false`
+  (`internal/providerpolicy/providerpolicy.go`).
+- The Gemini policy now refuses the options that the Gemini help hides:
+  `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
+  `--is-command` (`internal/providerpolicy/providerpolicy.go`).
+- The provider wrapper now clears `GEMINI_CLI_TRUST_WORKSPACE`, which acts as
+  `--skip-trust`, and the other Gemini variables that turn folder trust off or
+  move its files (`runtime/container/provider-wrapper.sh`).
+- The provider wrapper now sets those Gemini variables to an empty value, so a
+  `.gemini/.env` file cannot set them again
+  (`runtime/container/provider-wrapper.sh`). It does the same for
+  `GEMINI_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT` and the extension registry.
+- The provider wrapper now pins Gemini's telemetry and OpenTelemetry
+  variables, so a `.env` file cannot turn telemetry on or log prompts to a
+  file (`runtime/container/provider-wrapper.sh`). It also pins the
+  `GEMINI_PROMPT_*` section switches, the log file variables and the
+  authentication and TLS variables that Gemini reads. The OAuth callback and
+  redirect host variables, the Bazel test variables, `DEV`, the Cloud Shell
+  variables and the metadata server variables are pinned too.
 
 ### Added
 

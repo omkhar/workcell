@@ -184,13 +184,18 @@ func Gemini(args []string, s Session) error {
 	}
 	const autonomy = "Workcell blocked Gemini autonomy override: use the host workcell --agent-autonomy option instead."
 	expectApprovalMode := false
+	// yargs gives a -- right after -r or -w, which take a value with no
+	// nargs, to that option as its value and reads on (-r -- -y sets yolo).
+	afterBareValue := false
 	for _, arg := range args {
 		if expectApprovalMode {
 			return refuse(autonomy)
 		}
-		if arg == "--" { // yargs: a bare -- ends options; --- is a positional
+		if arg == "--" && !afterBareValue { // yargs: a bare -- ends options; --- is a positional
 			break
 		}
+		afterBareValue = len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsAny(arg[len(arg)-1:], "rwRW")
+		arg = geminiYargsArg(arg)
 		lower := asciiLower(arg)
 		// yargs also accepts the camel-case spelling of a dashed option
 		// (--allowedTools for --allowed-tools). Drop the dashes after the
@@ -203,16 +208,18 @@ func Gemini(args []string, s Session) error {
 		case geminiUnsafeKey(key):
 			return refuse("Workcell blocked unsafe Gemini override: " + arg)
 		case len(key) >= 2 && key[0] == '-' && key[1] != '-':
-			// yargs reads -dy as -d and -y. Scan the short group up to the
-			// first option that takes a value; the rest of the group is
-			// that value.
-		group:
+			// yargs-parser 21 reads each letter of a group as an option,
+			// also after one that takes a value: -dy and -my both set
+			// yolo. It stops only before a character that is not a word
+			// character (-m=x, -m.x): the rest is the value. It also stops
+			// at a numeric rest (-m5) and before a non-ASCII character
+			// (-déy); the scan reads on at both, which only refuses more.
 			for i := 1; i < len(lower); i++ {
-				switch lower[i] {
-				case 'y', 's':
+				if lower[i] == 'y' || lower[i] == 's' {
 					return refuse("Workcell blocked unsafe Gemini override: " + arg)
-				case 'm', 'p', 'i', 'w', 'e', 'r', 'o':
-					break group
+				}
+				if i+1 < len(arg) && arg[i+1] < 0x80 && !isWordByte(arg[i+1]) {
+					break
 				}
 			}
 		case key == "--approvalmode":
@@ -239,7 +246,16 @@ func geminiUnsafeKey(key string) bool {
 	}
 	name := beforeEqual(key)
 	switch name {
-	case "--sandbox", "--adddir", "--includedirectories", "--allowedtools", "--policy", "--adminpolicy", "--yolo":
+	case "--sandbox", "--adddir", "--includedirectories", "--allowedtools", "--policy", "--adminpolicy", "--yolo",
+		// --skip-trust trusts the workspace, as the denied Claude --trust-workspace.
+		"--skiptrust",
+		// yargs reads --no-policy as the array [false], which the CLI reads
+		// as the path "false".
+		"--nopolicy", "--noadminpolicy", "--noallowedtools", "--noincludedirectories",
+		// Hidden test and internal options: --fake-responses scripts the model
+		// replies, --record-responses writes a file, --isCommand skips the
+		// sandbox and auth setup.
+		"--fakeresponses", "--fakeresponsesnonstrict", "--recordresponses", "--iscommand":
 		return true
 	}
 	return false
