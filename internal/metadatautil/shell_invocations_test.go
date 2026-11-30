@@ -560,3 +560,13 @@ func TestEveryShellCommandSkipsWordSpans(t *testing.T) {
 		t.Fatalf("EveryShellCommand() = %q, want %q", got, want)
 	}
 }
+
+// TestEveryShellCommandReadsACaseAfterACarriageReturn reads a substitution
+// whose text opens with a carriage return before case, which the keyword
+// check once read by slicing before the start of the text and panicked on.
+func TestEveryShellCommandReadsACaseAfterACarriageReturn(t *testing.T) {
+	for _, script := range []string{"x=$(\r case y in a) ;; esac)\n", "x=$(\rcase y in a) ;; esac)\n"} {
+		metadatautil.EveryShellCommand(script)
+		metadatautil.ShellInvocations(script, "y")
+	}
+}
