@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,9 @@ func TestLaneScriptsReadsTheRootAndShadowingFunctions(t *testing.T) {
 		{"array in a subshell before an arithmetic test", laneRoot + "\n( a=(/) b=1 )\nX=0\nif [[ \"${X}\" -eq 1 ]]; then echo; fi\n" + gate, "", "wired"},
 		// A rerun from the root's scripts directory is the lane where the lane stands there.
 		{"rerun of the script of $0's name under the root", laneRoot + "\n" + rerunRooted + "f \"$@\"\n" + gate, "", "wired"},
+		// rerunning reads at most laneRerunLimit execs in functions; past it an exec ends the shell and nothing after the call runs.
+		{"rerun after 63 other execs in functions", laneRoot + "\n" + numberedLines(63, "g%d() {\n  exec /bin/bash -p \"$0\" \"$@\"\n}\n") + rerunRooted + "f \"$@\"\n" + gate, "", "wired"},
+		{"rerun after 64 other execs in functions", laneRoot + "\n" + numberedLines(64, "g%d() {\n  exec /bin/bash -p \"$0\" \"$@\"\n}\n") + rerunRooted + "f \"$@\"\n" + gate, "", "unwired"},
 		{"rerun of the script of $0's name under the root spelled by a quoted root", laneRoot + "\n" + strings.Replace(rerunRooted, `s="${ROOT_DIR}`, `s='${ROOT_DIR}'"`, 1) + "f \"$@\"\n" + gate, "", "unwired"},
 		// The canonical rerun reads as one.
 		{"canonical rerun of $0", entry + laneEntryRoot + "\nsource \"${ROOT_DIR}/scripts/lib/l.sh\"\nworkcell_require_modern_privileged_bash \"$@\"\n" + gate, canonicalReruns[0], "wired"},
@@ -379,7 +383,8 @@ func TestLaneScriptsBoundsPathologicalText(t *testing.T) {
 // closed, with an error that names the construct: deep or unread eval and trap
 // text, a quoted eval, a definition in a trap action, a program variable or a
 // forwarder that may run a builtin, a child shell that reads its own ROOT_DIR,
-// a computed or startup write, and builtins that change what bash runs.
+// a computed or startup write, builtins that change what bash runs, and
+// nesting past laneNestingLimit.
 func TestLaneScriptsFailsClosedOnUnmodeledText(t *testing.T) {
 	t.Parallel()
 	const (
@@ -404,6 +409,10 @@ func TestLaneScriptsFailsClosedOnUnmodeledText(t *testing.T) {
 		want       string // wired, unwired, or an error substring
 	}{
 		{"chained command eval", strings.Repeat("command eval ", 32) + "true\n" + gate, nil, "nests eval, trap or child shell text"},
+		{"groups nested to the nesting limit", strings.Repeat("{\n", 64) + strings.Repeat("}\n", 64) + gate, nil, "wired"},
+		{"groups nested past the nesting limit", strings.Repeat("{\n", 65) + strings.Repeat("}\n", 65) + gate, nil, "nests groups, compound commands or function bodies more than 64 deep"},
+		{"ifs nested past the nesting limit", strings.Repeat("if true; then eval ", 65) + "true\n" + gate, nil, "more than 64 deep"},
+		{"library functions nested past the nesting limit", source + gate, map[string]string{library: strings.Repeat("f() {\n", 65) + strings.Repeat("}\n", 65)}, "a library a lane sources nests groups"},
 		{"eval within a command eval", "command eval command eval 'bash() { :; }'\n" + gate, nil, shadows},
 		{"eval after then", "if true; then eval 'bash() { :; }'; fi\n" + gate, nil, shadows},
 		{"escaped eval", "\\eval 'bash() { :; }'\n" + gate, nil, shadows},
@@ -715,6 +724,10 @@ func TestLaneScriptsReadsLocalNumbersGuardsAndEvals(t *testing.T) {
 		fmt.Fprintf(&guards, "  local v%d=\"$1\"\n  [[ \"${v%d}\" =~ ^[0-9]+$ ]] || return\n", at, at)
 	}
 	nineGuards := guards.String()
+	for at := 9; at < 17; at++ {
+		fmt.Fprintf(&guards, "  local v%d=\"$1\"\n  [[ \"${v%d}\" =~ ^[0-9]+$ ]] || return\n", at, at)
+	}
+	seventeenGuards := guards.String() // nine lapse, and the reader names the newest eight in its reason
 	eightGuards := nineGuards[strings.Index(nineGuards, "  local v1="):]
 	cases := []struct{ name, library, want string }{
 		{"the cache lock's take and release", take + release, "wired"},
@@ -743,6 +756,8 @@ func TestLaneScriptsReadsLocalNumbersGuardsAndEvals(t *testing.T) {
 		{"a local declared after a condition a callee writes", "f() {\n  [[ -n x ]] && local fd\n  fd=x\n}\ng() {\n  local fd=20\n  f\n  eval \"exec ${fd}<&-\"\n}\n", spelling},
 		{"a callee writes a name before it declares it local", "f() {\n  fd=x\n  local fd=1\n}\ng() {\n  local fd=20\n  f\n  eval \"exec ${fd}<&-\"\n}\n", spelling},
 		{"nine guards, the first of which lapses", "f() {\n" + nineGuards + "  eval \"exec ${v0}<&-\"\n}\n", "limit of 8 guards"},
+		{"seventeen guards, the ninth of which lapses", "f() {\n" + seventeenGuards + "  eval \"exec ${v8}<&-\"\n}\n", "limit of 8 guards"},
+		{"seventeen guards, the first of which lapses before the newest eight", "f() {\n" + seventeenGuards + "  eval \"exec ${v0}<&-\"\n}\n", spelling},
 		{"eight guards", "f() {\n" + eightGuards + "  eval \"exec ${v1}<&-\"\n}\n", "wired"},
 		{"an eval with a redirection", "f() {\n  local n=1\n  eval \": ${n}\" 2>/dev/null\n}\n", spelling},
 		{"an eval of a backquoted substitution", "f() {\n  local n=1\n  eval \"exec ${n}<`echo f`\"\n}\n", spelling},
@@ -981,6 +996,9 @@ func TestLaneScriptsReadsCaseBranches(t *testing.T) {
 		{name: "a pattern list opened by (", steps: gated("case $E in (a) exit 0;; esac", event), want: "wired"},
 		{name: "a later literal pattern list", steps: gated("case $E in y) :;; x | z) exit 0;; esac", event), want: "wired"},
 		{name: "a pipeline in an earlier branch", steps: gated("case \"$E\" in\n  a)\n    ls * | cat\n    ;;\n  b)\n    exit 0\n    ;;\nesac", event), want: "wired"},
+		// laneCaseNamed follows the cases on at most laneBodyNameLimit names in a body; past it a case is not followed.
+		{name: "a case on the 64th name", steps: gated(numberedLines(63, "case $E%d in a) exit 0;; esac\n")+"case $E in a | b) exit 0;; esac", event+numberedLines(63, "          E%d: ${{ github.event_name }}\n")), want: "wired"},
+		{name: "a case on the 65th name", steps: gated(numberedLines(64, "case $E%d in a) exit 0;; esac\n")+"case $E in a | b) exit 0;; esac", event+numberedLines(64, "          E%d: ${{ github.event_name }}\n")), want: ended},
 		{name: "a literal env value", steps: gated("case $E in a | b) exit 0;; esac", "        env:\n          E: a\n"), want: ended},
 		{name: "an env value from another env", steps: gated("case $E in a | b) exit 0;; esac", "        env:\n          E: ${{ env.X }}\n"), want: ended},
 		{name: "an env value with more after the github context", steps: gated("case $E in a | b) exit 0;; esac", "        env:\n          E: ${{ github.event_name }}${{ env.X }}\n"), want: ended},
@@ -1271,6 +1289,9 @@ func TestLaneScriptsReadsCaseBranches(t *testing.T) {
 		row{name: "a step that unzips into the scripts directory", steps: step("unzip -d scripts a.zip\n./scripts/gate.sh", ""), want: "unwired"},
 		row{name: "a step that writes a file in the runner's directory", steps: step("echo x > \"${RUNNER_TEMP}/x\"\n./scripts/gate.sh", ""), want: "wired"},
 		row{name: "a step that writes a set-once file in the runner's directory", steps: step("f=\"${RUNNER_TEMP}/x\"\necho x > \"${f}\"\n./scripts/gate.sh", ""), want: "wired"},
+		// setOnce reads at most laneBodyNameLimit names in a body; past it a write's target is one this reader cannot spell.
+		row{name: "a step that writes its 64th set-once file", steps: step(numberedLines(64, "f%dz=\"${RUNNER_TEMP}/x\"\necho x > \"${f%dz}\"\n")+"./scripts/gate.sh", ""), want: "wired"},
+		row{name: "a step that writes its 65th set-once file", steps: step(numberedLines(65, "f%dz=\"${RUNNER_TEMP}/x\"\necho x > \"${f%dz}\"\n")+"./scripts/gate.sh", ""), want: "unwired"},
 		row{name: "a step that writes a variable it sets twice", steps: step("f=\"${RUNNER_TEMP}/x\"\nf=scripts/gate.sh\necho x > \"${f}\"\n./scripts/gate.sh", ""), want: "unwired"},
 		row{name: "a step that writes GITHUB_OUTPUT where its env names a lane script", steps: step("echo x >> \"$GITHUB_OUTPUT\"\n./scripts/gate.sh", "        env:\n          GITHUB_OUTPUT: scripts/gate.sh\n"), want: "unwired"},
 		row{name: "a step that writes GITHUB_OUTPUT", steps: step("echo x=y >> \"$GITHUB_OUTPUT\"\n./scripts/gate.sh", ""), want: "wired"},
@@ -1450,13 +1471,15 @@ func TestLaneScriptsReadsCaseBranches(t *testing.T) {
 	}
 }
 
-// TestLaneScriptsWorkGrowsLinearly times LaneScripts on lanes of each shape
-// at two sizes, the second four times the first, and fails when the larger
-// takes more than eight times as long, so a reader that is quadratic or worse
-// on a shape fails, whether it reads the text or fails closed on it. Each size
-// is timed three times and the fastest kept, and the first size grows until it
-// takes long enough to time. A shape fails only when three attempts in a row
-// exceed the ratio.
+// TestLaneScriptsWorkGrowsLinearly counts the work LaneScripts does on lanes
+// of each shape at two sizes, the second four times the first, and fails when
+// the larger does more than eight times the work, so a reader that is
+// quadratic or worse on a shape fails, whether it reads the text or fails
+// closed on it. The work is counted, not timed (see RequireLinearShellWork),
+// so the outcome is the same on a fast machine and a slow, loaded one. The
+// sizes sit past the read bound, which a chain of evals reaches in quadratic
+// work (TestEveryShellCommandStaysWithinItsReadBound), and past
+// laneNestingLimit, past which the reader fails closed.
 func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 	shapes := map[string]func(n int) (lane, library string){
 		"command eval":       func(n int) (string, string) { return strings.Repeat("command eval ", n) + "true\n", "" },
@@ -1493,6 +1516,54 @@ func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 			}
 			return "source \"${ROOT_DIR}/scripts/lib/l.sh\"\n", "f() {\n" + locals.String() + reads.String() + "}\n"
 		},
+		"script calls": func(n int) (string, string) { return strings.Repeat("scripts/ci/job-x.sh a\n", n), "" },
+		"rerun functions": func(n int) (string, string) {
+			return "echo a \\\n  b\n" + numberedLines(n, "f%d() {\n  exec /bin/bash -p \"$0\" \"$@\"\n}\n"), ""
+		},
+		"rerun scripts": func(n int) (string, string) {
+			return numberedLines(n, "f%d() {\n  local S=\"$0\"\n  exec /bin/bash -p \"$S\" \"$@\"\n}\n"), ""
+		},
+		"number chain": func(n int) (string, string) {
+			var lane strings.Builder
+			for at := range n {
+				fmt.Fprintf(&lane, "v%d=$v%d\n", at+1, at)
+			}
+			return "v0=1\n" + lane.String(), ""
+		},
+		"local copies": func(n int) (string, string) {
+			return strings.Repeat("x=1\n", n) + numberedLines(n, "f%d() {\n  local x=1\n}\n"), ""
+		},
+		"program calls": func(n int) (string, string) {
+			return strings.Repeat("P=/bin/true\n", n) + strings.Repeat("\"$P\"\n", n), ""
+		},
+		"local programs": func(n int) (string, string) {
+			return strings.Repeat("P=/bin/true\n", n) + numberedLines(n, "f%d() {\n  local P=/bin/true\n  \"$P\"\n}\nf%d\n"), ""
+		},
+		"substitution keywords": func(n int) (string, string) { return "x=$(\n" + strings.Repeat("echo case\n", n) + ")\n", "" },
+		"one-line function":     func(n int) (string, string) { return "f() { " + strings.Repeat("true; ", n) + "}\n", "" },
+		"heredocs on a line": func(n int) (string, string) {
+			return "cat" + strings.Repeat(" <<E", n) + "\n" + strings.Repeat("x\nE\n", n), ""
+		},
+		"parameter locals": func(n int) (string, string) {
+			return "source \"${ROOT_DIR}/scripts/lib/l.sh\"\nf a\n", "f() {\n" + strings.Repeat("  local x=\"$1\"\n", n) + "}\n"
+		},
+		"rerun after sources": func(n int) (string, string) {
+			return rerunRooted + strings.Repeat("source \"${ROOT_DIR}/scripts/lib/l.sh\"\n", n) + "f \"$@\"\n", strings.Repeat("source \"${ROOT_DIR}/scripts/lib/m.sh\"\n", n)
+		},
+		"exit traps": func(n int) (string, string) {
+			return "f() {\n" + strings.Repeat("  true\n", n) + "}\n" + strings.Repeat("trap 'f' EXIT\n", n), ""
+		},
+		"computed outputs": func(n int) (string, string) {
+			return "source \"${ROOT_DIR}/scripts/lib/l.sh\"\n" + strings.Repeat("f v\n", n), "f() {\n  local o=\"$1\"\n" + strings.Repeat("  printf -v \"${o}\" x\n", n) + "}\n"
+		},
+		"unset by name": func(n int) (string, string) { return strings.Repeat("V=W\nunset \"${V}\"\n", n), "" },
+		"unset by listing": func(n int) (string, string) {
+			var lane strings.Builder
+			for at := range n {
+				fmt.Fprintf(&lane, "V=\"${!P%d@}\"\nunset \"${V}\"\nN%d=1\neval \"echo $N%d\"\n", at, at, at)
+			}
+			return lane.String(), ""
+		},
 		"many guards": func(n int) (string, string) {
 			var locals, guards strings.Builder
 			for at := range n {
@@ -1505,32 +1576,59 @@ func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 	for name, shape := range shapes {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			measure := func(n int) time.Duration {
+			metadatautil.RequireLinearShellWork(t, "LaneScripts()", 1024, func(n int) func() {
 				lane, library := shape(n)
-				writeLaneTree(t, root, map[string]string{"scripts/validate-repo.sh": "#!/bin/bash\n" + laneRoot + "\n" + lane, "scripts/lib/l.sh": library, "scripts/ci/job-x.sh": "true\n", ".github/workflows/w.yml": "name: w\n"})
-				best := time.Duration(1 << 62)
-				for range 3 {
-					start := time.Now()
-					_, _ = metadatautil.LaneScripts(root)
-					best = min(best, time.Since(start))
-				}
-				return best
-			}
-			n := 64
-			for ; measure(n) < 20*time.Millisecond && len(func() string { lane, library := shape(4 * n); return lane + library }()) < 1<<19; n *= 2 {
-			}
-			// A busy machine can slow one size more than the other, so a
-			// shape fails only when three attempts in a row exceed the ratio.
-			for range 3 {
-				small, large := measure(n), measure(4*n)
-				if large <= 8*small {
-					return
-				}
-				t.Logf("LaneScripts() took %v at %d and %v at %d", small, n, large, 4*n)
-			}
-			t.Fatalf("LaneScripts() took more than eight times as long for four times the text in three attempts")
+				writeLaneTree(t, root, map[string]string{"scripts/validate-repo.sh": "#!/bin/bash\n" + laneRoot + "\n" + lane, "scripts/lib/l.sh": library, "scripts/lib/m.sh": "true\n", "scripts/ci/job-x.sh": "true\n", ".github/workflows/w.yml": "name: w\n"})
+				return func() { _, _ = metadatautil.LaneScripts(root) }
+			})
 		})
 	}
+}
+
+// TestLaneScriptsStepWorkGrowsLinearly counts, as
+// TestLaneScriptsWorkGrowsLinearly does, the work LaneScripts does on
+// workflow steps of each shape: a body that writes many times, many steps
+// that each write GITHUB_ENV, and writes to many variables, each of which
+// laneSetOnce reads in the whole body, past laneTargetNameLimit.
+func TestLaneScriptsStepWorkGrowsLinearly(t *testing.T) {
+	body := func(lines string) string {
+		return "      - run: |\n          " + strings.ReplaceAll(lines+"./scripts/ci/job-x.sh", "\n", "\n          ") + "\n"
+	}
+	evented := func(lines string) string { // a body with E set to the event name
+		return "      - env:\n          E: ${{ github.event_name }}\n" + strings.Replace(body(lines), "      - run", "        run", 1)
+	}
+	shapes := map[string]func(n int) string{
+		"env writes":     func(n int) string { return body(numberedLines(n, "echo \"X%d=1\" >> \"$GITHUB_ENV\"\n")) },
+		"output writes":  func(n int) string { return body(strings.Repeat("echo x=1 >> \"$GITHUB_OUTPUT\"\n", n)) },
+		"temp writes":    func(n int) string { return body(strings.Repeat("echo x > \"${RUNNER_TEMP}/x\"\n", n)) },
+		"named writes":   func(n int) string { return body("F=\"/tmp/f\"\n" + strings.Repeat("echo x > \"${F}\"\n", n)) },
+		"script calls":   func(n int) string { return body(strings.Repeat("./scripts/ci/job-x.sh a\n", n)) },
+		"distinct calls": func(n int) string { return body(numberedLines(n, "./scripts/ci/job-x.sh a%d\n")) },
+		"event cases":    func(n int) string { return evented(strings.Repeat("case \"$E\" in push) true;; esac\n", n)) },
+		"event tests":    func(n int) string { return evented(strings.Repeat("if [[ \"$E\" == push ]]; then true; fi\n", n)) },
+		"many names":     func(n int) string { return body(numberedLines(n, "F%d=\"/tmp/f%d\"\necho x > \"${F%d}\"\n")) },
+		"env write steps": func(n int) string {
+			return numberedLines(n, "      - run: |\n          echo \"A%d=1\" >> \"$GITHUB_ENV\"\n          echo \"B%d=1\" >> \"$GITHUB_ENV\"\n          echo \"C%d=1\" >> \"$GITHUB_ENV\"\n") + body("")
+		},
+	}
+	for name, shape := range shapes {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			metadatautil.RequireLinearShellWork(t, "LaneScripts()", 1024, func(n int) func() {
+				writeLaneTree(t, root, map[string]string{"scripts/validate-repo.sh": "#!/bin/bash\n" + laneRoot + "\n", "scripts/ci/job-x.sh": "true\n", ".github/workflows/w.yml": "on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n" + shape(n)})
+				return func() { _, _ = metadatautil.LaneScripts(root) }
+			})
+		})
+	}
+}
+
+// numberedLines repeats line n times, with each %d in it the count so far.
+func numberedLines(n int, line string) string {
+	var lines strings.Builder
+	for at := range n {
+		lines.WriteString(strings.ReplaceAll(line, "%d", strconv.Itoa(at)))
+	}
+	return lines.String()
 }
 
 // fanOut returns n functions, each of which calls the next twice, and a call

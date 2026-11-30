@@ -56,6 +56,7 @@ For an approved large adapter PR, use both required options:
 | `bench.yml` | Measures exec-guard performance on a schedule or manual run. |
 | `ci-insights.yml` | Writes weekly flake and cost reports. See [CI reliability](ci-efficiency-and-reliability.md). |
 | `claude-mention.yml` | Answers an `@claude` mention by the repository owner. See [Claude mention](#claude-mention). |
+| `bot-merge.yml` | Merges bot PRs that pass every check. See [Bot merge](#bot-merge). |
 | `ci.yml` | Runs repository validation, smoke tests, reproducibility, install checks, PR-shape checks, and required hostile-environment reruns. |
 | `codeql.yml` | Scans the shipped Go, Rust, and JavaScript code. |
 | `dependabot-follow-up.yml` | Makes the action inputs patch that a Dependabot bump needs. See [Dependabot follow-up](#dependabot-follow-up). |
@@ -432,8 +433,7 @@ The comment lists each PR, its commit, the merge decision, the cool-off policy, 
    `WORKCELL_UPSTREAM_REFRESH_APP_CLIENT_ID` and `WORKCELL_UPSTREAM_REFRESH_APP_PRIVATE_KEY`.
 3. Set `upstream_refresh_app_id` under `[branch_review]` in `policy/github-hosted-controls.toml` to the App ID.
 
-The App is not on the review bypass list of the `main` ruleset.
-So a `provider` PR with auto-merge armed merges only after a person approves it.
+The App is not on the review bypass list of the `main` ruleset until step 1 of [Bot merge administrator steps](#bot-merge-administrator-steps).
 The hosted-controls audit permits these two secrets and no others in this environment.
 On the review ruleset, the audit allows at most one bypass actor, and only this App.
 
@@ -691,6 +691,43 @@ Add `refs/heads/dependabot/**` to the `exclude` list of `branch-writers` (267656
 ```
 
 Until then, GitHub turns the commit down, and the daily Dependabot check applies the patch.
+
+## Bot merge
+
+`bot-merge.yml` runs `workcell-citools bot-merge` from `main` every 20 minutes, in the `upstream-refresh` environment (`internal/metadatautil/bot_merge.go`).
+It writes only with the App token, and holds a PR on any doubt.
+
+It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refresh[bot]` (user 336560412) only when all of these hold:
+
+- The PR is open, ready, based on `main`, from a branch of this repository named for its bot, and not labeled `needs-human-review`.
+- A ruleset pinned in `bot_merge_rulesets` of `policy/github-hosted-controls.toml` guards the branch, since GitHub signs writers' API commits too.
+  It is active, older than the PR, and its update rule refuses fetch and merge (`internal/metadatautil/bot_merge.go`).
+  The latest completed audit of `main` passed on its head since that ruleset changed (`internal/metadatautil/hostedcontrols_audit_gate.go`).
+- Each commit has a `valid` signature. A one-parent commit has the bot as author and `web-flow` (user 19864447) as committer.
+  Each merge is the clean `git merge-tree` result of a parent and a commit of `main`.
+- The change from the merge base passes the provider or toolchain scope guard, or the Dependabot rules.
+- No latest review requests changes, no review thread is open, and the checks pass, when read and again before the merge.
+- Each required check is a job that passed, and no job, other check run, or status failed or still runs.
+  A job counts in the latest run of a `pull_request` or `pull_request_target` workflow on `main` for this PR alone.
+  A cancelled latest run waits.
+  The run reads its workflow from `main`, since the scope holds a change to `.github/workflows/`.
+  A branch that another PR used, or a PR whose base changed, holds; a check run of GitHub Actions (app 15368) does not count.
+
+The Dependabot rules allow a newer module release in a `require` of `go.mod`, its `go.sum` lines, or a newer image `ARG` in the two Dockerfiles.
+A PR that changes `.github/workflows/`, such as an action bump, waits for a person, as the App lacks the Workflows permission.
+A PR behind `main` gets a branch update; otherwise the job merges the checked head, one PR a run.
+
+### Bot merge administrator steps
+
+Bot merge holds each PR until steps 2 and 3, and GitHub refuses App merges until step 1 (`internal/metadatautil/bot_merge.go`).
+It also holds a PR opened before the last change of its branch ruleset, so a person closes or recreates that PR.
+
+1. On `main-review` (14248109), add this bypass actor:
+   `{"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "pull_request"}`.
+   The bypass skips the whole pull request rule, so the job checks reviews and threads itself.
+2. Create the rulesets that `bot_merge_rulesets` in `policy/github-hosted-controls.toml` describes.
+3. Pin their IDs there in a PR; the hosted-controls audit then checks each one.
+   Bot merge waits until that audit passes on the head of `main`.
 
 ## Validator identity
 
