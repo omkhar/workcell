@@ -17,6 +17,8 @@ The GitHub Releases page contains old details that are not in this file.
   (`.github/workflows/dependabot-follow-up.yml`).
 - `dependabot-inputs.yml` commits that table to each Dependabot action bump
   with the upstream-refresh App (`internal/metadatautil/dependabot_inputs_test.go`).
+- `bot-merge.yml` merges a bot PR that passes its guard and every check, with
+  no human review (`internal/metadatautil/bot_merge_test.go`).
 - The hosted-controls audit checks each ruleset that `bot_merge_rulesets`
   pins for bot branches (`policy/github-hosted-controls.toml`).
   Bot merge trusts a pin only after that audit passed on the head of `main`

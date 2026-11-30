@@ -1,0 +1,62 @@
+name: Bot merge
+
+# Merges bot PRs with code from main. See docs/github-workflows.md.
+on:
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    name: Merge bot PRs
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 20
+    environment:
+      name: upstream-refresh
+    permissions:
+      contents: read # Check out main and every bot branch. The App token writes.
+      pull-requests: read # Read PRs, commits, reviews, and review threads.
+      checks: read # Read the check runs of each head.
+      statuses: read # Read the commit statuses of each head.
+      actions: read # Read the workflow runs and jobs of each head.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Stage a root-owned Go toolchain
+        run: scripts/ci/stage-trusted-go.sh
+      # Build before the token exists, so that no module fetch runs with it.
+      - name: Build the merge tool
+        run: /usr/local/go/bin/go build -trimpath -o /dev/null ./cmd/workcell-citools
+      - id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        with:
+          client-id: ${{ secrets.WORKCELL_UPSTREAM_REFRESH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.WORKCELL_UPSTREAM_REFRESH_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # Output quotes the bot branches, so the runner reads no command from it.
+      - name: Merge, update, or hold each bot PR
+        env:
+          WORKCELL_BOT_MERGE_READ_TOKEN: ${{ github.token }}
+          WORKCELL_BOT_MERGE_WRITE_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          stop_token="$(cat /proc/sys/kernel/random/uuid)"
+          echo "::stop-commands::${stop_token}"
+          echo "### Bot merge" >>"${GITHUB_STEP_SUMMARY}"
+          status=0
+          /usr/local/go/bin/go run -trimpath ./cmd/workcell-citools bot-merge . | tee -a "${GITHUB_STEP_SUMMARY}" || status=$?
+          echo "::${stop_token}::"
+          exit "${status}"

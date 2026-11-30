@@ -80,6 +80,10 @@ func CheckUpstreamRefreshScope(patchPath string) error {
 	if err != nil {
 		return err
 	}
+	return checkUpstreamRefreshScopePatch(data)
+}
+
+func checkUpstreamRefreshScopePatch(data []byte) error {
 	var problems []string
 	fail := func(format string, args ...any) {
 		problems = append(problems, "out of scope: "+fmt.Sprintf(format, args...))
