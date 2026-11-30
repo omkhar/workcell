@@ -59,6 +59,7 @@ For an approved large adapter PR, use both required options:
 | `ci.yml` | Runs repository validation, smoke tests, reproducibility, install checks, PR-shape checks, and required hostile-environment reruns. |
 | `codeql.yml` | Scans the shipped Go, Rust, and JavaScript code. |
 | `dependabot-follow-up.yml` | Makes the action inputs patch that a Dependabot bump needs. See [Dependabot follow-up](#dependabot-follow-up). |
+| `dependabot-inputs.yml` | Commits that patch to the bump branch with the App. See [Dependabot inputs](#dependabot-inputs). |
 | `docs.yml` | Checks spelling, links, contracts, and the man page. |
 | `fuzz.yml` | Runs extended Go and Rust fuzz tests. |
 | `hosted-controls.yml` | Checks GitHub controls that are outside Git. |
@@ -563,6 +564,7 @@ Its row must match the `action.yml` at that commit, which `--verify` fetches aga
 ### Daily Dependabot check
 
 The daily Dependabot check applies the patch with no new credential.
+It is the fallback when [Dependabot inputs](#dependabot-inputs) leaves a PR.
 
 Run these steps for each open Dependabot PR whose `Validate repository` check is red.
 Every command runs from a clean checkout of `origin/main` at `MAIN`.
@@ -646,6 +648,39 @@ After a commit that Dependabot did not write, Dependabot stops rebasing the bran
 To rebase it, comment `@dependabot recreate`, and the check applies the next patch.
 
 The job does not push: a `GITHUB_TOKEN` push starts no CI, and an App token needs a ruleset bypass.
+
+## Dependabot inputs
+
+`dependabot-inputs.yml` runs `workcell-citools dependabot-inputs` from `main` every hour, in the `upstream-refresh` environment (`internal/metadatautil/dependabot_inputs.go`).
+It reads with the job token and writes only with an App token that has `contents: write` alone.
+It reads each bump branch only as data, and the run summary lists each action bump and its result.
+
+It checks each open `dependabot[bot]` PR on a `dependabot/github_actions/` branch of this repository, in this order:
+
+1. Each commit has a `valid` signature, one parent, `dependabot[bot]` as author, and `web-flow` as committer.
+2. The change from the merge base edits only `uses:` pins of workflow files in place.
+   Each removed pin has an added pin of the same action.
+3. In a private worktree of the head, it runs the [Dependabot follow-up](#dependabot-follow-up) commands from `main`.
+
+If the table changed, it commits the table alone with `createCommitOnBranch` and `expectedHeadOid`, so GitHub signs it on the checked head.
+A PR that fails a check keeps its branch, and its result says why (`internal/metadatautil/dependabot_inputs_test.go`).
+
+After the App commit, the first check leaves the PR, and Dependabot no longer rebases the branch.
+To start again, comment `@dependabot recreate`.
+
+The App commit starts CI as the App.
+So the bumped actions run with the permissions that each job declares, as after a person's push.
+The `pull_request` workflows use no secret.
+A person still reviews and merges each action bump, because the App has no Workflows permission.
+
+An administrator must let the App write `dependabot/**` branches; this repository does not change rulesets.
+Add `refs/heads/dependabot/**` to the `exclude` list of `branch-writers` (26765625), and add this ruleset:
+
+```json
+{"name": "dependabot-writers", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/dependabot/**"], "exclude": []}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}, {"actor_id": 29110, "actor_type": "Integration", "bypass_mode": "always"}, {"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "always"}]}
+```
+
+Until then, GitHub turns the commit down, and the daily Dependabot check applies the patch.
 
 ## Validator identity
 

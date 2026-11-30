@@ -2498,6 +2498,46 @@ export GEMINI_TELEMETRY_OUTFILE=""
 export GEMINI_TELEMETRY_USE_COLLECTOR=""
 export GEMINI_TELEMETRY_USE_CLI_AUTH=""
 for env_name in "${!OTEL_@}"; do
+for env_name in \
+  OTEL_ATTRIBUTE_COUNT_LIMIT OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT \
+  OTEL_BLRP_EXPORT_TIMEOUT OTEL_BLRP_MAX_EXPORT_BATCH_SIZE \
+  OTEL_BLRP_MAX_QUEUE_SIZE OTEL_BLRP_SCHEDULE_DELAY \
+  OTEL_BSP_EXPORT_TIMEOUT OTEL_BSP_MAX_EXPORT_BATCH_SIZE \
+  OTEL_BSP_MAX_QUEUE_SIZE OTEL_BSP_SCHEDULE_DELAY \
+  OTEL_CONFIG_FILE OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT \
+  OTEL_EXPORTER_OTLP_CERTIFICATE OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE \
+  OTEL_EXPORTER_OTLP_CLIENT_KEY OTEL_EXPORTER_OTLP_COMPRESSION \
+  OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS \
+  OTEL_EXPORTER_OTLP_INSECURE OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE \
+  OTEL_EXPORTER_OTLP_LOGS_CLIENT_CERTIFICATE OTEL_EXPORTER_OTLP_LOGS_CLIENT_KEY \
+  OTEL_EXPORTER_OTLP_LOGS_COMPRESSION OTEL_EXPORTER_OTLP_LOGS_ENDPOINT \
+  OTEL_EXPORTER_OTLP_LOGS_HEADERS OTEL_EXPORTER_OTLP_LOGS_INSECURE \
+  OTEL_EXPORTER_OTLP_LOGS_PROTOCOL OTEL_EXPORTER_OTLP_LOGS_TIMEOUT \
+  OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE OTEL_EXPORTER_OTLP_METRICS_CLIENT_CERTIFICATE \
+  OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY OTEL_EXPORTER_OTLP_METRICS_COMPRESSION \
+  OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION OTEL_EXPORTER_OTLP_METRICS_ENDPOINT \
+  OTEL_EXPORTER_OTLP_METRICS_HEADERS OTEL_EXPORTER_OTLP_METRICS_INSECURE \
+  OTEL_EXPORTER_OTLP_METRICS_PROTOCOL OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE \
+  OTEL_EXPORTER_OTLP_METRICS_TIMEOUT OTEL_EXPORTER_OTLP_PROTOCOL \
+  OTEL_EXPORTER_OTLP_TIMEOUT OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE \
+  OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY \
+  OTEL_EXPORTER_OTLP_TRACES_COMPRESSION OTEL_EXPORTER_OTLP_TRACES_ENDPOINT \
+  OTEL_EXPORTER_OTLP_TRACES_HEADERS OTEL_EXPORTER_OTLP_TRACES_INSECURE \
+  OTEL_EXPORTER_OTLP_TRACES_PROTOCOL OTEL_EXPORTER_OTLP_TRACES_TIMEOUT \
+  OTEL_EXPORTER_PROMETHEUS_HOST OTEL_EXPORTER_PROMETHEUS_PORT \
+  OTEL_EXPORTER_ZIPKIN_ENDPOINT OTEL_LINK_ATTRIBUTE_COUNT_LIMIT \
+  OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT \
+  OTEL_LOGS_EXPORTER OTEL_LOG_LEVEL \
+  OTEL_METRICS_EXEMPLAR_FILTER OTEL_METRICS_EXPORTER \
+  OTEL_METRIC_EXPORT_INTERVAL OTEL_METRIC_EXPORT_TIMEOUT \
+  OTEL_NODE_EXPERIMENTAL_SDK_METRICS OTEL_NODE_RESOURCE_DETECTORS \
+  OTEL_PROPAGATORS OTEL_RESOURCE_ATTRIBUTES \
+  OTEL_SDK_DISABLED OTEL_SERVICE_NAME \
+  OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT OTEL_SPAN_ATTRIBUTE_PER_EVENT_COUNT_LIMIT \
+  OTEL_SPAN_ATTRIBUTE_PER_LINK_COUNT_LIMIT OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT \
+  OTEL_SPAN_EVENT_COUNT_LIMIT OTEL_SPAN_LINK_COUNT_LIMIT \
+  OTEL_TRACES_EXPORTER OTEL_TRACES_SAMPLER \
+  OTEL_TRACES_SAMPLER_ARG; do
 export "${env_name}="
 export GEMINI_PROMPT_AGENTCONTEXTS=""
 export GEMINI_PROMPT_AGENTSKILLS=""
@@ -2534,6 +2574,11 @@ export TEST_WORKSPACE=""
 export BAZEL_TEST=""
 export RUNFILES_DIR=""
 export DEV=""
+export CLOUD_SHELL=""
+export EDITOR_IN_CLOUD_SHELL=""
+export GCE_METADATA_HOST=""
+export GCE_METADATA_IP=""
+export METADATA_SERVER_DETECTION=""
 unset GH_CONFIG_DIR
 copilot_github_token="$(workcell_load_copilot_github_token)"
 token_file="$(head -n1 "${WORKCELL_RUNTIME_COPILOT_TOKEN_FILE_PATH}")"
@@ -2692,6 +2737,16 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 			wantErr:          `Expected provider wrapper to scrub Gemini trust env knob: export GEMINI_CLI_TRUST_WORKSPACE=""`,
 		},
 		{
+			// A Gemini OpenTelemetry pin: the name must stay in the export
+			// loop's word list. Moving it to an unset line does not count.
+			name:             "provider wrapper drops an otel loop name",
+			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, "OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_HEADERS", 1) + "unset OTEL_EXPORTER_OTLP_ENDPOINT\n#  OTEL_EXPORTER_OTLP_ENDPOINT \\\n",
+			workcellLauncher: providerLauncherAuthorityHappyWorkcellLauncher,
+			launcherCommon:   providerLauncherAuthorityHappyLauncherCommon,
+			rustLib:          providerLauncherAuthorityHappyLib,
+			wantErr:          "Expected provider wrapper to pin Gemini OpenTelemetry env knob in its export loop: OTEL_EXPORTER_OTLP_ENDPOINT",
+		},
+		{
 			// Escaped-exec needle (pinned Claude line, trailing backslash): drop
 			// the trailing backslash so the fixed-string containment fails.
 			name:             "provider wrapper missing pinned claude exec",
@@ -2775,19 +2830,31 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 }
 
 // TestCheckProviderLauncherAuthorityCount asserts the check list contains
-// exactly ninety-seven invariants, guarding against an accidentally truncated or
+// exactly one hundred seventy-nine invariants, guarding against an accidentally truncated or
 // duplicated migration of the shell block.
 func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 	got := len(providerLauncherAuthorityChecks())
-	const want = 97
+	const want = 179
 	if got != want {
 		t.Fatalf("providerLauncherAuthorityChecks() has %d checks, want %d", got, want)
 	}
 }
 
+// TestGeminiOtelEnvPinsAreLiteralNames keeps each OpenTelemetry pin free of
+// regex metacharacters, because its check puts the name into a regex as is.
+func TestGeminiOtelEnvPinsAreLiteralNames(t *testing.T) {
+	for _, name := range geminiOtelEnvPins {
+		for _, c := range name {
+			if c != '_' && (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+				t.Fatalf("geminiOtelEnvPins holds %q, want only capitals, digits and _", name)
+			}
+		}
+	}
+}
+
 // TestCheckProviderLauncherAuthorityRealRepo asserts that the real
 // provider-wrapper.sh, workcell-launcher.rs, launcher_common.rs, and lib.rs in
-// this repository satisfy all ninety-seven provider-launcher-authority invariants.
+// this repository satisfy all one hundred seventy-nine provider-launcher-authority invariants.
 // This is the key guard against a mis-transcribed needle, a mis-resolved
 // variable needle, or a wrong target file: if any Go pattern is not a byte-exact
 // substring of the actual file (or the wrong file), this test fails with the

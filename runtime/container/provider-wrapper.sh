@@ -457,6 +457,13 @@ sanitize_gemini_sandbox_env() {
   export BAZEL_TEST=""
   export RUNFILES_DIR=""
   export DEV=""
+  # Cloud Shell turns on compute ADC sign-in when no other auth is staged, and
+  # the metadata variables move or assume the metadata server that ADC reads.
+  export CLOUD_SHELL=""
+  export EDITOR_IN_CLOUD_SHELL=""
+  export GCE_METADATA_HOST=""
+  export GCE_METADATA_IP=""
+  export METADATA_SERVER_DETECTION=""
 }
 
 gemini_provider_script_path() {

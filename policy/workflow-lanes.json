@@ -448,6 +448,20 @@
       "github_only_reason": "the job runs only on a Dependabot pull request; locally, refresh-action-inputs runs on the bump branch"
     },
     {
+      "id": "dependabot-inputs.yml/commit",
+      "workflow_path": ".github/workflows/dependabot-inputs.yml",
+      "workflow_name": "Dependabot inputs",
+      "job_id": "commit",
+      "job_name": "Commit Dependabot action inputs",
+      "workflow_events": [
+        "schedule",
+        "workflow_dispatch"
+      ],
+      "authority": "github-only",
+      "local_mode": "none",
+      "github_only_reason": "the job reads Dependabot PRs and commits the action inputs table to their branches with the GitHub App token from the upstream-refresh environment"
+    },
+    {
       "id": "docs.yml/spelling-and-manpage",
       "workflow_path": ".github/workflows/docs.yml",
       "workflow_name": "Docs",
