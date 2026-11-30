@@ -685,7 +685,7 @@ Until then, GitHub turns the commit down, and the daily Dependabot check applies
 ## Bot merge
 
 `bot-merge.yml` runs `workcell-citools bot-merge` from `main` every 20 minutes, in the `upstream-refresh` environment (`internal/metadatautil/bot_merge.go`).
-It writes only with the App token, reads the bot branches only as data, and holds a PR on any doubt.
+It writes only with the App token, and holds a PR on any doubt.
 
 It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refresh[bot]` (user 336560412) only when all of these hold:
 
@@ -702,16 +702,12 @@ It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refres
   The run reads its workflow from `main`, since the scope holds a change to `.github/workflows/`.
   A branch that another PR used, or a PR whose base changed, holds; a check run of GitHub Actions (app 15368) does not count.
 
-The Dependabot rules allow a changed line of `go.mod`, `go.sum`, or an image `ARG` of the two Dockerfiles.
-A `go.mod` line changes only in a `require`, and moves a listed module to a newer release `vX.Y.Z`.
-An image keeps its tag with a new digest, or moves to a newer version with the same tag suffix.
-The App lacks the Workflows permission, so a PR that changes `.github/workflows/`, such as an action bump, waits for a person.
-
-A PR behind `main` gets a branch update, so Dependabot stops rebasing it; otherwise the job merges the checked head, one PR a run.
+The Dependabot rules allow a newer module release in a `require` of `go.mod`, its `go.sum` lines, or a newer image `ARG` in the two Dockerfiles.
+A PR that changes `.github/workflows/`, such as an action bump, waits for a person, as the App lacks the Workflows permission.
+A PR behind `main` gets a branch update; otherwise the job merges the checked head, one PR a run.
 
 ### Bot merge administrator steps
 
-The hosted-controls policy and audit limit the `upstream-refresh` environment to `main`, so no other branch gets the App key.
 Bot merge holds each PR until steps 2 and 3, and GitHub refuses App merges until step 1 (`internal/metadatautil/bot_merge.go`).
 It also holds a PR opened before the last change of its branch ruleset, so a person closes or recreates that PR.
 

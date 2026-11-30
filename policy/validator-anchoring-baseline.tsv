@@ -30,7 +30,7 @@ internal/metadatautil	BotMerge.run	bc968ab2	the prefix drops GIT_ variables from
 internal/metadatautil	NewBotMergeFromEnv	2dbf1d85	the regexp checks the owner/name shape of GITHUB_REPOSITORY
 internal/metadatautil	TestBotMergeMerge	82f573d0	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	TestBotMergeScope	78a1846a,cd34e489	the test checks the hold text that the code under test produces for a mode change and a toolchain bump of fixture copies
-internal/metadatautil	bmHub.serve	6d177d13	a fake GitHub API in a test routes requests by the path and body that the code under test sends
+internal/metadatautil	bmHub.serve	ee66a690	a fake GitHub API in a test routes requests by the path and body that the code under test sends
 internal/metadatautil	bmNode	00f5ff7d,e5de9c3b	a test helper counts the objects of a GraphQL answer that the test itself writes
 internal/metadatautil	botMergeUpgrade	a39fb29c,e035baaf	the regexp checks that a version a Dependabot rule matched is a release vX.Y.Z or a numeric image tag with a suffix; a miss holds the PR
 internal/metadatautil	CheckHardenedIO	61762c72,79a072eb	the prefix checks a repository path, not file content

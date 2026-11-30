@@ -46,12 +46,9 @@ var (
 	botMergeImageRE      = regexp.MustCompile(`^ARG ([A-Z0-9_]+_IMAGE=[a-z0-9./_-]+):([A-Za-z0-9_.-]+)@sha256:[0-9a-f]{64}$`)
 	botMergeReleaseRE    = regexp.MustCompile(`^(?:v([0-9]+\.[0-9]+\.[0-9]+)|([0-9]+(?:\.[0-9]+)*)((?:-[a-z]+)*))$`)
 
-	// botMergeDependabotRules gives each file a Dependabot PR may edit the shape
-	// of its changed lines. Group 1 pairs them: a bump removes each name it
-	// adds. Group 2 is a release version or image tag that must go up. A go.mod
-	// line changes only in a require. Go checks each go.sum line when it
-	// downloads a module, and a module enters only through go.mod.
-	// npm files are held, because a lockfile is not a line format.
+	// botMergeDependabotRules shapes the changed lines of each file a Dependabot
+	// PR may edit. Group 1 pairs them, and group 2 is a version that must go up.
+	// Go checks go.sum when it downloads, and npm lockfiles are no line format.
 	botMergeDependabotRules = map[string]*regexp.Regexp{
 		"go.mod":                       regexp.MustCompile(`^(?:require |\t)([A-Za-z0-9_.~/-]+) (v[0-9A-Za-z.+-]+)(?: // indirect)?$`),
 		"go.sum":                       regexp.MustCompile(`^[A-Za-z0-9_.~/-]+ v[0-9A-Za-z.+-]+(?:/go\.mod)? h1:[A-Za-z0-9+/]+=*$`),
@@ -218,25 +215,28 @@ func NewBotMergeFromEnv(root string, out io.Writer) (BotMerge, error) {
 		return b, err
 	}
 	policy, err := tomlsubset.Parse(text, path)
+	b.Rulesets = botMergePins(policy)
 	if err == nil {
 		b.Required, err = requireStringSliceTable(policy, "required_status_checks", "contexts", path)
 	}
-	// The hosted-controls audit checks each pinned ruleset. No pin holds every PR.
-	b.Rulesets = map[string][]int64{}
+	return b, err
+}
+
+// botMergePins reads the ruleset IDs that bot_merge_rulesets pins. The
+// hosted-controls audit checks the table and each ruleset; a bad ID pins none.
+func botMergePins(policy map[string]any) map[string][]int64 {
+	pins := map[string][]int64{}
 	sets, _ := policy["bot_merge_rulesets"].(map[string]any)
 	for name, entry := range sets {
 		entry, _ := entry.(map[string]any)
-		ids, ok := entry["ids"].([]any)
+		ids, _ := entry["ids"].([]any)
 		for _, id := range ids {
-			n, isInt := id.(int)
-			ok = ok && isInt && n > 0
-			b.Rulesets[name] = append(b.Rulesets[name], int64(n))
-		}
-		if !ok && err == nil {
-			err = fmt.Errorf("%s: bot_merge_rulesets.%s.ids must be an array of ruleset IDs", path, name)
+			if n, ok := id.(int); ok && n > 0 {
+				pins[name] = append(pins[name], int64(n))
+			}
 		}
 	}
-	return b, err
+	return pins
 }
 
 // run runs git in Root with no inherited GIT_ variable, no system or global
@@ -265,12 +265,11 @@ func (b BotMerge) Merge(ctx context.Context) error {
 	var ref struct{ Object struct{ SHA string } }
 	if err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+"/git/ref/heads/main", nil, &ref); err != nil {
 		return err
-	}
-	main := ref.Object.SHA
-	if local, err := b.git("rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"); err != nil || local != main {
-		fmt.Fprintf(b.Out, "main is at %s, not at this checkout; the next run reviews the PRs\n", main)
+	} else if local, err := b.git("rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"); err != nil || local != ref.Object.SHA {
+		fmt.Fprintf(b.Out, "main is at %s, not at this checkout; the next run reviews the PRs\n", ref.Object.SHA)
 		return err
 	}
+	main := ref.Object.SHA
 	var prs []botMergePR
 	err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+"/pulls?state=open&base=main&per_page=100", nil, &prs)
 	errs, merged := []error{err}, false
@@ -313,27 +312,20 @@ func (b BotMerge) identify(pr botMergePR) (kind string, authors []int64, hold st
 
 func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (string, error) {
 	kind, authors, hold := b.identify(pr)
+	head, path, base := pr.Head.SHA, fmt.Sprintf("/repos/%s/pulls/%d", b.Repo, pr.Number), ""
 	if hold != "" {
 		return "held: " + hold, nil
-	}
-	if hold, err := b.protected(ctx, pr, kind); hold != "" || err != nil {
+	} else if hold, err := b.protected(ctx, pr, kind); hold != "" || err != nil {
 		return "held: " + hold, err
-	}
-	head, path := pr.Head.SHA, fmt.Sprintf("/repos/%s/pulls/%d", b.Repo, pr.Number)
-	if _, err := b.git("cat-file", "-e", head+"^{commit}"); err != nil {
+	} else if _, err := b.git("cat-file", "-e", head+"^{commit}"); err != nil {
 		return "waiting: this checkout does not hold the head yet", nil
-	}
-	base, err := b.git("merge-base", "--end-of-options", main, head)
-	if err != nil {
+	} else if base, err = b.git("merge-base", "--end-of-options", main, head); err != nil {
 		return "", err
-	}
-	if hold, err := b.commits(ctx, pr, authors, main); hold != "" || err != nil {
+	} else if hold, err := b.commits(ctx, pr, authors, main); hold != "" || err != nil {
 		return "held: " + hold, err
-	}
-	if hold, err := b.scope(kind, base, head); hold != "" || err != nil {
+	} else if hold, err := b.scope(kind, base, head); hold != "" || err != nil {
 		return "held: " + hold, err
-	}
-	if hold, err := b.reviews(ctx, pr); hold != "" || err != nil {
+	} else if hold, err := b.reviews(ctx, pr); hold != "" || err != nil {
 		return "held: " + hold, err
 	}
 	pending, failed, err := b.checks(ctx, pr)
@@ -369,8 +361,7 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	var now botMergePR
 	if err := b.Read.do(ctx, http.MethodGet, path, nil, &now); err != nil {
 		return "", err
-	}
-	if _, _, hold := b.identify(now); hold != "" || now.Head.SHA != head {
+	} else if _, _, hold := b.identify(now); hold != "" || now.Head.SHA != head {
 		return "held: the PR changed during the review", nil
 	} else if hold, err := b.reviews(ctx, now); hold != "" || err != nil {
 		return "held: " + hold, err
@@ -527,9 +518,8 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 	return "", nil
 }
 
-// botMergeUpgrade reports whether to is a newer Go release than from, or a
-// newer image tag with the same suffix. An image tag may also stay, when only
-// its digest moves.
+// botMergeUpgrade reports whether to is a newer Go release or image tag with
+// the same suffix than from; an image tag may stay when only its digest moves.
 func botMergeUpgrade(from, to string) bool {
 	f, t := botMergeReleaseRE.FindStringSubmatch(from), botMergeReleaseRE.FindStringSubmatch(to)
 	if f == nil || t == nil || f[3] != t[3] {
@@ -572,10 +562,8 @@ func (b BotMerge) reviews(ctx context.Context, pr botMergePR) (string, error) {
 }
 
 // checks returns the first check that runs and the first that failed on the
-// head of pr. Any workflow can post a check run of GitHub Actions, so those
-// count only as jobs of a run of a workflow of main for this PR into main. The
-// run then reads its workflow from main, since the scope holds a change to
-// .github/workflows/. A cancelled latest run waits.
+// head of pr. Any workflow can post an Actions check run, so only jobs of the
+// latest run of a workflow of main for this PR into main count.
 func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed string, err error) {
 	var runs, combined, workflows botMergeList
 	sha := pr.Head.SHA
@@ -604,7 +592,6 @@ func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed st
 			!slices.Contains([]string{"pull_request", "pull_request_target"}, run.Event) || !botMergeWorkflowRE.MatchString(run.Path) || onMain != nil {
 			continue
 		}
-		// Only the latest run of a workflow and event counts.
 		if seen[run.Path+" "+run.Event] {
 			continue
 		} else if seen[run.Path+" "+run.Event] = true; run.Conclusion == "cancelled" {
@@ -628,8 +615,7 @@ func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed st
 }
 
 // botMergeCheckState reads each workflow job and the latest run of each other
-// name and app. A required check needs a successful workflow job. Any failed
-// run holds the PR.
+// name and app. A required check needs a successful job; a failure holds.
 func botMergeCheckState(runs []botMergeRun, required []string) (pending, failed string) {
 	type key struct {
 		name    string
@@ -648,11 +634,7 @@ func botMergeCheckState(runs []botMergeRun, required []string) (pending, failed 
 			latest[k] = run
 		}
 	}
-	note := func(slot *string, name string) {
-		if *slot == "" {
-			*slot = "check " + strconv.Quote(name)
-		}
-	}
+	note := func(slot *string, name string) { *slot = cmp.Or(*slot, "check "+strconv.Quote(name)) }
 	for _, k := range slices.SortedFunc(maps.Keys(latest), func(a, b key) int { return strings.Compare(a.name, b.name) }) {
 		switch run := latest[k]; {
 		case run.Status != "completed":
