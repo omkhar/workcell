@@ -48,7 +48,7 @@ name	CI_NAME	detect
 name	CLI_TITLE	terminal
 name	CLOUDSDK_CONFIG	auth
 name	CLOUD_RUN_JOB	detect
-name	CLOUD_SHELL	auth
+name	CLOUD_SHELL	pinned
 name	CLOUD_SHELL_VERSION	detect
 name	CODESPACES	detect
 name	CODE_ASSIST_API_VERSION	egress
@@ -73,7 +73,7 @@ name	DOCKER_SOCKET_TIMEOUT	egress
 name	DOTENV_KEY	runtime
 name	DRONE	detect
 name	EDITOR	agent-reach
-name	EDITOR_IN_CLOUD_SHELL	detect
+name	EDITOR_IN_CLOUD_SHELL	pinned
 name	EDITOR_URL	agent-reach
 name	FORCE_COLOR	terminal
 name	FORCE_GENERIC_KEYBINDING_HINTS	terminal
@@ -85,8 +85,8 @@ name	GAE_MODULE_NAME	detect
 name	GAE_MODULE_VERSION	detect
 name	GAE_SERVICE	detect
 name	GAE_VERSION	detect
-name	GCE_METADATA_HOST	egress
-name	GCE_METADATA_IP	egress
+name	GCE_METADATA_HOST	pinned
+name	GCE_METADATA_IP	pinned
 name	GCLOUD_PROJECT	auth
 name	GEMINI_API_HEADERS_TIMEOUT_MS	egress
 name	GEMINI_API_KEY	auth
@@ -221,7 +221,7 @@ name	LC_ALL	terminal
 name	LC_MESSAGES	terminal
 name	LOCALAPPDATA	other-os
 name	LocalAppData	other-os
-name	METADATA_SERVER_DETECTION	auth
+name	METADATA_SERVER_DETECTION	pinned
 name	MONOSPACE_ENV	detect
 name	NODE_DEBUG	debug
 name	NODE_DISABLE_COLORS	terminal
