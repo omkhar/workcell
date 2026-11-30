@@ -228,7 +228,8 @@ The fixes are below.
   file (`runtime/container/provider-wrapper.sh`). It also pins the
   `GEMINI_PROMPT_*` section switches, the log file variables and the
   authentication and TLS variables that Gemini reads. The OAuth callback and
-  redirect host variables, the Bazel test variables and `DEV` are pinned too.
+  redirect host variables, the Bazel test variables, `DEV`, the Cloud Shell
+  variables and the metadata server variables are pinned too.
 
 ### Added
 
