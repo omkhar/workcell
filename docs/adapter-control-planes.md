@@ -160,11 +160,12 @@ server variables that ADC reads.
 The list of pinned variables is checked against the bundle. Container smoke
 reads each environment variable of the pinned Gemini bundle into an inventory,
 `tests/fixtures/env/gemini.txt`. Each entry is pinned, set by Workcell, or
-passed for a reason that the fixture states. A new variable fails the check in
-`internal/metadatautil/env_inventory.go` until someone classifies it. The same
-check fails when the wrapper does not export a pinned entry. Dynamic entries,
-each with a reason, list computed keys and uses of `process.env` that read no
-name, such as a copy for a child.
+passed for a reason that the fixture states. The checks in
+`internal/metadatautil/env_inventory.go` and `env_inventory_check.go` fail on a
+new variable or a changed dynamic count until someone classifies it. They also
+fail when the wrapper does not export a pinned entry. Dynamic entries list
+computed keys, uses of `process.env` that read no name, and other `env`
+properties, each with a reason and a count.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

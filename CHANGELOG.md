@@ -239,8 +239,8 @@ The fixes are below.
   the fixtures.
 - Container smoke now checks the env inventory of the Gemini CLI bundle. The
   inventory in `tests/fixtures/env/gemini.txt` lists each environment variable
-  that the bundle reads by a name, and each other use of `process.env` as a
-  dynamic entry. Each entry is pinned, set by Workcell or passed for a stated
+  that the bundle reads by a name. Each other use of `process.env` or of an
+  `env` property is a dynamic entry with its count. Each entry is pinned, set by Workcell or passed for a stated
   reason. A `.env` file can set any variable that is not pinned.
 - `workcell --gc` no longer removes a Workcell cache root that a run starts to
   use as gc runs (#812). Each Go cache writer holds a shared lock on

@@ -93,6 +93,8 @@ func TestCheckEnvInventory(t *testing.T) {
 	for name, fixture := range map[string]string{
 		"no stamp":   strings.Replace(envInventoryFixture, "# gemini-version: 1.2.3\n", "", 1),
 		"two stamps": "# gemini-version: 1.2.3\n" + envInventoryFixture,
+		"no count":   strings.Replace(envInventoryFixture, "\tui\t1\n", "\tui\n", 1),
+		"zero count": strings.Replace(envInventoryFixture, "\tui\t1\n", "\tui\t0\n", 1),
 		"bad kind":   envInventoryFixture + "flag\t--x\tui\n",
 		"twice":      envInventoryFixture + "name\tTERM\tui\n",
 		"spaces":     envInventoryFixture + "name TERM ui\n",
@@ -112,12 +114,43 @@ func TestCheckEnvInventoryFindsANewName(t *testing.T) {
 	if err := os.Mkdir(bundle, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.NEW_ONE;")
+	// The dynamic key keeps its class at the count it was classified at.
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.NEW_ONE; process.env[key];")
 	if err := WriteEnvInventory(root, bundle); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "name NEW_ONE is not classified") {
-		t.Fatalf("CheckEnvInventory() = %v, want NEW_ONE unclassified", err)
+	if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "name NEW_ONE is not classified") || strings.Contains(err.Error(), "dynamic key") {
+		t.Fatalf("CheckEnvInventory() = %v, want only NEW_ONE unclassified", err)
+	}
+	// A second use behind the same dynamic key fails compare and, once
+	// written, the check.
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.NEW_ONE; process.env[key]; process.env[key];")
+	if err := CompareEnvInventory(root, bundle); err == nil {
+		t.Fatal("CompareEnvInventory() = nil, want the changed count")
+	}
+	if err := WriteEnvInventory(root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "dynamic key is not classified") {
+		t.Fatalf("CheckEnvInventory() = %v, want dynamic key unclassified", err)
+	}
+}
+
+func TestRestampEnvInventory(t *testing.T) {
+	t.Parallel()
+
+	root := writeEnvInventoryRepo(t, envInventoryFixture)
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Version = "1.3.0"
+	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.3.0"}}`)
+	if err := RestampEnvInventory(root); err != nil {
+		t.Fatal(err)
+	}
+	if restamped, _ := os.ReadFile(EnvFixturePath(root)); string(restamped) != string(RenderEnvInventory(inv)) {
+		t.Fatalf("restamped fixture = %q, want %q", restamped, RenderEnvInventory(inv))
 	}
 }
 
