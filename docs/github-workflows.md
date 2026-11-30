@@ -738,6 +738,28 @@ The hosted-control policy still audits both values.
 The release environment permits the `main` branch only.
 It has no secret or variable content and no administrator bypass.
 
+### Bot merge rulesets
+
+`bot_merge_rulesets` in `policy/github-hosted-controls.toml` pins the rulesets that guard the bot branches.
+The bot-merge job holds a bot PR unless a pinned ruleset makes the creation and update rules of its branch.
+GitHub hides bypass actors from that job's token, so the audit in `internal/metadatautil/hostedcontrols_verify.go` checks each pinned ruleset.
+Each one must be active, include only its branch pattern, and have creation, update, and deletion rules.
+Its update rule must not allow fetch and merge, and its bypass actors must match the policy exactly.
+
+Bot merge trusts a pin only once the latest completed audit run of `main` passed on its head and started after the ruleset last changed.
+`internal/metadatautil/hostedcontrols_audit_gate.go` reads only push, schedule, and dispatch runs, which a PR cannot start.
+
+An administrator sets them up in this order:
+
+1. Create this ruleset, for the upstream-refresh App branches:
+
+   ```json
+   {"name": "upstream-refresh-writers", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/codex/upstream-refresh-*"], "exclude": []}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}, {"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "always"}]}
+   ```
+
+2. Create `dependabot-writers` and change `branch-writers` as [Dependabot inputs](#dependabot-inputs) shows.
+3. Pin each new ruleset ID in `ids` in a PR.
+
 ## Public and private repositories
 
 The `hosted-controls-audit` environment requires `WORKCELL_HOSTED_CONTROLS_TOKEN`.

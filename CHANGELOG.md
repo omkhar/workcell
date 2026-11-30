@@ -17,6 +17,10 @@ The GitHub Releases page contains old details that are not in this file.
   (`.github/workflows/dependabot-follow-up.yml`).
 - `dependabot-inputs.yml` commits that table to each Dependabot action bump
   with the upstream-refresh App (`internal/metadatautil/dependabot_inputs_test.go`).
+- The hosted-controls audit checks each ruleset that `bot_merge_rulesets`
+  pins for bot branches (`policy/github-hosted-controls.toml`).
+  Bot merge trusts a pin only after that audit passed on the head of `main`
+  (`internal/metadatautil/hostedcontrols_audit_gate.go`).
 - `--target apple-container` selects the preview-only
   `local_vm/apple-container/per-session-vm` target. On Apple Silicon macOS 27
   or later, `--dry-run` prints a reviewed plan and `--doctor` prints

@@ -104,3 +104,17 @@ func singleOwnerCollaborator() []map[string]any {
 		},
 	}}
 }
+
+func TestHostedControlDispatchChecksPinnedBotMergeRulesets(t *testing.T) {
+	t.Parallel()
+	root, policyPath := writeHostedControlsFixture(t, "review-gated", "review-gated", singleOwnerCollaborator())
+	rewriteFile(t, policyPath, func(content string) string {
+		return content + "[bot_merge_rulesets.w]\ninclude = \"refs/heads/w/*\"\nids = [99]\nbypass_actors = [\"RepositoryRole:5\"]\n"
+	})
+
+	err := metadatautil.VerifyGitHubHostedControls(root, "omkhar/workcell", policyPath)
+	want := "bot_merge_rulesets.w: pinned ruleset 99 is not on omkhar/workcell"
+	if err == nil || err.Error() != want {
+		t.Fatalf("VerifyGitHubHostedControls() error = %v, want %q", err, want)
+	}
+}
