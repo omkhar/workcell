@@ -28,7 +28,8 @@ type hostedAuditRun struct {
 
 // hostedAuditRuns is the answer of the workflow runs API.
 type hostedAuditRuns struct {
-	Runs []hostedAuditRun `json:"workflow_runs"`
+	Total int              `json:"total_count"`
+	Runs  []hostedAuditRun `json:"workflow_runs"`
 }
 
 // botMergePins reads the ruleset IDs that bot_merge_rulesets pins, for bot

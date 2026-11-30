@@ -108,6 +108,8 @@ The App has no Workflows permission, so the job does not publish a candidate tha
 The Dependabot inputs job uses the same App, with `contents: write` only, to commit the action inputs table to a Dependabot action bump.
 It reads the bump branch only as data, and commits on the head it checked (see `docs/github-workflows.md`).
 
+The bot-merge job uses the same App to update a branch or merge a PR, and merges only the head it checked (see `docs/github-workflows.md`).
+
 The Claude mention job uses the `claude-mention` environment.
 Its gate accepts only events that the repository owner writes, by numeric account ID.
 It runs only from `main`, and the environment permits the `main` branch only.

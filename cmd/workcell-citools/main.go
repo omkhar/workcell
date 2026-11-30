@@ -113,6 +113,7 @@ func subcommands() []subcommand {
 		{"refresh-action-inputs", "[--check] ROOT | --verify BASE ROOT", 1, 3, cmdRefreshActionInputs},
 		{"fixture-patch", "ROOT", 1, 1, cmdFixturePatch},
 		{"dependabot-inputs", "MAIN_ROOT", 1, 1, cmdDependabotInputs},
+		{"bot-merge", "MAIN_ROOT", 1, 1, cmdBotMerge},
 		{"resolve-debian-bootstrap", "SNAPSHOT", 1, 1, cmdResolveDebianBootstrap},
 		{"inspect-debian-bootstrap", "MANIFEST_PATH", 1, 1, cmdInspectDebianBootstrap},
 		{"apply-debian-bootstrap", "PLAN_PATH REPO_ROOT", 2, 2, cmdApplyDebianBootstrap},
@@ -657,6 +658,16 @@ func cmdDependabotInputs(args []string) error {
 		return err
 	}
 	return inputs.Run(ctx)
+}
+
+func cmdBotMerge(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	merge, err := metadatautil.NewBotMergeFromEnv(args[0], os.Stdout)
+	if err != nil {
+		return err
+	}
+	return merge.Merge(ctx)
 }
 
 func cmdFlagInventory(args []string) error {
