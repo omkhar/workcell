@@ -27,7 +27,7 @@ var Adapters = map[string]Adapter{
 	},
 	"gemini": {
 		Tier: "certified",
-		Deny: []string{"--add-dir", "--admin-policy", "--allowed-tools", "--approval-mode", "--include-directories", "--policy", "-s", "--sandbox", "-y", "--yolo"},
+		Deny: []string{"--add-dir", "--admin-policy", "--allowed-tools", "--approval-mode", "--fake-responses", "--fake-responses-non-strict", "--include-directories", "--is-command", "--policy", "--record-responses", "-s", "--sandbox", "--skip-trust", "-y", "--yolo"},
 	},
 	"goose": {
 		Tier:          "uncertified",

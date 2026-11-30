@@ -111,6 +111,7 @@ func subcommands() []subcommand {
 		{"flag-inventory", "plan|check|restamp ROOT | compare|write ROOT ID HELP_FILE... | reconcile ROOT HELP_DIR", 2, -1, cmdFlagInventory},
 		{"refresh-action-inputs", "[--check] ROOT | --verify BASE ROOT", 1, 3, cmdRefreshActionInputs},
 		{"fixture-patch", "ROOT", 1, 1, cmdFixturePatch},
+		{"dependabot-inputs", "MAIN_ROOT", 1, 1, cmdDependabotInputs},
 		{"resolve-debian-bootstrap", "SNAPSHOT", 1, 1, cmdResolveDebianBootstrap},
 		{"inspect-debian-bootstrap", "MANIFEST_PATH", 1, 1, cmdInspectDebianBootstrap},
 		{"apply-debian-bootstrap", "PLAN_PATH REPO_ROOT", 2, 2, cmdApplyDebianBootstrap},
@@ -645,6 +646,16 @@ func cmdFixturePatch(args []string) error {
 	}
 	_, err = os.Stdout.Write(patch)
 	return err
+}
+
+func cmdDependabotInputs(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	inputs, err := metadatautil.NewDependabotInputsFromEnv(args[0], os.Stdout)
+	if err != nil {
+		return err
+	}
+	return inputs.Run(ctx)
 }
 
 func cmdFlagInventory(args []string) error {

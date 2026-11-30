@@ -95,8 +95,9 @@ func TestFlagInventoryEntriesMatchProviderPolicy(t *testing.T) {
 			if len(flag) == 2 {
 				forms = append(forms, []string{flag + flagInventoryProbeValue})
 				if yargsProviders[m.ID] {
-					// yargs reads -d<letter> as -d plus the short option.
-					forms = append(forms, []string{"-d" + flag[1:]})
+					// yargs reads -d<letter> as -d plus the short option,
+					// and -m<letter> too, although -m takes a value.
+					forms = append(forms, []string{"-d" + flag[1:]}, []string{"-m" + flag[1:]})
 				}
 			} else {
 				// Every parser takes the attached value form of a long option.
