@@ -464,6 +464,7 @@ sanitize_gemini_sandbox_env() {
   export GCE_METADATA_HOST=""
   export GCE_METADATA_IP=""
   export METADATA_SERVER_DETECTION=""
+  # New Gemini env names: env-inventory reconcile pins each one below.
 }
 
 gemini_provider_script_path() {

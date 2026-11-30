@@ -276,7 +276,7 @@
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/provider-wrapper.sh",
       "runtime_path": "/usr/local/libexec/workcell/provider-wrapper.sh",
-      "sha256": "31c95451c924243e0558dbcbbb31cb36e1785b8470465d55a59fc72a89df9b46"
+      "sha256": "1db025228036a9cf3702040f68d30447af28a2937a93bdab6e563c6f1d28dfe2"
     },
     {
       "kind": "runtime-control-plane",

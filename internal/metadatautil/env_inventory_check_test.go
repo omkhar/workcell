@@ -6,6 +6,7 @@ package metadatautil
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,6 +22,7 @@ pin_runtime_env() {
 
 sanitize_gemini_sandbox_env() {
   export PINNED_ONE=""
+  # New Gemini env names: env-inventory reconcile pins each one below.
   for env_name in \
     LOOP_LOGS_ENDPOINT LOOP_TRACES_ENDPOINT \
     LOOP_LOGS_HEADERS LOOP_TRACES_HEADERS; do
@@ -173,6 +175,80 @@ func TestEnvInventoryWriteKeepsClassesByContext(t *testing.T) {
 	}
 }
 
+// The reconcile denies each new name with an empty pin, classes the names
+// that the wrapper already pins or sets and the standard names, and holds
+// the rest for a review.
+func TestReconcileEnvInventory(t *testing.T) {
+	t.Parallel()
+
+	reasons := ""
+	for _, id := range []string{"agent-reach", "debug", "node-start", "runtime", "terminal"} {
+		reasons += "reason\t" + id + "\tA reason.\n"
+	}
+	root := writeEnvCheckRepo(t, envInventoryFixture+reasons)
+	bundle := filepath.Join(root, "bundle")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM; process.env.NEW_ONE; process.env.new_two; process.env.PINNED_ONE; process.env.SET_ONE; process.env.LANG; process.env.PAGER; process.env["A-B"]; process.env[key];`)
+	held, err := ReconcileEnvInventory(root, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The test wrapper does not set TMPDIR, so it waits too.
+	if want := []string{"name A-B", "name TMPDIR", "dynamic key"}; !slices.Equal(held, want) {
+		t.Errorf("held = %q, want %q", held, want)
+	}
+	wrapper, err := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{envWrapperMarker + "\n  export GOOGLE_API_CERTIFICATE_CONFIG=\"\"\n", "\n  export NEW_ONE=\"\"\n", "\n  export new_two=\"\"\n  for env_name"} {
+		if !strings.Contains(string(wrapper), want) {
+			t.Errorf("wrapper lacks %q:\n%s", want, wrapper)
+		}
+	}
+	if strings.Contains(string(wrapper), "UV_THREADPOOL_SIZE") {
+		t.Errorf("the reconcile pinned a standard name:\n%s", wrapper)
+	}
+	if info, err := os.Stat(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("wrapper mode = %v (%v), want it kept", info.Mode(), err)
+	}
+	fixture, _ := os.ReadFile(EnvFixturePath(root))
+	for _, line := range []string{"name\tNEW_ONE\tpinned\n", "name\tnew_two\tpinned\n", "name\tPINNED_ONE\tpinned\n", "name\tSET_ONE\tset\n", "name\tLANG\tterminal\n", "name\tPAGER\tagent-reach\n", "name\tUV_THREADPOOL_SIZE\truntime\n", "name\tA-B\tunclassified\n"} {
+		if !strings.Contains(string(fixture), line) {
+			t.Errorf("fixture lacks %q:\n%s", line, fixture)
+		}
+	}
+	// The check sees each new pin; only the held entries fail it.
+	err = CheckEnvInventory(root)
+	if err == nil || strings.Contains(err.Error(), "NEW_ONE") || !strings.Contains(err.Error(), "dynamic key is not classified") {
+		t.Errorf("CheckEnvInventory() = %v, want only the held entries", err)
+	}
+	// A second reconcile adds no pin twice.
+	if _, err := ReconcileEnvInventory(root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); string(again) != string(wrapper) {
+		t.Errorf("a second reconcile changed the wrapper:\n%s", again)
+	}
+	// Without exactly one marker in sanitize_gemini_sandbox_env, nothing is
+	// pinned.
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.NEWER;`)
+	for name, wrapper := range map[string]string{
+		"no marker":      strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", "", 1),
+		"two markers":    strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", envWrapperMarker+"\n"+envWrapperMarker+"\n", 1),
+		"outside":        strings.Replace(strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", "", 1), "pin_runtime_env() {\n", "pin_runtime_env() {\n"+envWrapperMarker+"\n", 1),
+		"no sanitize fn": strings.Replace(envInventoryWrapper, "sanitize_gemini_sandbox_env() {", "other() {", 1),
+	} {
+		root := writeEnvCheckRepo(t, envInventoryFixture)
+		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), wrapper)
+		if _, err := ReconcileEnvInventory(root, bundle); err == nil {
+			t.Errorf("%s: ReconcileEnvInventory() = nil, want an error", name)
+		}
+	}
+}
+
 // writeEnvCheckRepo adds the provider wrapper to an inventory repository.
 func writeEnvCheckRepo(t *testing.T, fixture string) string {
 	t.Helper()
@@ -275,5 +351,49 @@ func TestCheckEnvInventoryFindsANewName(t *testing.T) {
 	}
 	if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "dynamic key is not classified") || !strings.Contains(err.Error(), "name NEW_ONE is not classified") {
 		t.Fatalf("CheckEnvInventory() = %v, want NEW_ONE and dynamic key unclassified", err)
+	}
+}
+
+func TestRestampEnvInventory(t *testing.T) {
+	t.Parallel()
+
+	root := writeEnvInventoryRepo(t, envInventoryFixture)
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Version = "1.3.0"
+	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.3.0"}}`)
+	if err := RestampEnvInventory(root); err != nil {
+		t.Fatal(err)
+	}
+	if restamped, _ := os.ReadFile(EnvFixturePath(root)); string(restamped) != string(RenderEnvInventory(inv)) {
+		t.Fatalf("restamped fixture = %q, want %q", restamped, RenderEnvInventory(inv))
+	}
+}
+
+// TestEnvInventoryRealRepo keeps the checked-in inventory classified, stamped
+// with the Gemini pin and in step with the provider wrapper, so validate fails
+// before container smoke.
+func TestEnvInventoryRealRepo(t *testing.T) {
+	t.Parallel()
+
+	root := filepath.Join("..", "..")
+	if err := CheckEnvInventory(root); err != nil {
+		t.Fatal(err)
+	}
+	// Node reads these itself, so only the write adds them.
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range envRuntimeNames {
+		if !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key == name }) {
+			t.Errorf("the env fixture lacks the runtime name %s", name)
+		}
+	}
+	// The reconcile needs its marker in sanitize_gemini_sandbox_env.
+	if err := pinGeminiEnv(root, nil); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -27,13 +27,26 @@ const (
 	scopeGuardPackageJSONPath = "runtime/container/providers/package.json"
 	scopeGuardCodexFixture    = "tests/fixtures/codex-subcommands.txt"
 	scopeGuardLockfilePath    = "runtime/container/providers/package-lock.json"
+	scopeGuardEnvFixture      = "tests/fixtures/env/gemini.txt"
+	scopeGuardWrapperPath     = "runtime/container/provider-wrapper.sh"
+	scopeGuardManifestPath    = "runtime/container/control-plane-manifest.json"
+	// The digest line of the wrapper follows this line in the manifest.
+	scopeGuardManifestWrapperContext = " " + `      "runtime_path": "/usr/local/libexec/workcell/provider-wrapper.sh",`
 )
 
-// scopeGuardFlagFixtureRE matches a flag inventory fixture. A provider bump
-// may change only its one "# <id>-version:" stamp line, as the pin updater's
-// restamp does; the container-smoke check proves the flags.
+// env-inventory reconcile denies a new Gemini env name: it adds an empty pin
+// under the marker of sanitize_gemini_sandbox_env and a pinned name to the
+// fixture, and the refresh regenerates the wrapper digest in the manifest.
 var (
-	scopeGuardFlagFixtureRE   = regexp.MustCompile(`^tests/fixtures/flags/([a-z][a-z0-9-]*)\.txt$`)
+	scopeGuardEnvPinRE         = regexp.MustCompile(`^\+  export [A-Za-z_][A-Za-z0-9_]*=""$`)
+	scopeGuardManifestDigestRE = regexp.MustCompile(`^[-+]      "sha256": "[0-9a-f]{64}"$`)
+)
+
+// scopeGuardFlagFixtureRE matches a flag or env inventory fixture. A provider
+// bump may change only its one "# <id>-version:" stamp line, as the pin
+// updater's restamp does; the container-smoke checks prove the entries.
+var (
+	scopeGuardFlagFixtureRE   = regexp.MustCompile(`^tests/fixtures/(?:flags|env)/([a-z][a-z0-9-]*)\.txt$`)
 	scopeGuardFlagStampLineRE = regexp.MustCompile(`^[-+]# ([a-z][a-z0-9-]*)-version: [0-9]+\.[0-9]+\.[0-9]+$`)
 )
 
@@ -53,7 +66,7 @@ var (
 	scopeGuardCodexStampLineRE = regexp.MustCompile(`^[-+](# codex-version: |#.*openai/codex tag rust-v)[0-9]+\.[0-9]+\.[0-9]+(\D|$)`)
 	scopeGuardSemverRE         = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
 	scopeGuardPathRE           = regexp.MustCompile(
-		`^(runtime/container/providers/package(-lock)?\.json|tests/fixtures/codex-subcommands\.txt|tests/fixtures/flags/[a-z][a-z0-9-]*\.txt)$`)
+		`^(runtime/container/providers/package(-lock)?\.json|tests/fixtures/codex-subcommands\.txt|tests/fixtures/flags/[a-z][a-z0-9-]*\.txt|tests/fixtures/env/gemini\.txt|runtime/container/(provider-wrapper\.sh|control-plane-manifest\.json))$`)
 	scopeGuardHeaderOnlyRE = regexp.MustCompile(
 		`^(old mode|new mode|deleted file mode|rename |copy |similarity |dissimilarity )`)
 	// The lockfile may change only the Gemini CLI entry (version, resolved,
@@ -110,7 +123,7 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 			fail("%s: the version stamp and source tag must both change to the same version", file)
 		case flagFixture && len(addedVersions) != 1:
 			fail("%s: exactly one version stamp line may change", file)
-		case (file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || flagFixture || file == scopeGuardPackageJSONPath) && !slices.Equal(removedKeys, addedKeys):
+		case (file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || flagFixture || file == scopeGuardPackageJSONPath || file == scopeGuardManifestPath) && !slices.Equal(removedKeys, addedKeys):
 			// Docker and the shell use the last assignment, the updater reads the first.
 			fail("%s: provider assignments must be replaced one for one, not added, removed, or reordered", file)
 		}
@@ -159,15 +172,23 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 				}
 				lockBlocks[len(lockBlocks)-1].lines = append(lockBlocks[len(lockBlocks)-1].lines, line)
 			}
+			before := prevLine
 			prevLine = line
-			if (strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")) &&
+			changed := strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")
+			stamp := flagFixture && scopeGuardFlagStampOf(file, line)
+			if changed &&
 				(file == scopeGuardDockerfilePath && !scopeGuardDockerfileLineRE.MatchString(line) ||
 					file == scopeGuardPackageJSONPath && !scopeGuardPackageJSONLineRE.MatchString(line) ||
 					file == scopeGuardCodexFixture && !scopeGuardCodexStampLineRE.MatchString(line) ||
-					flagFixture && !scopeGuardFlagStampOf(file, line)) {
+					flagFixture && !stamp && !(file == scopeGuardEnvFixture && scopeGuardEnvEntryLine(line)) ||
+					file == scopeGuardWrapperPath && !(scopeGuardEnvPinRE.MatchString(line) && (before == " "+envWrapperMarker || scopeGuardEnvPinRE.MatchString(before))) ||
+					file == scopeGuardManifestPath && !(scopeGuardManifestDigestRE.MatchString(line) && (before == scopeGuardManifestWrapperContext || line[0] == '+' && strings.HasPrefix(before, "-")))) {
 				fail("%s: line %s", file, line)
 			}
-			if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || flagFixture || file == scopeGuardPackageJSONPath {
+			if file == scopeGuardManifestPath && changed {
+				line = string(line[0]) + "wrapper digest"
+			}
+			if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || stamp || file == scopeGuardPackageJSONPath || file == scopeGuardManifestPath {
 				key, _, _ := strings.Cut(strings.TrimSpace(line[1:]), "=")
 				if file == scopeGuardPackageJSONPath {
 					key = "gemini pin" // the line regexp admits only that pin
@@ -280,8 +301,22 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 	return nil
 }
 
+// scopeGuardEnvEntryLine reports whether a changed line of the env fixture
+// is one that the reconcile writes without a review: a dropped entry or
+// reason, or a new name that the wrapper pins or sets, or a standard name in
+// its own class. A new or changed family or dynamic entry, or a new reason,
+// waits for a review; check fails on it until a person classifies it.
+func scopeGuardEnvEntryLine(line string) bool {
+	fields := strings.Split(line[1:], "\t")
+	if line[0] == '-' {
+		return len(fields) >= 3 && slices.Contains([]string{"name", "family", "dynamic", "reason"}, fields[0])
+	}
+	return len(fields) == 3 && fields[0] == "name" && isEnvName(fields[1]) &&
+		(fields[2] == envClassPinned || fields[2] == envClassSet || fields[2] != "" && fields[2] == envSystemNames[fields[1]])
+}
+
 // scopeGuardFlagStampOf reports whether line is the version stamp of the flag
-// fixture at path, and no other line.
+// or env fixture at path, and no other line.
 func scopeGuardFlagStampOf(path, line string) bool {
 	m := scopeGuardFlagStampLineRE.FindStringSubmatch(line)
 	return m != nil && scopeGuardFlagFixtureRE.FindStringSubmatch(path)[1] == m[1]

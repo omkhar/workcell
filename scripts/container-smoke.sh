@@ -950,6 +950,12 @@ WORKCELL_GO_BIN="${GO_BIN}" \
   WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT="${DOCKER_CONTEXT_NAME}" \
   "${ROOT_DIR}/scripts/check-flag-inventory.sh"
 
+# Fail on an env variable of the Gemini bundle that no class covers.
+WORKCELL_GO_BIN="${GO_BIN}" \
+  WORKCELL_IMAGE_TAG="${IMAGE_TAG}" \
+  WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT="${DOCKER_CONTEXT_NAME}" \
+  "${ROOT_DIR}/scripts/check-env-inventory.sh"
+
 mkdir -p "${ROOT_DIR}/tmp"
 align_path_for_mapped_runtime_user "${ROOT_DIR}/tmp" 0644 0755
 INJECTION_FIXTURE_ROOT="$(run_as_mapped_host_user mktemp -d "${ROOT_DIR}/tmp/workcell-injection-fixtures.XXXXXX")"

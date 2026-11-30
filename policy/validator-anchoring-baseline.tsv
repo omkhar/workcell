@@ -37,7 +37,7 @@ internal/metadatautil	CheckHardenedIO	61762c72,79a072eb	the prefix checks a repo
 internal/metadatautil	CheckProviderBumpPolicy	1f13431f,af3fe681,c21ac8c0,d846cb62	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	CheckRetentionPolicy	d283c5af	the prefix checks a decoded workflow step uses: value
 internal/metadatautil	CheckShellPortability	eab50892	unreviewed debt: review the subject, then port or justify
-internal/metadatautil	checkUpstreamRefreshScopePatch	08c8273a,195f2d2f,267e1d13,3b9e35f7,403d437c,46e75f55,4f7261cd,522f3ee5,5cf7749c,5f5f1bd7,644ce5ab,681bc890,6bf5d008,77f5ca38,8014271c,93f3731a,9b16614c,9b16614c,a18e721f,ae313b5a,b49b7042,b4c40b22,d7796e1b,ea9117b3,f1803ee9,f1803ee9	the prefix reads the unified-diff line marker of a patch
+internal/metadatautil	checkUpstreamRefreshScopePatch	08c8273a,195f2d2f,267e1d13,3b9e35f7,403d437c,46e75f55,4f7261cd,522f3ee5,5cf7749c,5f5f1bd7,644ce5ab,681bc890,6bf5d008,77f5ca38,8014271c,93f3731a,9b16614c,9b16614c,a18e721f,ae313b5a,b144f85e,b49b7042,b4c40b22,c31a637a,d5bb3b80,d7796e1b,ea9117b3,f1803ee9,f1803ee9,fdcb0cae	the prefix reads the unified-diff line marker of a patch
 internal/metadatautil	CheckV1ContractFreezeGitHistory	955393cb,b52743e3	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	ControlPlaneParityRows	5c9accb0	the prefix checks a decoded manifest path
 internal/metadatautil	ExtractClaudeSHA	12673cae,434decf4,52c2bb79	debt: regexp over Dockerfile text; read the parsed RUN case arm
@@ -94,10 +94,12 @@ internal/metadatautil	GeminiWrapperEnv	45c87e29,a9a8781c,b12e986c,bcfca7bc,fdbb1
 internal/metadatautil	GeminiWrapperPins	4ebf027b,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text; the single exports read ShellInvocations
 internal/metadatautil	ParseEnvInventory	089fe9c5,25b89065,66d48dcc,ccc391d7	the patterns check a field of the tab-separated fixture that the parser split, not free text
 internal/metadatautil	TestEnvInventoryWriteKeepsClasses	658ef26c,bbf60aaa,f6026108	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	TestReconcileEnvInventory	5a32c2f7,7b2a614e,cedd0a88	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	checkPinnedEnvFamily	129feb29,52c7fa12,a9172efd	the patterns compare decoded fixture keys and pinned names, not file content
 internal/metadatautil	envExportedNames	2dfef71a	the cut splits an export argument that ShellInvocations decoded, not file content
 internal/metadatautil	envFamilyStar	0f4fd849,45e5b267,c510c0a0,f670c9b1,f819eaeb	the patterns compare a decoded fixture key with a pinned name, not file content
 internal/metadatautil	envContextTokens	08247807,33e9136f,37719ecc,a7c6742d,b8c06228	the tokenizer only fingerprints the code around a use that the parser already found; it skips comments and keeps short keywords, and decides no entry or class
+internal/metadatautil	pinGeminiEnv	0391297c,55c95ed6,89ca9d1f,d7852a86	the cuts find the one marker line in sanitize_gemini_sandbox_env and fail closed unless it is there exactly once; check then reads the pins back through GeminiWrapperPins
 internal/metadatautil	parseEnvKey	0d95a1ee,101451ac,3c28fe4e,43332e57,6499fa73,97bd4c1a,ca77366c,de8050d9,fbc2e60f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	parseToolPins	81e0f0b1	the pattern checks a decoded policy/tool-pins.toml value against its key format
 internal/metadatautil	rejectInlineToolPins	ce23d36a	the substring finds a tool-pin image repository inside a decoded workflow YAML scalar; it only denies

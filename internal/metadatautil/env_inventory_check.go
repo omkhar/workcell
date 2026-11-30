@@ -4,6 +4,7 @@
 package metadatautil
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -40,6 +41,25 @@ var envRuntimeNames = []string{
 	"GOOGLE_API_CERTIFICATE_CONFIG", "GOOGLE_SDK_NODE_LOGGING", "HOME", "NODE_DEBUG", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
 	"NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED", "TEMP", "TMP", "TMPDIR", "TZ", "UV_THREADPOOL_SIZE",
 }
+
+// envSystemNames are standard names that the reconcile does not pin, because
+// an empty value would break Gemini or its children. Each takes the class
+// given here when the wrapper sets it or the fixture defines the reason, and
+// otherwise waits for a review.
+var envSystemNames = map[string]string{
+	"COLORTERM": "terminal", "COLUMNS": "terminal", "DISPLAY": "terminal", "LANG": "terminal", "LANGUAGE": "terminal",
+	"LC_ALL": "terminal", "LC_CTYPE": "terminal", "LC_MESSAGES": "terminal", "LC_NUMERIC": "terminal", "LC_TIME": "terminal",
+	"LINES": "terminal", "LOGNAME": "terminal", "TERM": "terminal", "TZ": "terminal", "USER": "terminal",
+	"OLDPWD": "agent-reach", "PAGER": "agent-reach", "PWD": "agent-reach", "SHELL": "agent-reach", "TEMP": "agent-reach",
+	"TMP": "agent-reach", "XDG_CACHE_HOME": "agent-reach", "XDG_CONFIG_HOME": "agent-reach", "XDG_DATA_HOME": "agent-reach",
+	"XDG_RUNTIME_DIR": "agent-reach", "XDG_STATE_HOME": "agent-reach",
+	"GOOGLE_SDK_NODE_LOGGING": "debug", "NODE_DEBUG": "debug", "NODE_EXTRA_CA_CERTS": "node-start", "NODE_PATH": "node-start",
+	"UV_THREADPOOL_SIZE": "runtime", "HOME": envClassSet, "PATH": envClassSet, "TMPDIR": envClassSet,
+}
+
+// envWrapperMarker is the line of sanitize_gemini_sandbox_env under which the
+// reconcile adds a pin for each new name.
+const envWrapperMarker = "  # New Gemini env names: env-inventory reconcile pins each one below."
 
 // EnvFixturePath is the checked-in inventory of the Gemini bundle.
 func EnvFixturePath(root string) string {
@@ -344,6 +364,113 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 			}
 		}
 	}
+}
+
+// ReconcileEnvInventory writes the fixture for the bundle in dir, as write
+// does, and classifies each new name without a review. A name that the
+// wrapper pins or sets takes that class, and a standard name its class in
+// envSystemNames. Any other name is denied: the reconcile adds export NAME=""
+// to sanitize_gemini_sandbox_env and classes it pinned. It returns the
+// entries that still need a review: a new or changed family or dynamic entry,
+// or a name that it cannot pin.
+func ReconcileEnvInventory(root, dir string) ([]string, error) {
+	inv, err := renderEnvInventory(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	pinned, set, err := GeminiWrapperEnv(root)
+	if err != nil {
+		return nil, err
+	}
+	var deny, held []string
+	for i, entry := range inv.Entries {
+		if entry.Class != envClassUnclassified {
+			continue
+		}
+		class := ""
+		switch system := envSystemNames[entry.Key]; {
+		case entry.Kind != "name":
+		case pinned[entry.Key]:
+			class = envClassPinned
+		case set[entry.Key]:
+			class = envClassSet
+		case system != "":
+			if inv.Reasons[system] != "" {
+				class = system
+			}
+		case isEnvName(entry.Key):
+			class = envClassPinned
+			deny = append(deny, entry.Key)
+		}
+		if class == "" {
+			held = append(held, entry.Kind+" "+entry.Key)
+		}
+		inv.Entries[i].Class = cmp.Or(class, envClassUnclassified)
+	}
+	if len(held) == 0 {
+		for id := range inv.Reasons {
+			if !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class == id }) {
+				delete(inv.Reasons, id)
+			}
+		}
+	}
+	if len(deny) > 0 {
+		if err := pinGeminiEnv(root, deny); err != nil {
+			return nil, err
+		}
+	}
+	return held, writeEnvFixture(root, RenderEnvInventory(inv))
+}
+
+// pinGeminiEnv adds export NAME="" for each of names under envWrapperMarker,
+// which must be a line of sanitize_gemini_sandbox_env, the one in the
+// wrapper.
+func pinGeminiEnv(root string, names []string) error {
+	path := filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	data, err := rootio.ReadFileNoFollow(path, "provider wrapper", envInventoryLimit)
+	if err != nil {
+		return err
+	}
+	text, marker := string(data), "\n"+envWrapperMarker+"\n"
+	_, body, ok := strings.Cut(text, "\nsanitize_gemini_sandbox_env() {\n")
+	if ok {
+		body, _, ok = strings.Cut(body, "\n}\n")
+	}
+	if !ok || strings.Count(text, envWrapperMarker) != 1 || !strings.Contains("\n"+body+"\n", marker) {
+		return fmt.Errorf("%s: want one line %q in sanitize_gemini_sandbox_env", path, envWrapperMarker)
+	}
+	var pins strings.Builder
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		fmt.Fprintf(&pins, "  export %s=\"\"\n", name)
+	}
+	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(path)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return rootio.WriteFileAtomicAtNoFollow(parent, filepath.Base(cleaned), []byte(strings.Replace(text, marker, marker+pins.String(), 1)), info.Mode().Perm(), ".provider-wrapper-")
+}
+
+// RestampEnvInventory sets the fixture stamp to the Gemini pin and leaves its
+// entries unchanged. Container smoke then compares them with the new bundle.
+func RestampEnvInventory(root string) error {
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		return err
+	}
+	pin, err := geminiPin(root)
+	if err != nil {
+		return err
+	}
+	if inv.Version == pin {
+		return nil
+	}
+	inv.Version = pin
+	return writeEnvFixture(root, RenderEnvInventory(inv))
 }
 
 // CheckEnvInventory fails when the fixture stamp differs from the Gemini pin,

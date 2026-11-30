@@ -118,14 +118,24 @@ func ValidateContainerSmokeFlagInventory(script string) error {
 			build = invocation.Position
 		}
 	}
-	checks := 0
-	for _, invocation := range ShellInvocations(script, "WORKCELL_GO_BIN=${GO_BIN} WORKCELL_IMAGE_TAG=${IMAGE_TAG} WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT=${DOCKER_CONTEXT_NAME} ${ROOT_DIR}/scripts/check-flag-inventory.sh") {
-		if len(invocation.Args) == 0 && build >= 0 && invocation.Position > build {
-			checks++
+	// The flag inventory and the env inventory of the Gemini bundle each run
+	// once against the built image.
+	for _, check := range []struct {
+		script string
+		err    error
+	}{
+		{"check-flag-inventory.sh", inventoryErr},
+		{"check-env-inventory.sh", errors.New("Expected the smoke lane to run the env inventory once against the built image tag after the image build")},
+	} {
+		checks := 0
+		for _, invocation := range ShellInvocations(script, "WORKCELL_GO_BIN=${GO_BIN} WORKCELL_IMAGE_TAG=${IMAGE_TAG} WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT=${DOCKER_CONTEXT_NAME} ${ROOT_DIR}/scripts/"+check.script) {
+			if len(invocation.Args) == 0 && build >= 0 && invocation.Position > build {
+				checks++
+			}
 		}
-	}
-	if checks != 1 {
-		return inventoryErr
+		if checks != 1 {
+			return check.err
+		}
 	}
 	return nil
 }
