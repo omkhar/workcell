@@ -2208,7 +2208,7 @@ var geminiOtelEnvPins = []string{
 	"OTEL_TRACES_SAMPLER_ARG",
 }
 
-// providerLauncherAuthorityChecks returns the one hundred seventy-nine provider-launcher-authority
+// providerLauncherAuthorityChecks returns the one hundred eighty-two provider-launcher-authority
 // invariants in the same order as the former inline block in
 // scripts/verify-invariants.sh (the block between the Copilot / docker-run
 // group `go_verify_citools` call and the pinned-native-Claude-exec probe at the
@@ -2349,6 +2349,26 @@ func providerLauncherAuthorityChecks() []check {
 		},
 		check{
 			kind:       kindPresent,
+			pattern:    `--import /usr/local/libexec/workcell/gemini-env-guard.mjs \`,
+			message:    "Expected provider wrapper to load the Gemini env guard before Gemini runs",
+			targetFile: providerWrapperRelPath,
+		},
+		check{
+			kind:       kindPresent,
+			pattern:    "\n    pin_gemini_auth_env\n",
+			message:    "Expected provider wrapper to pin the Gemini auth env from the mounted auth env file",
+			targetFile: providerWrapperRelPath,
+		},
+		// Gemini writes these two itself, so they start set and the guard
+		// lets them change.
+		check{
+			kind:       kindPresent,
+			pattern:    "export GEMINI_CLI_WORKTREE_HANDLED=\"\"\n  export NODE_DEBUG=\"\"\n",
+			message:    "Expected provider wrapper to set the env names that Gemini writes itself before Gemini runs",
+			targetFile: providerWrapperRelPath,
+		},
+		check{
+			kind:       kindPresent,
 			pattern:    `copilot_github_token="$(workcell_load_copilot_github_token)"`,
 			message:    "Expected provider wrapper to load Copilot auth from the staged host-side token handoff",
 			targetFile: providerWrapperRelPath,
@@ -2406,7 +2426,7 @@ func providerLauncherAuthorityChecks() []check {
 	return cs
 }
 
-// CheckProviderLauncherAuthority runs the one hundred seventy-nine provider-launcher-authority
+// CheckProviderLauncherAuthority runs the one hundred eighty-two provider-launcher-authority
 // invariants against the repo rooted at rootDir, in the shell's original order.
 // It returns nil when every invariant holds (the shell's exit 0), or an error
 // whose message equals the shell's stderr for the first violated invariant (the

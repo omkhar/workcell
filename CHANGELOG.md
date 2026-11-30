@@ -178,6 +178,12 @@ The GitHub Releases page contains old details that are not in this file.
   It first snapshots the worktree and prints that id as
   `pre_restore_snapshot_id`. It appends a `session_restore` audit record and
   signs the audit head again.
+- Gemini now runs with `gemini-env-guard.mjs`. A `.env` file can no longer set
+  a variable that the wrapper did not set, even when Gemini reads it again.
+  The wrapper sets each Gemini auth variable from the auth env mount, or to an
+  empty value, and never from `~/.gemini/.env`. Container smoke plants `.env` files and
+  checks that none of their variables reaches Gemini
+  (`tests/gemini/env-canary-probe.mjs`).
 
 ### Security hardening
 

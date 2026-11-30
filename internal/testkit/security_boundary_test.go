@@ -951,6 +951,7 @@ var geminiPinnedEnv = []string{
 	"OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG",
 	"OAUTH_CALLBACK_HOST", "OAUTH_CALLBACK_PORT", "GOOGLE_CLOUD_WORKSTATIONS", "WEB_HOST", "TEST_SRCDIR", "TEST_WORKSPACE", "BAZEL_TEST", "RUNFILES_DIR", "DEV",
 	"CLOUD_SHELL", "EDITOR_IN_CLOUD_SHELL", "GCE_METADATA_HOST", "GCE_METADATA_IP", "METADATA_SERVER_DETECTION",
+	"GEMINI_CLI_WORKTREE_HANDLED", "NODE_DEBUG",
 }
 
 // geminiPinnedEnvValues lists the pinned variables whose value is not empty,
@@ -1018,5 +1019,130 @@ printf 'GEMINI_CLI_IDE_OTHER=%s\n' "${GEMINI_CLI_IDE_OTHER-unset}"
 	code, output = runBashProbe(t, probe, env)
 	if code != 0 || output != control {
 		t.Fatalf("control probe = %d %q, want %q", code, output, control)
+	}
+}
+
+// geminiAuthEnv lists the keys that a Gemini auth env file may hold.
+var geminiAuthEnv = []string{
+	"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_GCA", "GOOGLE_GENAI_USE_VERTEXAI",
+	"GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT_ID", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_REGION",
+	"CLOUD_ML_REGION", "VERTEX_LOCATION", "VERTEX_AI_LOCATION",
+}
+
+// TestProviderWrapperPinsGeminiAuthEnv shows that each Gemini auth variable
+// comes from the mounted auth env file, or is empty, whatever the caller set,
+// and that a file the wrapper cannot read stops the launch.
+func TestProviderWrapperPinsGeminiAuthEnv(t *testing.T) {
+	t.Parallel()
+	probe := `set -euo pipefail
+workcell_die() { printf 'died: %s\n' "$*" >&2; exit 3; }
+source() {
+  if [[ "$1" == "/usr/local/libexec/workcell/assurance.sh" ]]; then
+    return 0
+  fi
+  builtin source "$@"
+}
+builtin source "${HOME_SCRIPT}"
+eval "$(sed -n '/^pin_gemini_auth_env() {$/,/^}$/p' "${PROBE_SCRIPT}")"
+workcell_validate_direct_mount_path() { :; }
+for key in ${PROBE_NAMES} OTHER_KEY; do
+  export "${key}=/workspace/attack"
+done
+pin_gemini_auth_env
+for key in ${PROBE_NAMES} OTHER_KEY; do
+  printf '%s=%s\n' "${key}" "${!key-unset}"
+done
+`
+	const file = "# auth\nexport GEMINI_API_KEY = \"key-\\u0041 # kept\" # comment\n" +
+		"GOOGLE_CLOUD_PROJECT='proj #1'\nVERTEX_AI_LOCATION=us-east1 # comment\nOTHER_KEY=x\n"
+	cases := []struct {
+		name, file string
+		mount      bool
+		wantCode   int
+		want       map[string]string
+	}{
+		{name: "no mount", wantCode: 0},
+		{name: "mount", mount: true, file: file, wantCode: 0, want: map[string]string{
+			"GEMINI_API_KEY": "key-A # kept", "GOOGLE_CLOUD_PROJECT": "proj #1", "VERTEX_AI_LOCATION": "us-east1",
+		}},
+		{name: "malformed", mount: true, file: "GEMINI_API_KEY=\"open\n", wantCode: 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			manifest := filepath.Join(dir, "manifest.json")
+			body := `{"version":1}`
+			if tc.mount {
+				mount := filepath.Join(dir, "gemini.env")
+				if err := os.WriteFile(mount, []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				body = fmt.Sprintf(`{"version":1,"credentials":{"gemini_env":{"mount_path":%q}}}`, mount)
+			}
+			if err := os.WriteFile(manifest, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			code, output := runBashProbe(t, probe, map[string]string{
+				"HOME_SCRIPT":                 filepath.Join(repoRoot(t), "runtime", "container", "home-control-plane.sh"),
+				"PROBE_SCRIPT":                filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"),
+				"PROBE_NAMES":                 strings.Join(geminiAuthEnv, " "),
+				"WORKCELL_INJECTION_MANIFEST": manifest,
+			})
+			want := ""
+			for _, name := range geminiAuthEnv {
+				want += name + "=" + tc.want[name] + "\n"
+			}
+			want += "OTHER_KEY=/workspace/attack\n"
+			if tc.wantCode != 0 {
+				mount := filepath.Join(dir, "gemini.env")
+				want = "died: Malformed Gemini auth env file " + mount + " at line 1. Use KEY=value assignments.\n" +
+					"died: Workcell cannot read GEMINI_API_KEY from the Gemini auth env file " + mount + ".\n"
+			}
+			if code != tc.wantCode || output != want {
+				t.Fatalf("probe = %d %q, want %d and %q", code, output, tc.wantCode, want)
+			}
+		})
+	}
+}
+
+// TestGeminiAuthEnvListsAgree keeps the auth names that the env guard fixes,
+// the wrapper pins and the auth env file accepts the same, so that no auth
+// variable is left for a .env file to set.
+func TestGeminiAuthEnvListsAgree(t *testing.T) {
+	t.Parallel()
+	read := func(parts ...string) string {
+		data, err := os.ReadFile(filepath.Join(append([]string{repoRoot(t)}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	between := func(text, start, end string) string {
+		_, after, ok := strings.Cut(text, start)
+		before, _, ok2 := strings.Cut(after, end)
+		if !ok || !ok2 {
+			t.Fatalf("cannot find %q ... %q", start, end)
+		}
+		return before
+	}
+	names := func(text, cutset string) []string {
+		fields := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(cutset, r) })
+		slices.Sort(fields)
+		return fields
+	}
+	want := slices.Sorted(slices.Values(geminiAuthEnv))
+	guard := between(read("runtime", "container", "gemini-env-guard.mjs"), "const AUTH_NAMES = [", "];")
+	wrapper := between(read("runtime", "container", "provider-wrapper.sh"), "pin_gemini_auth_env() {", "; do")
+	_, wrapper, _ = strings.Cut(wrapper, "for name in")
+	supported := between(read("runtime", "container", "home-control-plane.sh"), "workcell_gemini_env_key_is_supported() {\n  case \"$1\" in", ")")
+	for source, got := range map[string][]string{
+		"gemini-env-guard.mjs AUTH_NAMES":      names(guard, "', \n"),
+		"pin_gemini_auth_env":                  names(wrapper, " \\\n"),
+		"workcell_gemini_env_key_is_supported": names(supported, " |\n"),
+	} {
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", source, got, want)
+		}
 	}
 }

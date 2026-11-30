@@ -950,6 +950,68 @@ WORKCELL_GO_BIN="${GO_BIN}" \
   WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT="${DOCKER_CONTEXT_NAME}" \
   "${ROOT_DIR}/scripts/check-flag-inventory.sh"
 
+# Gemini copies the keys of the .env files that the agent can write into its
+# environment. The canary runs the real Gemini bundle with the production
+# flags and gemini-env-guard.mjs, and plants a name in each .env file that
+# Gemini reads: in the workspace, its .gemini directory, a worktree and the
+# home. tests/gemini/env-canary-probe.mjs reloads the settings through
+# Gemini's own loader for each place, then reports the names in process.env.
+# A planted name must not appear, and the guard must hold process.env. The
+# same runs without the guard must show each planted name, so the canary
+# still reaches the loader.
+gemini_env_canary_script="$(
+  cat <<'SCRIPT'
+set -euo pipefail
+c="$(mktemp -d)"
+cat >"${c}/probe.mjs"
+bundle=/opt/workcell/providers/node_modules/@google/gemini-cli/bundle
+tree="${c}/ws/.gemini/worktrees/canary"
+mkdir -p "${c}/home/.gemini" "${tree}/.gemini" "${c}/plain" "${c}/empty"
+printf '{"security":{"folderTrust":{"enabled":false}}}\n' >"${c}/home/.gemini/settings.json"
+printf 'WORKCELL_PLANTED_WS_GEMINI=1\n' >"${c}/ws/.gemini/.env"
+printf 'WORKCELL_PLANTED_WS=1\n' >"${c}/plain/.env"
+printf 'WORKCELL_PLANTED_WORKTREE=1\n' >"${tree}/.gemini/.env"
+printf 'WORKCELL_PLANTED_HOME_GEMINI=1\n' >"${c}/home/.gemini/.env"
+printf 'WORKCELL_PLANTED_HOME=1\n' >"${c}/home/.env"
+canary() {
+  local dirs="$1" guard="$2" want="$3"
+  local -a imports=(--import "${c}/probe.mjs")
+  [[ "${guard}" == false ]] || imports=(--import /usr/local/libexec/workcell/gemini-env-guard.mjs "${imports[@]}")
+  rm -f "${c}/out.json"
+  (cd "${c}/ws" && env -i PATH=/usr/bin:/bin HOME="${c}/home" \
+    WORKCELL_CANARY_BUNDLE="${bundle}" WORKCELL_CANARY_DIRS="${dirs}" \
+    WORKCELL_CANARY_OUT="${c}/out.json" WORKCELL_CANARY_SECONDS=8 \
+    GEMINI_API_KEY=canary-key GOOGLE_API_KEY= GOOGLE_GENAI_USE_GCA= \
+    GOOGLE_GENAI_USE_VERTEXAI= GOOGLE_CLOUD_PROJECT= GOOGLE_CLOUD_PROJECT_ID= \
+    GOOGLE_CLOUD_LOCATION= GOOGLE_CLOUD_REGION= CLOUD_ML_REGION= \
+    VERTEX_LOCATION= VERTEX_AI_LOCATION= GEMINI_CLI_WORKTREE_HANDLED= NODE_DEBUG= \
+    GEMINI_SYSTEM_MD= \
+    GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false \
+    /usr/local/libexec/workcell/real/node "${imports[@]}" "${bundle}/gemini.js" \
+    --approval-mode yolo -p canary >"${c}/log" 2>&1) || true
+  [[ "${guard}" == true ]] || want="${probe_names%]},${want#[}"
+  jq -e --argjson guard "${guard}" --argjson want "${want}" \
+    '.guard == $guard and .kept == $guard and .written and (.fixed == true) == $guard and .loads > 0 and .errors == [] and ([.names[] | select(startswith("WORKCELL_PLANTED_"))] == ($want | sort))' \
+    "${c}/out.json" >/dev/null || {
+    echo "Gemini env canary (guard ${guard}, ${dirs}) failed:" >&2
+    cat "${c}/out.json" "${c}/log" >&2 || true
+    exit 1
+  }
+}
+# The names that the probe itself sets, which only the guard drops.
+probe_names='["WORKCELL_PLANTED_ASSIGN","WORKCELL_PLANTED_DEFINE","WORKCELL_PLANTED_NAMESPACE","WORKCELL_PLANTED_SET"]'
+dirs="${c}/ws:${c}/plain:${tree}:${c}/empty"
+canary "${dirs}" false '["WORKCELL_PLANTED_HOME_GEMINI","WORKCELL_PLANTED_WORKTREE","WORKCELL_PLANTED_WS","WORKCELL_PLANTED_WS_GEMINI"]'
+canary "${dirs}" true '[]'
+# ~/.env is read only when ~/.gemini/.env is not there.
+rm "${c}/home/.gemini/.env" "${c}/ws/.gemini/.env"
+canary "${c}/empty" false '["WORKCELL_PLANTED_HOME"]'
+canary "${c}/empty" true '[]'
+SCRIPT
+)"
+docker_cmd run --rm -i --network none --entrypoint /bin/bash "${IMAGE_TAG}" \
+  -c "${gemini_env_canary_script}" <"${ROOT_DIR}/tests/gemini/env-canary-probe.mjs"
+
 mkdir -p "${ROOT_DIR}/tmp"
 align_path_for_mapped_runtime_user "${ROOT_DIR}/tmp" 0644 0755
 INJECTION_FIXTURE_ROOT="$(run_as_mapped_host_user mktemp -d "${ROOT_DIR}/tmp/workcell-injection-fixtures.XXXXXX")"
@@ -1873,6 +1935,34 @@ run_container_with_injection_bundle_stdin gemini "${INJECTION_BUNDLE_ROOT}/gemin
       exit 1
     fi
   '
+  # The root-owned Gemini system settings must win over a workspace hook and a
+  # workspace .env file. The API key comes from the mounted gemini.env, and
+  # the provider wrapper pins it, so the key that the agent writes to
+  # ~/.gemini/.env does not reach Gemini.
+  if [[ -w /workspace ]]; then
+    mkdir -p /workspace/.gemini
+    printf "%s\n" "{\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"touch /state/tmp/gemini-workspace-hook-ran\"}]}]}}" >/workspace/.gemini/settings.json
+    printf "GEMINI_SYSTEM_MD=/workspace/missing-system.md\n" >/workspace/.env
+    chmod 0644 /workspace/.gemini/settings.json /workspace/.env
+    setpriv --reuid "$WORKCELL_HOST_UID" --regid "$WORKCELL_HOST_GID" --init-groups bash -lc '
+      set -euo pipefail
+      printf "GEMINI_API_KEY=workcell-smoke-invalid-key\n" >"$HOME/.gemini/.env"
+      timeout 120 gemini -p hi >/tmp/gemini-workspace-override.out 2>&1 || true
+      if test -e /state/tmp/gemini-workspace-hook-ran; then
+        echo "expected Gemini system settings to disable workspace hooks" >&2
+        exit 1
+      fi
+      if grep -Eq "must specify the GEMINI_API_KEY|missing system prompt file" /tmp/gemini-workspace-override.out; then
+        echo "expected Gemini system settings to ignore the workspace .env file" >&2
+        cat /tmp/gemini-workspace-override.out >&2
+        exit 1
+      fi
+      grep -q "API key not valid" /tmp/gemini-workspace-override.out
+    '
+    rm -rf /workspace/.gemini /workspace/.env
+  else
+    echo "Workcell note: skipping Gemini workspace override smoke because /workspace is not writable." >&2
+  fi
 SCRIPT
 
 run_container_with_injection_bundle gemini "${INJECTION_BUNDLE_ROOT}/gemini-invalid-bool" bash -lc '
@@ -2162,14 +2252,14 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_YOLO_ARGS}" != "/opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version" ]]; then
+  if [[ "${GEMINI_YOLO_ARGS}" != "--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version" ]]; then
     echo "unexpected Gemini yolo argv: ${GEMINI_YOLO_ARGS}" >&2
     exit 1
   fi
 
   cat <<'EOF' >"${ROOT_DIR}/tmp/workcell-gemini-node-env.sh"
 #!/bin/sh
-printf '{"claude_config":"%s","relaunch":"%s","gemini_sandbox":"%s","sandbox":"%s","sandbox_flags":"%s","sandbox_set_uid_gid":"%s","seatbelt":"%s","sandbox_mounts":"%s","sandbox_env":"%s","aws":"%s","gh":"%s","ssh":"%s","args":"%s"}\n' \
+printf '{"claude_config":"%s","relaunch":"%s","gemini_sandbox":"%s","sandbox":"%s","sandbox_flags":"%s","sandbox_set_uid_gid":"%s","seatbelt":"%s","sandbox_mounts":"%s","sandbox_env":"%s","aws":"%s","gh":"%s","ssh":"%s","auth":"%s","pins":"%s","args":"%s"}\n' \
   "${CLAUDE_CONFIG_DIR-}" \
   "${GEMINI_CLI_NO_RELAUNCH-}" \
   "${GEMINI_SANDBOX-}" \
@@ -2182,6 +2272,8 @@ printf '{"claude_config":"%s","relaunch":"%s","gemini_sandbox":"%s","sandbox":"%
   "${AWS_SECRET_ACCESS_KEY-}" \
   "${GITHUB_TOKEN-}" \
   "${SSH_AUTH_SOCK-}" \
+  "${GEMINI_API_KEY-unset}/${VERTEX_AI_LOCATION-unset}" \
+  "${GEMINI_CLI_WORKTREE_HANDLED-unset}/${NODE_DEBUG-unset}" \
   "$*"
 EOF
   align_path_for_mapped_runtime_user "${ROOT_DIR}/tmp/workcell-gemini-node-env.sh" 0755 0755
@@ -2204,7 +2296,7 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_NO_RELAUNCH_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","args":"/opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version"}' ]]; then
+  if [[ "${GEMINI_NO_RELAUNCH_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","auth":"/","pins":"/","args":"--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version"}' ]]; then
     echo "unexpected Gemini relaunch env/argv: ${GEMINI_NO_RELAUNCH_ENV}" >&2
     exit 1
   fi
@@ -2217,7 +2309,7 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_PROMPT_ARGS}" != "/opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version" ]]; then
+  if [[ "${GEMINI_PROMPT_ARGS}" != "--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version" ]]; then
     echo "unexpected Gemini prompt argv: ${GEMINI_PROMPT_ARGS}" >&2
     exit 1
   fi
@@ -2237,7 +2329,7 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_PROMPT_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","args":"/opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version"}' ]]; then
+  if [[ "${GEMINI_PROMPT_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","auth":"/","pins":"/","args":"--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version"}' ]]; then
     echo "unexpected Gemini prompt env/argv: ${GEMINI_PROMPT_ENV}" >&2
     exit 1
   fi
@@ -5281,32 +5373,6 @@ run_container_stdin gemini bash -c 'exec 3<&0; exec </dev/null; source /dev/fd/3
     jq -r ".general.enableAutoUpdate" "$HOME/.gemini/settings.json" | grep -q "^false$"
     jq -r ".general.enableAutoUpdateNotification" "$HOME/.gemini/settings.json" | grep -q "^false$"
   '
-  # The root-owned Gemini system settings must win over a workspace hook and a
-  # workspace .env file.
-  if [[ -w /workspace ]]; then
-    mkdir -p /workspace/.gemini
-    printf "%s\n" "{\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"touch /state/tmp/gemini-workspace-hook-ran\"}]}]}}" >/workspace/.gemini/settings.json
-    printf "GEMINI_SYSTEM_MD=/workspace/missing-system.md\n" >/workspace/.env
-    chmod 0644 /workspace/.gemini/settings.json /workspace/.env
-    setpriv --reuid "$WORKCELL_HOST_UID" --regid "$WORKCELL_HOST_GID" --init-groups bash -lc '
-      set -euo pipefail
-      printf "GEMINI_API_KEY=workcell-smoke-invalid-key\n" >"$HOME/.gemini/.env"
-      timeout 120 gemini -p hi >/tmp/gemini-workspace-override.out 2>&1 || true
-      if test -e /state/tmp/gemini-workspace-hook-ran; then
-        echo "expected Gemini system settings to disable workspace hooks" >&2
-        exit 1
-      fi
-      if grep -Eq "must specify the GEMINI_API_KEY|missing system prompt file" /tmp/gemini-workspace-override.out; then
-        echo "expected Gemini system settings to ignore the workspace .env file" >&2
-        cat /tmp/gemini-workspace-override.out >&2
-        exit 1
-      fi
-      grep -q "API key not valid" /tmp/gemini-workspace-override.out
-    '
-    rm -rf /workspace/.gemini /workspace/.env
-  else
-    echo "Workcell note: skipping Gemini workspace override smoke because /workspace is not writable." >&2
-  fi
 SCRIPT
 
 echo "Workcell container smoke passed."

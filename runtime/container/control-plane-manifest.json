@@ -276,7 +276,13 @@
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/provider-wrapper.sh",
       "runtime_path": "/usr/local/libexec/workcell/provider-wrapper.sh",
-      "sha256": "31c95451c924243e0558dbcbbb31cb36e1785b8470465d55a59fc72a89df9b46"
+      "sha256": "ae0867c4b462fc3f785f5791d3639221bdb4869784e556e56456c7190a135733"
+    },
+    {
+      "kind": "runtime-control-plane",
+      "repo_path": "runtime/container/gemini-env-guard.mjs",
+      "runtime_path": "/usr/local/libexec/workcell/gemini-env-guard.mjs",
+      "sha256": "a327a02411f8f6f309866f3514a1b717cbd652d9a7454cdb784ddff24c1fd137"
     },
     {
       "kind": "runtime-control-plane",

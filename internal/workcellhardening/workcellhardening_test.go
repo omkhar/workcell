@@ -2579,6 +2579,9 @@ export EDITOR_IN_CLOUD_SHELL=""
 export GCE_METADATA_HOST=""
 export GCE_METADATA_IP=""
 export METADATA_SERVER_DETECTION=""
+export GEMINI_CLI_WORKTREE_HANDLED=""
+  export NODE_DEBUG=""
+    pin_gemini_auth_env
 unset GH_CONFIG_DIR
 copilot_github_token="$(workcell_load_copilot_github_token)"
 token_file="$(head -n1 "${WORKCELL_RUNTIME_COPILOT_TOKEN_FILE_PATH}")"
@@ -2588,6 +2591,7 @@ copilot_token_handoff_consumed_file="${WORKCELL_COPILOT_TOKEN_HANDOFF_CONTAINER_
 DISABLE_AUTOUPDATER=1 CLAUDE_CONFIG_DIR="${HOME}/.claude" exec /usr/local/libexec/workcell/real/claude \
   --managed
 GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false exec /usr/local/libexec/workcell/real/node \
+  --import /usr/local/libexec/workcell/gemini-env-guard.mjs \
   /usr/local/libexec/workcell/real/gemini
 `
 
@@ -2766,6 +2770,32 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 			wantErr:          "Expected provider wrapper to pin Gemini native sandbox off on the managed path",
 		},
 		{
+			// Without the guard, a .env file that the agent writes sets any
+			// variable that the wrapper did not set.
+			name:             "provider wrapper missing gemini env guard",
+			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, "gemini-env-guard.mjs", "other.mjs", 1),
+			workcellLauncher: providerLauncherAuthorityHappyWorkcellLauncher,
+			launcherCommon:   providerLauncherAuthorityHappyLauncherCommon,
+			rustLib:          providerLauncherAuthorityHappyLib,
+			wantErr:          "Expected provider wrapper to load the Gemini env guard before Gemini runs",
+		},
+		{
+			name:             "provider wrapper missing gemini auth pin",
+			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, "    pin_gemini_auth_env\n", "    # pin_gemini_auth_env\n", 1),
+			workcellLauncher: providerLauncherAuthorityHappyWorkcellLauncher,
+			launcherCommon:   providerLauncherAuthorityHappyLauncherCommon,
+			rustLib:          providerLauncherAuthorityHappyLib,
+			wantErr:          "Expected provider wrapper to pin the Gemini auth env from the mounted auth env file",
+		},
+		{
+			name:             "provider wrapper missing gemini self-written pin",
+			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, `  export NODE_DEBUG=""`, ``, 1),
+			workcellLauncher: providerLauncherAuthorityHappyWorkcellLauncher,
+			launcherCommon:   providerLauncherAuthorityHappyLauncherCommon,
+			rustLib:          providerLauncherAuthorityHappyLib,
+			wantErr:          "Expected provider wrapper to set the env names that Gemini writes itself before Gemini runs",
+		},
+		{
 			// Consumed-marker guard (second probe): the `: >"${...}"` write
 			// removed proves the two ordered probes share one message.
 			name:             "provider wrapper missing consumed-marker write",
@@ -2830,11 +2860,11 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 }
 
 // TestCheckProviderLauncherAuthorityCount asserts the check list contains
-// exactly one hundred seventy-nine invariants, guarding against an accidentally truncated or
+// exactly one hundred eighty-two invariants, guarding against an accidentally truncated or
 // duplicated migration of the shell block.
 func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 	got := len(providerLauncherAuthorityChecks())
-	const want = 179
+	const want = 182
 	if got != want {
 		t.Fatalf("providerLauncherAuthorityChecks() has %d checks, want %d", got, want)
 	}
@@ -2854,7 +2884,7 @@ func TestGeminiOtelEnvPinsAreLiteralNames(t *testing.T) {
 
 // TestCheckProviderLauncherAuthorityRealRepo asserts that the real
 // provider-wrapper.sh, workcell-launcher.rs, launcher_common.rs, and lib.rs in
-// this repository satisfy all one hundred seventy-nine provider-launcher-authority invariants.
+// this repository satisfy all one hundred eighty-two provider-launcher-authority invariants.
 // This is the key guard against a mis-transcribed needle, a mis-resolved
 // variable needle, or a wrong target file: if any Go pattern is not a byte-exact
 // substring of the actual file (or the wrong file), this test fails with the
