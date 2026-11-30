@@ -1001,7 +1001,13 @@ canary() {
 # The names that the probe itself sets, which only the guard drops.
 probe_names='["WORKCELL_PLANTED_ASSIGN","WORKCELL_PLANTED_DEFINE","WORKCELL_PLANTED_NAMESPACE","WORKCELL_PLANTED_SET"]'
 dirs="${c}/ws:${c}/plain:${tree}:${c}/empty"
-canary "${dirs}" false '["WORKCELL_PLANTED_HOME_GEMINI","WORKCELL_PLANTED_WORKTREE","WORKCELL_PLANTED_WS","WORKCELL_PLANTED_WS_GEMINI"]'
+# The system setting advanced.ignoreLocalEnv makes Gemini skip a plain .env
+# file outside the home directory, so plain/.env loads only without it.
+want='["WORKCELL_PLANTED_HOME_GEMINI","WORKCELL_PLANTED_WORKTREE","WORKCELL_PLANTED_WS_GEMINI"]'
+if ! jq -e '.advanced.ignoreLocalEnv == true' /etc/gemini-cli/settings.json >/dev/null 2>&1; then
+  want="${want%]},\"WORKCELL_PLANTED_WS\"]"
+fi
+canary "${dirs}" false "${want}"
 canary "${dirs}" true '[]'
 # ~/.env is read only when ~/.gemini/.env is not there.
 rm "${c}/home/.gemini/.env" "${c}/ws/.gemini/.env"
