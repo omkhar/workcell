@@ -110,15 +110,14 @@ deployment_tags = ["v*"]
 # the job token, so the hosted-controls audit checks each pinned ruleset: an
 # active branch ruleset of exactly this include pattern, with creation, update,
 # and deletion rules, no fetch and merge on update, and exactly these bypass
-# actors. ids stays empty until a person creates the ruleset, and bot merge
-# holds every PR of that branch pattern until then.
+# actors. With ids empty, bot merge holds every PR of that branch pattern.
 include = "refs/heads/codex/upstream-refresh-*"
-ids = []
+ids = [28428159]
 bypass_actors = ["RepositoryRole:5", "Integration:5150266"]
 
 [bot_merge_rulesets.dependabot-writers]
 include = "refs/heads/dependabot/**"
-ids = []
+ids = [28428161]
 bypass_actors = ["RepositoryRole:5", "Integration:29110", "Integration:5150266"]
 
 [workflow_environment.upstream-refresh]
