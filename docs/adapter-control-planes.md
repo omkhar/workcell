@@ -116,7 +116,50 @@ boundary and does not cover non-Bash Claude tools.
 
 Workcell seeds Gemini's trusted-folders state for `/workspace` on the managed
 path so masked ephemeral sessions do not force a restart-based trust prompt.
-`breakglass` restores Gemini's own folder-trust flow.
+`breakglass` restores Gemini's own folder-trust flow. The managed policy refuses
+`--skip-trust`, which would skip that flow
+(`internal/providerpolicy/providerpolicy.go`). The provider wrapper sets these
+environment variables to an empty value, which Gemini reads as unset
+(`runtime/container/provider-wrapper.sh`):
+
+- `GEMINI_CLI_TRUST_WORKSPACE`, which acts as `--skip-trust`
+- `GEMINI_CLI_INTEGRATION_TEST` and `VITEST`, which turn folder trust off
+- the six `GEMINI_CLI_IDE_*` variables, through which an IDE reports its trust
+- `GEMINI_CLI_TRUSTED_FOLDERS_PATH`, `GEMINI_CLI_HOME`,
+  `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`,
+  which move the trust and settings files
+- `GEMINI_EXP`, whose file can turn off the server-side admin controls
+- `GEMINI_SYSTEM_MD`, `GEMINI_WRITE_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT`,
+  `GEMINI_CLI_EXTENSION_REGISTRY_URI`, `NODE_OPTIONS` and the sandbox variables
+
+Gemini loads the first `.env` file it finds, such as `.gemini/.env` or
+`~/.gemini/.env`. It sets only variables that are not already set. The agent
+can write those files, so an empty value keeps a file from setting one again.
+Gemini deletes `GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the wrapper
+clears it but cannot pin it. It only picks the authentication type.
+
+The wrapper also pins the `GEMINI_TELEMETRY_*` and `OTEL_*` variables that
+Gemini reads, so telemetry stays off and writes no prompt log. Gemini stops on
+an empty telemetry target or protocol, so those two hold its defaults, `local`
+and `grpc`. It pins each `GEMINI_PROMPT_*` variable, which can drop a section
+of the system prompt.
+
+The wrapper pins the log and trace file variables and extra request headers.
+The authentication and token storage choices are pinned too, as are
+`GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES` and the TLS variables. Endpoint
+variables such as `GOOGLE_GEMINI_BASE_URL` and `CODE_ASSIST_ENDPOINT` and the
+proxy variables stay with the egress controls.
+
+It pins the OAuth callback host and port and the Cloud Workstations redirect
+host of Gemini's sign-ins. It pins the Bazel test variables, which make Gemini
+trust executables under the working directory. It pins `DEV`, which connects
+the terminal UI to React DevTools. It pins `CLOUD_SHELL` and
+`EDITOR_IN_CLOUD_SHELL`, which turn on compute ADC sign-in, and the metadata
+server variables that ADC reads.
+
+The managed policy also refuses the options that the Gemini help hides:
+`--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
+`--is-command` (`internal/providerpolicy/providerpolicy.go`).
 
 ### Provider trust and permissions
 

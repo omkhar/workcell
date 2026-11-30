@@ -54,10 +54,13 @@ allow = [
   "--list-sessions", "-m",
   "--model", "-o", "--output-format", "-p", "--prompt", "--prompt-interactive",
   "-r", "--raw-output", "--resume", "--screen-reader", "--session-file",
-  "--session-id", "--skip-trust", "-v", "--version", "-w", "--worktree",
+  "--session-id", "-v", "--version", "-w", "--worktree",
 ]
+# --fake-responses, --fake-responses-non-strict, --record-responses and
+# --is-command are hidden from the help, so the inventory never lists them.
 deny = [
   "--add-dir", "--admin-policy", "--allowed-tools", "--approval-mode",
-  "--include-directories",
-  "--policy", "-s", "--sandbox", "-y", "--yolo",
+  "--fake-responses", "--fake-responses-non-strict", "--include-directories",
+  "--is-command", "--policy", "--record-responses", "-s", "--sandbox",
+  "--skip-trust", "-y", "--yolo",
 ]
