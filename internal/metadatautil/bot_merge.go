@@ -222,23 +222,6 @@ func NewBotMergeFromEnv(root string, out io.Writer) (BotMerge, error) {
 	return b, err
 }
 
-// botMergePins reads the ruleset IDs that bot_merge_rulesets pins. The
-// hosted-controls audit checks the table and each ruleset; a bad ID pins none.
-func botMergePins(policy map[string]any) map[string][]int64 {
-	pins := map[string][]int64{}
-	sets, _ := policy["bot_merge_rulesets"].(map[string]any)
-	for name, entry := range sets {
-		entry, _ := entry.(map[string]any)
-		ids, _ := entry["ids"].([]any)
-		for _, id := range ids {
-			if n, ok := id.(int); ok && n > 0 {
-				pins[name] = append(pins[name], int64(n))
-			}
-		}
-	}
-	return pins
-}
-
 // run runs git in Root with no inherited GIT_ variable, no system or global
 // config, no hook, and attributes from the empty tree only.
 func (b BotMerge) run(args ...string) ([]byte, error) {

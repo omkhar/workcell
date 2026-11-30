@@ -20,8 +20,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/omkhar/workcell/internal/tomlsubset"
 )
 
 var (
@@ -385,12 +383,5 @@ func TestBotMergeMerge(t *testing.T) {
 				t.Fatalf("calls = %q, want %s %s", h.bodies, tc.call, want)
 			}
 		})
-	}
-}
-
-func TestBotMergePins(t *testing.T) {
-	policy, err := tomlsubset.Parse("[bot_merge_rulesets.x]\nids = [0, \"3\", 4, 5]\n[bot_merge_rulesets.y]\nid = 5\n", "p")
-	if got := fmt.Sprint(botMergePins(policy)); err != nil || got != "map[x:[4 5]]" {
-		t.Errorf("botMergePins() = %s, %v", got, err)
 	}
 }

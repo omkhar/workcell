@@ -228,6 +228,22 @@ The `provider` candidate contains only these changes:
 The `toolchain` candidate contains the base images, the Debian snapshot, the Go and Rust toolchains, and the CI and release tools.
 Both candidates can change `runtime/container/Dockerfile`, but they do not change the same lines.
 
+The `provider` candidate can also change the CLI option inventory of each certified provider: `tests/fixtures/flags/<id>.txt`, the `[flags]` lists in `adapters/<id>/adapter.toml`, and `internal/providerpolicy/adapters_gen.go`.
+The scope guard does not allow these changes, so such a candidate does not auto-merge.
+When a certified provider pin moves, the `provider` step of `.github/workflows/upstream-refresh.yml` builds the runtime image and reads the CLI help in it with `--network none`.
+Then it runs `workcell-citools flag-inventory reconcile` (`internal/metadatautil/flag_reconcile.go`):
+
+- It adds each new option that the manifest does not classify to `deny`. It never adds an option to `allow`.
+- It removes each option that left the help from `allow`, and writes the fixture and the policy data again.
+- It writes no file if the policy accepts a new denied option or refuses an option that it accepted before (`internal/metadatautil/flag_reconcile.go`).
+- It also writes no file for a new command, a help layout it cannot read, over 50 new options, or a name over 64 bytes.
+- If a write or the final inventory check fails, the step fails, and the provider candidate is not published (`.github/workflows/upstream-refresh.yml`).
+
+The reconcile sees only the options that the help lists.
+It misses each option that the help hides or that a command below a listed subcommand or in `other_commands` takes.
+No person classifies such an option, and the certified policy passes it to the CLI (`internal/providerpolicy/manifestdeny.go`).
+`scripts/ci/upstream-refresh-publish.sh` lists each new or removed option and its class in the PR body and the audit comment.
+
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |
 | `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read` | Builds the candidates and updates the tracking issue. |
@@ -756,6 +772,28 @@ The hosted-control policy still audits both values.
 
 The release environment permits the `main` branch only.
 It has no secret or variable content and no administrator bypass.
+
+### Bot merge rulesets
+
+`bot_merge_rulesets` in `policy/github-hosted-controls.toml` pins the rulesets that guard the bot branches.
+The bot-merge job holds a bot PR unless a pinned ruleset makes the creation and update rules of its branch.
+GitHub hides bypass actors from that job's token, so the audit in `internal/metadatautil/hostedcontrols_verify.go` checks each pinned ruleset.
+Each one must be active, include only its branch pattern, and have creation, update, and deletion rules.
+Its update rule must not allow fetch and merge, and its bypass actors must match the policy exactly.
+
+Bot merge trusts a pin only once the latest completed audit run of `main` passed on its head and started after the ruleset last changed.
+`internal/metadatautil/hostedcontrols_audit_gate.go` reads only push, schedule, and dispatch runs, which a PR cannot start.
+
+An administrator sets them up in this order:
+
+1. Create this ruleset, for the upstream-refresh App branches:
+
+   ```json
+   {"name": "upstream-refresh-writers", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/codex/upstream-refresh-*"], "exclude": []}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}, {"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "always"}]}
+   ```
+
+2. Create `dependabot-writers` and change `branch-writers` as [Dependabot inputs](#dependabot-inputs) shows.
+3. Pin each new ruleset ID in `ids` in a PR.
 
 ## Public and private repositories
 
