@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -144,6 +145,7 @@ type bmHub struct {
 	rules      []map[string]any          // the rules on the head branch
 	rulesets   map[string]map[string]any // by the call that reads them
 	pinned     map[string][]int64
+	audits     []hostedAuditRun    // of the hosted-controls audit on main
 	events     []map[string]string // of the PR
 	same       []botMergePR        // every PR of the branch
 	bodies     map[string]string
@@ -167,15 +169,17 @@ func (h *bmHub) serve(w http.ResponseWriter, req *http.Request) {
 		h.node = h.next
 	}
 	runs := map[bool][]botMergeRun{false: h.runs, true: h.late}[h.late != nil && h.reads[call] > 1]
+	audits := map[bool][]hostedAuditRun{true: h.audits}[req.URL.Query().Encode() == "branch=main&head_sha="+h.main+"&per_page=100&status=completed"]
 	routes := map[string]any{"GET " + pull: pr, "GET " + pull + "/commits": h.commits, "GET /repos/o/r/rules/branches/" + h.pr.Head.Ref: h.rules, "GET /repos/o/r/issues/7/events": h.events,
-		"GET /repos/o/r/git/ref/heads/main":             map[string]any{"object": map[string]string{"sha": h.main}},
-		"GET /repos/o/r/pulls":                          map[bool]any{false: list, true: h.same}[req.URL.Query().Get("head") == "o:"+h.pr.Head.Ref],
-		"GET /repos/o/r/commits/" + sha + "/check-runs": map[string]any{"total_count": len(runs) + h.hidden["runs"], "check_runs": runs},
-		"GET /repos/o/r/commits/" + sha + "/status":     map[string]any{"total_count": len(h.statuses) + h.hidden["statuses"], "statuses": h.statuses},
-		"GET /repos/o/r/actions/runs":                   map[string]any{"total_count": len(h.workflows), "workflow_runs": h.workflows},
-		"POST /graphql":                                 map[string]any{"data": map[string]any{"node": json.RawMessage(h.node)}},
-		"PUT " + pull + "/merge":                        map[string]string{"message": "refused"},
-		"PUT " + pull + "/update-branch":                map[string]string{"message": "refused"},
+		"GET /repos/o/r/git/ref/heads/main":                         map[string]any{"object": map[string]string{"sha": h.main}},
+		"GET /repos/o/r/pulls":                                      map[bool]any{false: list, true: h.same}[req.URL.Query().Get("head") == "o:"+h.pr.Head.Ref],
+		"GET /repos/o/r/commits/" + sha + "/check-runs":             map[string]any{"total_count": len(runs) + h.hidden["runs"], "check_runs": runs},
+		"GET /repos/o/r/commits/" + sha + "/status":                 map[string]any{"total_count": len(h.statuses) + h.hidden["statuses"], "statuses": h.statuses},
+		"GET /repos/o/r/actions/runs":                               map[string]any{"total_count": len(h.workflows), "workflow_runs": h.workflows},
+		"GET /repos/o/r/actions/workflows/hosted-controls.yml/runs": map[string]any{"total_count": len(audits) + h.hidden["audits"], "workflow_runs": audits},
+		"POST /graphql":                                             map[string]any{"data": map[string]any{"node": json.RawMessage(h.node)}},
+		"PUT " + pull + "/merge":                                    map[string]string{"message": "refused"},
+		"PUT " + pull + "/update-branch":                            map[string]string{"message": "refused"},
 	}
 	for call, jobs := range h.jobs {
 		routes[call] = map[string]any{"total_count": len(jobs) + h.hidden["jobs"], "jobs": jobs}
@@ -210,6 +214,7 @@ func (h *bmHub) start(root string) (BotMerge, *bytes.Buffer) {
 	h.rules = []map[string]any{{"type": "deletion", "ruleset_id": 5}, {"type": "creation", "ruleset_id": 3}, {"type": "update", "ruleset_id": 3}} // 5 is never read
 	h.rulesets = map[string]map[string]any{bmSet: {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{5, "RepositoryRole"}, {botMergeRefreshAppID, "Integration"}}},
 		"GET /repos/o/r/rulesets/4": {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{1, "Team"}}}}
+	h.audits = []hostedAuditRun{{Path: hostedAuditWorkflow, Event: "push", Branch: "main", SHA: h.main, Status: "completed", Conclusion: "success", Started: time.Unix(19e8, 0)}}
 	var out bytes.Buffer
 	client := BotMergeClient{server.URL, "token", server.Client()}
 	return BotMerge{Repo: "o/r", Root: root, Required: []string{"Validate repository"}, Rulesets: h.pinned, Read: client, Write: client, Out: &out}, &out
@@ -289,6 +294,13 @@ func TestBotMergeMerge(t *testing.T) {
 		"holds a branch of two PRs":                          {edit: func(h *bmHub) { h.same = append(h.same, h.pr) }, want: "another PR used the branch"},
 		"holds a branch of another PR":                       {edit: func(h *bmHub) { h.same[0].Number = 9 }, want: "another PR used the branch"},
 		"holds a long event list":                            {edit: func(h *bmHub) { h.events = make([]map[string]string, 100) }, want: "or the base changed"},
+		"holds a ruleset changed after the audit": {edit: func(h *bmHub) {
+			h.rules[2]["ruleset_id"], h.pinned["dependabot-writers"], h.rulesets["GET /repos/o/r/rulesets/4"] = 4, []int64{3, 4}, maps.Clone(h.rulesets[bmSet])
+			h.rulesets["GET /repos/o/r/rulesets/4"]["updated_at"] = "2031-01-01T00:00:00Z"
+		}, want: "no hosted-controls audit has run since"},
+		"holds an audit of another commit":                   {edit: func(h *bmHub) { h.audits[0].SHA = strings.Repeat("e", 40) }, want: "did not run on the head of main"},
+		"holds a long audit list":                            {edit: func(h *bmHub) { h.hidden["audits"] = 1 }, want: "more than one page"},
+		"holds a failed audit":                               {edit: func(h *bmHub) { h.audits[0].Conclusion = "failure" }, want: "audit of main did not pass"},
 		"holds a ruleset newer than the PR":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["updated_at"] = "2034-01-01T00:00:00Z" }, want: "no pinned, active ruleset"},
 		"holds a ruleset not enforced":                       {edit: func(h *bmHub) { h.rulesets[bmSet]["enforcement"] = "evaluate" }, want: "no pinned, active ruleset older than the PR"},
 		"holds a ruleset a writer bypasses":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{1, "Team"}} }, want: "no pinned, active ruleset older than the PR"},

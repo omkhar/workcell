@@ -298,7 +298,7 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	head, path, base := pr.Head.SHA, fmt.Sprintf("/repos/%s/pulls/%d", b.Repo, pr.Number), ""
 	if hold != "" {
 		return "held: " + hold, nil
-	} else if hold, err := b.protected(ctx, pr, kind); hold != "" || err != nil {
+	} else if hold, err := b.protected(ctx, pr, kind, main); hold != "" || err != nil {
 		return "held: " + hold, err
 	} else if _, err := b.git("cat-file", "-e", head+"^{commit}"); err != nil {
 		return "waiting: this checkout does not hold the head yet", nil
@@ -357,8 +357,9 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 
 // protected holds a head branch that a writer can push to, since GitHub signs
 // a commit a writer makes through the API as web-flow too. A pinned, active
-// ruleset must limit creation and update there to admins and the bot apps.
-func (b BotMerge) protected(ctx context.Context, pr botMergePR, kind string) (string, error) {
+// ruleset must limit creation and update there to admins and the bot apps,
+// and the hosted-controls audit must have passed on main since it changed.
+func (b BotMerge) protected(ctx context.Context, pr botMergePR, kind, main string) (string, error) {
 	var rules []struct {
 		Type       string
 		RulesetID  int64 `json:"ruleset_id"`
@@ -373,7 +374,7 @@ func (b BotMerge) protected(ctx context.Context, pr botMergePR, kind string) (st
 	if kind == "dependabot" {
 		allowed, pinned = append(allowed, botMergeActor{botMergeDependabotApp, "Integration"}), b.Rulesets["dependabot-writers"]
 	}
-	guarded := map[string]bool{}
+	guarded, changed := map[string]bool{}, []time.Time{}
 	for _, rule := range rules {
 		if rule.Type != "creation" && rule.Type != "update" || guarded[rule.Type] || !slices.Contains(pinned, rule.RulesetID) || rule.Parameters.Merge != nil && *rule.Parameters.Merge {
 			continue
@@ -388,12 +389,19 @@ func (b BotMerge) protected(ctx context.Context, pr botMergePR, kind string) (st
 		if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/rulesets/%d", b.Repo, rule.RulesetID), nil, &set); err != nil {
 			return "", err
 		}
+		changed = append(changed, set.UpdatedAt)
 		guarded[rule.Type] = set.Enforcement == "active" && set.UpdatedAt.Before(pr.Created) && (set.BypassActors == nil || !slices.ContainsFunc(*set.BypassActors, func(a botMergeActor) bool { return !slices.Contains(allowed, a) }))
 	}
 	if !guarded["creation"] || !guarded["update"] {
 		return "no pinned, active ruleset older than the PR limits pushes to the head branch to admins and the bot apps", nil
 	}
-	return "", nil
+	var audits hostedAuditRuns
+	path := "/repos/" + b.Repo + "/actions/workflows/" + filepath.Base(hostedAuditWorkflow) + "/runs?branch=main&status=completed&per_page=100&head_sha=" + main
+	// The API lists the newest run first; a longer list holds.
+	if err := b.Read.do(ctx, http.MethodGet, path, nil, &audits); err != nil || audits.Total > len(audits.Runs) {
+		return "the hosted-controls audit runs of main are more than one page", err
+	}
+	return hostedAuditHold(audits.Runs, main, slices.MaxFunc(changed, time.Time.Compare)), nil
 }
 
 // commits needs a valid signature on each commit. A commit with one parent

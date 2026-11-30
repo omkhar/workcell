@@ -708,6 +708,7 @@ It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refres
 - The PR is open, ready, based on `main`, from a branch of this repository named for its bot, and not labeled `needs-human-review`.
 - A ruleset pinned in `bot_merge_rulesets` of `policy/github-hosted-controls.toml` guards the branch, since GitHub signs writers' API commits too.
   It is active, older than the PR, and its update rule refuses fetch and merge (`internal/metadatautil/bot_merge.go`).
+  The latest completed audit of `main` passed on its head since that ruleset changed (`internal/metadatautil/hostedcontrols_audit_gate.go`).
 - Each commit has a `valid` signature. A one-parent commit has the bot as author and `web-flow` (user 19864447) as committer.
   Each merge is the clean `git merge-tree` result of a parent and a commit of `main`.
 - The change from the merge base passes the provider or toolchain scope guard, or the Dependabot rules.
@@ -732,6 +733,7 @@ It also holds a PR opened before the last change of its branch ruleset, so a per
    The bypass skips the whole pull request rule, so the job checks reviews and threads itself.
 2. Create the rulesets that `bot_merge_rulesets` in `policy/github-hosted-controls.toml` describes.
 3. Pin their IDs there in a PR; the hosted-controls audit then checks each one.
+   Bot merge waits until that audit passes on the head of `main`.
 
 ## Validator identity
 
