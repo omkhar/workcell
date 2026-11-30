@@ -36,6 +36,13 @@ Repo baselines under `adapters/gemini/`:
   over user and workspace settings. It turns off hooks, telemetry, and
   auto-update, pins the context file-name list, and sets
   `advanced.ignoreLocalEnv` so Gemini does not load a workspace `.env` file.
+  It also turns off "always allow" answers and pins `tools.allowed` and
+  `tools.sandbox`.
+- `admin-policy.toml`: installed root-owned at
+  `/etc/gemini-cli/policies/workcell.toml`, the Gemini admin policy tier. It
+  makes Gemini ask before shell commands, file changes, web fetches, skills and
+  plan mode, and holds back MCP tools, outside yolo mode
+  (`../../docs/adapter-control-planes.md#gemini-admin-policy`).
 
 Additional in-container session targets: `~/.gemini/.env`,
 `~/.gemini/oauth_creds.json`, `~/.gemini/projects.json`,

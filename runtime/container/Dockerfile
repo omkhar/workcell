@@ -618,14 +618,17 @@ COPY runtime/container/public-node-guard.mjs /usr/local/libexec/workcell/public-
 COPY runtime/container/entrypoint.sh /usr/local/libexec/workcell/entrypoint.sh
 
 RUN mkdir -p /etc/claude-code \
-  && mkdir -p /etc/codex /etc/gemini-cli \
+  && mkdir -p /etc/codex /etc/gemini-cli/policies \
   && cp /opt/workcell/adapters/claude/managed-settings.json /etc/claude-code/managed-settings.json \
   && cp /opt/workcell/adapters/codex/requirements.toml /etc/codex/requirements.toml \
   && cp /opt/workcell/adapters/gemini/system-settings.json /etc/gemini-cli/settings.json \
+  && cp /opt/workcell/adapters/gemini/admin-policy.toml /etc/gemini-cli/policies/workcell.toml \
+  && chmod 0755 /etc/gemini-cli /etc/gemini-cli/policies \
   && chmod 0444 \
     /etc/claude-code/managed-settings.json \
     /etc/codex/requirements.toml \
     /etc/gemini-cli/settings.json \
+    /etc/gemini-cli/policies/workcell.toml \
   && chmod 0444 \
     /usr/local/libexec/workcell/assurance.sh \
     /usr/local/libexec/workcell/generated-adapters.sh \
@@ -671,6 +674,7 @@ COPY --from=provider-builder /opt/workcell/providers /opt/workcell/providers
 COPY --from=runtime-builder /etc/claude-code/managed-settings.json /etc/claude-code/managed-settings.json
 COPY --from=runtime-builder /etc/codex/requirements.toml /etc/codex/requirements.toml
 COPY --from=runtime-builder /etc/gemini-cli/settings.json /etc/gemini-cli/settings.json
+COPY --from=runtime-builder /etc/gemini-cli/policies/workcell.toml /etc/gemini-cli/policies/workcell.toml
 COPY --from=runtime-builder /etc/ld.so.preload /etc/ld.so.preload
 COPY --from=runtime-builder /opt/workcell/adapters /opt/workcell/adapters
 COPY --from=runtime-builder /usr/local/lib/libworkcell_exec_guard.so /usr/local/lib/libworkcell_exec_guard.so
@@ -709,6 +713,7 @@ RUN mv /usr/bin/git /usr/local/libexec/workcell/real/git \
     /etc/claude-code/managed-settings.json \
     /etc/codex/requirements.toml \
     /etc/gemini-cli/settings.json \
+    /etc/gemini-cli/policies/workcell.toml \
     /usr/local/libexec/workcell/control-plane-manifest.json \
   && chmod 0644 \
     /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js \

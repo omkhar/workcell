@@ -161,6 +161,40 @@ The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
 `--is-command` (`internal/providerpolicy/providerpolicy.go`).
 
+### Gemini admin policy
+
+Workcell installs a root-owned Gemini admin policy at
+`/etc/gemini-cli/policies/workcell.toml` from
+`adapters/gemini/admin-policy.toml`. Its rules outrank every user and workspace
+rule. While that file is present, Gemini ignores `adminPolicyPaths` in
+settings.
+
+In the default and autoEdit modes, Gemini asks before these tools:
+
+- `run_shell_command`, `write_file` and `replace`
+- `web_fetch` and `activate_skill`
+- `enter_plan_mode`
+
+Gemini does not run an MCP tool in those modes or in plan mode. In plan mode,
+Gemini runs no shell command and asks before the other tools. A run with no
+terminal turns each prompt into a refusal, so it cannot enter plan mode. Plan
+mode would otherwise exit to yolo there. Yolo mode is unchanged.
+
+The Gemini system settings set `security.disableAlwaysAllow`, so Gemini saves
+no "always allow" answer. They also pin `tools.allowed` to an empty list and
+`tools.sandbox` to false. `scripts/container-smoke.sh` plants a policy file,
+`policyPaths`, `adminPolicyPaths`, `tools.core` and a trusted MCP server. It
+plants them in both the user and the workspace settings. It then checks the
+decision of Gemini's own policy engine for each mode.
+
+The policy covers tool calls only. These paths remain open:
+
+- An MCP server in Gemini's settings starts without a prompt, although the
+  policy holds back its tools.
+- Gemini runs `tools.discoveryCommand` at startup. A user rule that names a
+  discovered tool can still allow it.
+- The agent can change `trustedFolders.json` during a session.
+
 ### Provider trust and permissions
 
 Workcell controls permissive CLI options, saved permissions, and remote control.

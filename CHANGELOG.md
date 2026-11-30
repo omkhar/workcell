@@ -181,6 +181,13 @@ The GitHub Releases page contains old details that are not in this file.
   It first snapshots the worktree and prints that id as
   `pre_restore_snapshot_id`. It appends a `session_restore` audit record and
   signs the audit head again.
+- Gemini now reads a root-owned admin policy at
+  `/etc/gemini-cli/policies/workcell.toml`. In the default and autoEdit modes,
+  Gemini asks before a shell command, a file change, a web fetch, a skill or
+  plan mode. It does not run MCP tools there.
+  No policy file or setting that the agent writes can lift that, and Gemini
+  saves no "always allow" answer (`scripts/container-smoke.sh`). Yolo mode is
+  unchanged.
 
 ### Security hardening
 

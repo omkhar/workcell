@@ -1,0 +1,37 @@
+# Installed root-owned at /etc/gemini-cli/policies/workcell.toml. Gemini loads
+# that directory at its admin tier, above each policy and tool setting in
+# ~/.gemini and the workspace, which the agent can write. While the directory
+# holds a .toml file, Gemini also ignores adminPolicyPaths from settings.
+#
+# Gemini asks before each of these tools in the default and autoEdit modes,
+# and refuses every MCP tool there and in plan mode. Without a terminal, Gemini
+# refuses what it would ask about, so a run without one cannot enter plan mode,
+# whose exit there switches to yolo. Yolo mode is unchanged.
+
+[[rule]]
+toolName = ["run_shell_command", "write_file", "replace", "web_fetch", "activate_skill", "enter_plan_mode"]
+decision = "ask_user"
+priority = 999
+modes = ["default", "autoEdit"]
+
+[[rule]]
+mcpName = "*"
+toolName = "*"
+decision = "deny"
+priority = 999
+modes = ["default", "autoEdit", "plan"]
+
+# Plan mode keeps its own limits, so a policy that the agent writes cannot
+# lift them: no shell command, and Gemini asks before a file write, which
+# Gemini otherwise allows for a plan file and refuses for any other file.
+[[rule]]
+toolName = "run_shell_command"
+decision = "deny"
+priority = 999
+modes = ["plan"]
+
+[[rule]]
+toolName = ["write_file", "replace", "web_fetch", "activate_skill"]
+decision = "ask_user"
+priority = 999
+modes = ["plan"]
