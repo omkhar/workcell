@@ -94,7 +94,7 @@ func isEnvIdentByte(c byte) bool {
 // it must name a variable or be a dynamic entry. A positional receiver is an
 // env property of any object, and a use of it that names nothing is a dynamic
 // entry too. escape, when set, is the dynamic entry of an env destructured or
-// imported out of an object or module.
+// imported out of an object or module, or behind a comment too long to skip.
 type envReceiver struct {
 	start, end         int
 	direct, positional bool
@@ -226,7 +226,7 @@ func findEnvReceivers(src string) []envReceiver {
 				continue
 			}
 			if receiver, ok := envMemberReceiver(src, start, end); ok {
-				if receiver.text != "" {
+				if receiver.text != "" || receiver.escape != "" {
 					found = append(found, receiver)
 				}
 				continue
@@ -263,6 +263,10 @@ func findEnvReceivers(src string) []envReceiver {
 // member that is not a receiver, such as obj.env2.
 func envMemberReceiver(src string, start, end int) (envReceiver, bool) {
 	dot := envSkipBack(src, start)
+	if strings.HasSuffix(src[:envSkipBack(src, len(strings.TrimRight(src[:dot], "?.")))], "*/") {
+		// A comment too long to skip, before env or its dot, may hide the object.
+		return envReceiver{start: start, escape: "*/ env"}, true
+	}
 	if dot == 0 || src[dot-1] != '.' {
 		return envReceiver{}, false
 	}
@@ -912,7 +916,7 @@ func indexEnvAssignments(src string, lookups []envLookup) envAssignments {
 			switch member := envIdentAfter(src, v); {
 			case assign && v < len(src) && src[v] == '{' && strings.HasSuffix(src[max(0, start-6):start], "const "):
 				index.other[key] = index.other[key] || !index.addMembers(src, key, v)
-			case !update && strings.HasPrefix(op, ".") && member > v && !envBinds(src, member):
+			case !update && strings.HasPrefix(op, ".") && member > v && !envBinds(src, member) && !envCalled(src, member):
 			default:
 				index.other[key] = true
 			}
@@ -950,8 +954,8 @@ func (index envAssignments) addMembers(src, key string, open int) bool {
 			if c := src[i]; c == '/' || c == '`' {
 				return false
 			} else if c == '"' || c == '\'' {
-				for i++; i < len(src) && src[i] != c; i++ {
-					i += strings.Count(src[i:i+1], `\`)
+				if i = envStringEnd(src, i, len(src)); i < 0 {
+					return false
 				}
 			} else if strings.IndexByte("([{", c) >= 0 {
 				depth++
@@ -964,6 +968,26 @@ func (index envAssignments) addMembers(src, key string, open int) bool {
 		}
 	}
 	return true
+}
+
+// envCalled reports whether a call follows i, as in obj.f() or obj.f?.(),
+// which may change obj through this.
+func envCalled(src string, i int) bool {
+	next := envSkipForwardText(strings.TrimPrefix(envSkipForwardText(src[i:min(len(src), i+envCommentReach)]), "?."))
+	return strings.HasPrefix(next, "(") || strings.HasPrefix(next, "`")
+}
+
+// envStringEnd returns the index of the quote that closes the string that
+// opens at k, or -1 when it does not close before limit.
+func envStringEnd(src string, k, limit int) int {
+	for j := k + 1; j < min(len(src), limit); j++ {
+		if src[j] == '\\' {
+			j++
+		} else if src[j] == src[k] {
+			return j
+		}
+	}
+	return -1
 }
 
 // envLiteral returns the string literal at v and its end when the literal
@@ -986,7 +1010,8 @@ func envLiteral(src string, v int) (string, int) {
 // envBinds reports whether the name or literal that ends at i is bound or
 // written: the token after it, or after each group that it closes, is an
 // assignment, an update, =>, of, from, in after a group or in a for head, or
-// the body after a ). It fails closed past the 300 bytes it reads. The key of a member,
+// the body after a ). It fails closed past the 300 bytes it reads, and on a /
+// or \ outside a string, or a template placeholder. The key of a member,
 // as in obj[NAME] = v, and a name in an export list or an import list from a
 // bundle file, is not bound.
 func envBinds(src string, i int) bool {
@@ -1023,11 +1048,16 @@ func envBinds(src string, i int) bool {
 			return true
 		case atEnd && strings.IndexByte(",)]}", c) < 0, c == ';' && depth == 0:
 			return false
+		case c == '\\' || c == '/':
+			// A regular expression may hide where a group or statement ends.
+			return true
 		case c == '"' || c == '\'' || c == '`':
-			j := strings.IndexByte(src[k+1:min(len(src), i+reach)], c)
-			if k += j + 1; j < 0 {
+			// A template with a placeholder may hold any code.
+			end := envStringEnd(src, k, i+reach)
+			if end < 0 || c == '`' && strings.Contains(src[k:end], "${") {
 				return true
 			}
+			k = end
 		case strings.IndexByte("([{", c) >= 0:
 			depth++
 		case strings.IndexByte(")]}", c) >= 0 && depth > 0:
