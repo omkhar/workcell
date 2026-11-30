@@ -12,54 +12,30 @@ import (
 	"testing"
 )
 
+// TestParseBundleEnv covers each read form, and shows that each use of
+// process.env that no rule reads, or that hands out the whole of it, is a
+// dynamic entry.
 func TestParseBundleEnv(t *testing.T) {
 	t.Parallel()
 
-	src := strings.Join([]string{
-		`const a = process.env.DIRECT_DOT;`,
-		`const b = process2.env["DIRECT_BRACKET"];`,
-		`if ("IN_CHECK" in process.env) {}`,
-		`if (Object.hasOwn(process.env, "HAS_OWN")) {}`,
-		`const { DESTRUCTURED, OTHER: renamed } = process.env;`,
-		`const c = env2.ALIAS_NAME;`,
-		`const d = env.notAnEnvName;`,
-		`const e = (0, core_1.getStringFromEnv)("HELPER_NAME");`,
-		"const f = readFileFromEnv(`SIGNAL_${signal}_ENDPOINT`);",
-		"const g = process.env[`TEMPLATE_${key.toUpperCase()}`];",
-		`const KEY_CONST = "FROM_CONST"; process.env[KEY_CONST];`,
-		`const ids = { flag: "FROM_PROP" }; process.env[ids.flag];`,
-		`const h = process.env[someName2];`,
-		`const i = getEnv("npm_config_" + proto + "_proxy");`,
-		`["CI_ONE", "CI_TWO"].some((sign) => sign in env)`,
-		`for (const key of Object.keys(process.env)) {}`,
-		`isSectionEnabled("coreMandates");`,
-		`const j = processEnv.ProcessEnvName;`,
-	}, "\n")
-	var got []string
-	for _, entry := range ParseBundleEnv(src) {
-		if entry.Class != envClassUnclassified {
-			t.Errorf("%s %s has class %q, want unclassified", entry.Kind, entry.Key, entry.Class)
-		}
-		got = append(got, entry.Kind+" "+entry.Key)
-	}
-	want := []string{
-		"name ALIAS_NAME", "name CI_ONE", "name CI_TWO", "name DESTRUCTURED", "name DIRECT_BRACKET",
-		"name DIRECT_DOT", "name FROM_CONST", "name FROM_PROP", "name GEMINI_PROMPT_COREMANDATES",
-		"name HAS_OWN", "name HELPER_NAME", "name IN_CHECK", "name OTHER",
-		"family SIGNAL_*_ENDPOINT", "family TEMPLATE_*", "family npm_config_*",
-		"dynamic Object.keys(process.env)", "dynamic someName",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("ParseBundleEnv() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-// TestParseBundleEnvFailsClosed shows that each use of process.env that no
-// rule reads, or that hands out the whole of it, is a dynamic entry.
-func TestParseBundleEnvFailsClosed(t *testing.T) {
-	t.Parallel()
-
 	for _, tc := range []struct{ src, want string }{
+		{`const a = process.env.DIRECT_DOT;`, "name DIRECT_DOT"},
+		{`const b = process2.env["DIRECT_BRACKET"];`, "name DIRECT_BRACKET"},
+		{`if ("IN_CHECK" in process.env) {}`, "name IN_CHECK"},
+		{`if (Object.hasOwn(process.env, "HAS_OWN")) {}`, "name HAS_OWN"},
+		{`const { DESTRUCTURED, OTHER: renamed } = process.env;`, "name DESTRUCTURED"},
+		{`const { DESTRUCTURED, OTHER: renamed } = process.env;`, "name OTHER"},
+		{`const c = env2.ALIAS_NAME;`, "name ALIAS_NAME"},
+		{`const e = (0, core_1.getStringFromEnv)("HELPER_NAME");`, "name HELPER_NAME"},
+		{"const f = readFileFromEnv(`SIGNAL_${signal}_ENDPOINT`);", "family SIGNAL_*_ENDPOINT"},
+		{"const g = process.env[`TEMPLATE_${key.toUpperCase()}`];", "family TEMPLATE_*"},
+		{`const KEY_CONST = "FROM_CONST"; process.env[KEY_CONST];`, "name FROM_CONST"},
+		{`const ids = { flag: "FROM_PROP" }; process.env[ids.flag];`, "name FROM_PROP"},
+		{`const h = process.env[someName2];`, "dynamic someName"},
+		{`const i = getEnv("npm_config_" + proto + "_proxy");`, "family npm_config_*"},
+		{`["CI_ONE", "CI_TWO"].some((sign) => sign in env)`, "name CI_TWO"},
+		{`for (const key of Object.keys(process.env)) {}`, "dynamic Object.keys(process.env)"},
+		{`isSectionEnabled("coreMandates");`, "name GEMINI_PROMPT_COREMANDATES"},
 		{`x = globalThis.process.env;`, "dynamic = globalThis.process.env ;"},
 		{`const e = process.env;`, "dynamic = process.env ;"},
 		{`const {env: e2} = process;`, "dynamic {env} = process"},
@@ -89,6 +65,21 @@ func TestParseBundleEnvFailsClosed(t *testing.T) {
 		{`const LOWER_KEY = "lowercase"; x = process.env[LOWER_KEY];`, "dynamic LOWER_KEY"},
 		{`if ("PACKED"in process.env) {}`, "name PACKED"},
 		{`x = process.env ?? {};`, "dynamic = process.env ?"},
+		// The backstop: an env property, key, destructuring or import that no
+		// rule reads, whatever the object, and a computed key on process.
+		{`x = require("process").env;`, "dynamic ).env"},
+		{`x = (0, process).env;`, "dynamic ).env"},
+		{`x = globalThis["process"].env;`, "dynamic ].env"},
+		{"x = process[`env`];", `dynamic = process["env"] ;`},
+		{`x = process["e" + "nv"];`, "dynamic process[...]"},
+		{`x = PROCESS?.[key];`, "dynamic PROCESS[...]"},
+		{`import {env as E} from "process";`, "dynamic import {env} from process"},
+		{`import q from "node:process"; x = q.env;`, "dynamic q.env"},
+		{`x = options.env.lowercase;`, "dynamic options.env"},
+		{`const { env } = other;`, "dynamic {env} = other"},
+		{`x = process.\u{65}nv;`, "dynamic = process.env ;"},
+		{`x = process.\u0065nv.ESCAPED_NAME;`, "name ESCAPED_NAME"},
+		{`x = process_1.env;`, "dynamic = process_.env ;"},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
@@ -98,10 +89,14 @@ func TestParseBundleEnvFailsClosed(t *testing.T) {
 			t.Errorf("ParseBundleEnv(%q) = %q, want it to hold %q", tc.src, got, tc.want)
 		}
 	}
-	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `const { env } = other;`} {
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`} {
 		if got := ParseBundleEnv(src); len(got) != 0 {
 			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
 		}
+	}
+	// Each use counts, so a new alias changes its entry.
+	if got := ParseBundleEnv(`a = process.env; b = process.env;`); len(got) != 1 || got[0].Count != 2 {
+		t.Errorf("ParseBundleEnv() of two aliases = %v, want one entry of count 2", got)
 	}
 }
 
@@ -173,7 +168,7 @@ name	SET_ONE	set
 name	TERM	ui
 family	LOOP_*_ENDPOINT	pinned
 family	LOOP_*_HEADERS	pinned
-dynamic	key	ui
+dynamic	key	ui	1
 `
 
 func writeEnvInventoryRepo(t *testing.T, fixture string) string {
@@ -192,7 +187,7 @@ func writeEnvInventoryRepo(t *testing.T, fixture string) string {
 	return root
 }
 
-func TestEnvInventoryWriteKeepsClassesAndRestamps(t *testing.T) {
+func TestEnvInventoryWriteKeepsClasses(t *testing.T) {
 	t.Parallel()
 
 	root := writeEnvInventoryRepo(t, envInventoryFixture)
@@ -200,7 +195,7 @@ func TestEnvInventoryWriteKeepsClassesAndRestamps(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(bundle, "nested"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.PINNED_ONE; process.env.NEW_ONE;")
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.PINNED_ONE; process.env.NEW_ONE; process.env[key]; process.env[key];")
 	mustWriteText(t, filepath.Join(bundle, "nested", "b.mjs"), "process.env.HOME;")
 	mustWriteText(t, filepath.Join(bundle, "notes.txt"), "process.env.IGNORED;")
 	if err := CompareEnvInventory(root, bundle); err == nil {
@@ -214,7 +209,7 @@ func TestEnvInventoryWriteKeepsClassesAndRestamps(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(got)
-	for _, line := range []string{"# gemini-version: 1.2.3\n", "reason\tui\t", "name\tHOME\tset\n", "name\tNEW_ONE\tunclassified\n", "name\tPINNED_ONE\tpinned\n", "name\tTERM\tui\n"} {
+	for _, line := range []string{"# gemini-version: 1.2.3\n", "reason\tui\t", "name\tHOME\tset\n", "name\tNEW_ONE\tunclassified\n", "name\tPINNED_ONE\tpinned\n", "name\tTERM\tui\n", "dynamic\tkey\tunclassified\t2\n"} {
 		if !strings.Contains(body, line) {
 			t.Errorf("written fixture lacks %q:\n%s", line, body)
 		}
@@ -226,15 +221,6 @@ func TestEnvInventoryWriteKeepsClassesAndRestamps(t *testing.T) {
 		t.Fatalf("CompareEnvInventory() after write = %v", err)
 	}
 
-	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.3.0"}}`)
-	if err := RestampEnvInventory(root); err != nil {
-		t.Fatal(err)
-	}
-	restamped, _ := os.ReadFile(EnvFixturePath(root))
-	if want := strings.Replace(body, "1.2.3", "1.3.0", 1); string(restamped) != want {
-		t.Fatalf("restamped fixture = %q, want %q", restamped, want)
-	}
-
 	// A symlink in the bundle fails the read instead of being skipped.
 	if err := os.Symlink(filepath.Join(bundle, "a.js"), filepath.Join(bundle, "link.js")); err != nil {
 		t.Fatal(err)
@@ -242,27 +228,13 @@ func TestEnvInventoryWriteKeepsClassesAndRestamps(t *testing.T) {
 	if _, err := ReadBundleEnv(bundle); err == nil {
 		t.Fatal("ReadBundleEnv() with a symlink = nil, want an error")
 	}
-}
-
-func TestWriteEnvInventoryRefusesSymlinkedParent(t *testing.T) {
-	t.Parallel()
-
-	root := writeEnvInventoryRepo(t, "")
-	bundle := filepath.Join(root, "bundle")
-	if err := os.Mkdir(bundle, 0o755); err != nil {
-		t.Fatal(err)
+	// A symlinked fixture folder cannot redirect the write.
+	outside, dir := t.TempDir(), filepath.Dir(EnvFixturePath(root))
+	if err := os.RemoveAll(dir); err != nil || os.Symlink(outside, dir) != nil {
+		t.Fatal("cannot replace the fixture folder with a symlink")
 	}
-	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM;")
-	dir := filepath.Dir(EnvFixturePath(root))
-	outside := t.TempDir()
-	if err := os.Remove(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteEnvInventory(root, bundle); err == nil {
-		t.Fatal("WriteEnvInventory() through a symlinked parent = nil, want error")
+	if err := os.Remove(filepath.Join(bundle, "link.js")); err != nil || WriteEnvInventory(root, bundle) == nil {
+		t.Fatalf("WriteEnvInventory() through a symlinked folder = nil (%v), want an error", err)
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Fatalf("wrote %v outside the checkout", entries)

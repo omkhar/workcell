@@ -111,6 +111,24 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 	}
 }
 
+// RestampEnvInventory sets the fixture stamp to the Gemini pin and leaves its
+// entries unchanged. Container smoke then proves the entries.
+func RestampEnvInventory(root string) error {
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		return err
+	}
+	pin, err := geminiPin(root)
+	if err != nil {
+		return err
+	}
+	if inv.Version == pin {
+		return nil
+	}
+	inv.Version = pin
+	return writeEnvFixture(root, RenderEnvInventory(inv))
+}
+
 // CheckEnvInventory fails when the fixture stamp differs from the Gemini pin,
 // an entry is unclassified or names an undefined reason, a reason is unused,
 // or a family or dynamic key is pinned or set.
