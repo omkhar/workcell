@@ -730,6 +730,9 @@ GitHub hides bypass actors from that job's token, so the audit in `internal/meta
 Each one must be active, include only its branch pattern, and have creation, update, and deletion rules.
 Its update rule must not allow fetch and merge, and its bypass actors must match the policy exactly.
 
+Bot merge trusts a pin only once the latest completed audit run of `main` passed on its head and started after the ruleset last changed.
+`internal/metadatautil/hostedcontrols_audit_gate.go` reads only push, schedule, and dispatch runs, which a PR cannot start.
+
 An administrator sets them up in this order:
 
 1. Create this ruleset, for the upstream-refresh App branches:
