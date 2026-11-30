@@ -80,8 +80,9 @@ func RenderProviderIDGo(manifests []Manifest) ([]byte, error) {
 }
 
 // RenderProviderPolicyGo renders internal/providerpolicy/adapters_gen.go: the
-// tier of each supported adapter and the [flags] lists of each uncertified
-// adapter that the runtime provider policy reads.
+// tier of each supported adapter, the [flags] lists of each uncertified
+// adapter, and the [flags] deny list of each certified adapter, which the
+// runtime provider policy reads.
 func RenderProviderPolicyGo(manifests []Manifest) ([]byte, error) {
 	var b strings.Builder
 	b.WriteString(generatedHeader + "package providerpolicy\n\n")
@@ -92,9 +93,12 @@ func RenderProviderPolicyGo(manifests []Manifest) ([]byte, error) {
 			continue
 		}
 		fmt.Fprintf(&b, "%q: {\nTier: %q,\n", m.ID, m.Tier)
-		if m.Tier == "uncertified" {
+		switch m.Tier {
+		case "uncertified":
 			fmt.Fprintf(&b, "Allow: %s,\nDeny: %s,\nOtherCommands: %s,\n",
 				goStringSlice(m.Flags.Allow), goStringSlice(m.Flags.Deny), goStringSlice(m.Flags.OtherCommands))
+		case "certified":
+			fmt.Fprintf(&b, "Deny: %s,\n", goStringSlice(m.Flags.Deny))
 		}
 		b.WriteString("},\n")
 	}

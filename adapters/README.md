@@ -80,6 +80,11 @@ image with `--network none` and compares the result with
 option that the help hides, and it does not read commands below a listed
 subcommand. Add a documented hidden option to `deny` by hand. After a provider
 bump, run the script with `--write` and classify each new flag.
+
+The upstream refresh runs the script with `--reconcile`, which adds each new
+option that the manifest does not classify to `deny` and never allows one. A
+certified policy refuses each `deny` entry too
+(`internal/providerpolicy/manifestdeny.go`).
 `TestFlagInventoryEntriesMatchProviderPolicy` sends each entry, and the
 attached `--flag=value` form of each denied long option, through the provider
 policy.

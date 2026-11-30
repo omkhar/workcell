@@ -169,3 +169,50 @@ func TestFlagInventoryPolicyHarnessNegativeControl(t *testing.T) {
 		t.Fatalf("copilot probe exit codes = %s, want [0 2 2 2]", got)
 	}
 }
+
+// TestShortGroupScanCoversEachAllowedShortOption keeps the boolean short
+// option sets of the commander and clap policies in step with the manifest
+// allow lists. The policies scan a bundled group (-pZ) while each option takes
+// no value, so a boolean option missing from the set would let -pZ pass.
+func TestShortGroupScanCoversEachAllowedShortOption(t *testing.T) {
+	t.Parallel()
+	manifests, err := adapters.LoadManifests(filepath.Join(repoRoot(t), "adapters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// commander: -d, -r and -w take an optional value, -n a value. clap: -c,
+	// -i, -m and -o take a value.
+	sets := map[string][2]string{"claude": {providerpolicy.ClaudeBooleanShorts, "dnrw"}, "codex": {providerpolicy.CodexBooleanShorts, "cimo"}}
+	for _, m := range manifests {
+		set, ok := sets[m.ID]
+		if !ok {
+			continue
+		}
+		delete(sets, m.ID)
+		var allowed []string
+		var probes [][]string
+		for _, flag := range m.Flags.Allow {
+			if len(flag) == 2 && flag[1] != '-' {
+				allowed = append(allowed, flag[1:])
+			}
+		}
+		for _, flag := range m.Flags.Deny {
+			for _, b := range set[0] {
+				if len(flag) == 2 && flag[1] != '-' {
+					probes = append(probes, []string{"-" + string(b) + flag[1:]})
+				}
+			}
+		}
+		if known := strings.Split(set[0]+set[1], ""); !slices.Equal(slices.Sorted(slices.Values(allowed)), slices.Sorted(slices.Values(known))) {
+			t.Errorf("%s: allowed short options %v, want the reviewed sets %q; classify each new short option in both places", m.ID, allowed, set)
+		}
+		for j, got := range policyExitCodes(t, m.ID, probes) {
+			if got != "2" {
+				t.Errorf("%s: policy of %s exited %s, want 2", m.ID, probes[j], got)
+			}
+		}
+	}
+	if len(sets) > 0 {
+		t.Fatalf("no manifest for %v", sets)
+	}
+}

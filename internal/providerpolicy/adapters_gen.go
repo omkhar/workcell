@@ -15,15 +15,19 @@ var Adapters = map[string]Adapter{
 	},
 	"claude": {
 		Tier: "certified",
+		Deny: []string{"--add-dir", "--agents", "--allow-dangerously-skip-permissions", "--allowed-tools", "--allowedTools", "--append-subagent-system-prompt", "--append-subagent-system-prompt-file", "--append-system-prompt", "--append-system-prompt-file", "--dangerously-skip-permissions", "--mcp-config", "--permission-mode", "--permission-prompt-tool", "--plugin-dir", "--plugin-url", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file", "--cloud", "--environment", "--remote", "--discard-unpushed", "--force-remove-worktree", "--trust-workspace"},
 	},
 	"codex": {
 		Tier: "certified",
+		Deny: []string{"-a", "--add-dir", "--approve-for-me", "--ask-for-approval", "-C", "--cd", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--disable", "--enable", "--full-auto", "--ignore-rules", "--not-so-yolo", "-p", "--profile", "--remote", "--remote-auth-token-env", "-s", "--sandbox", "--search", "--trust", "--yolo"},
 	},
 	"copilot": {
 		Tier: "certified",
+		Deny: []string{"-A", "-a", "--acp", "--add-dir", "--add-github-mcp-tool", "--add-github-mcp-toolset", "--additional-mcp-config", "--agent", "--allow-all", "--allow-all-mcp-server-instructions", "--allow-all-paths", "--allow-all-tools", "--allow-all-urls", "--allow-tool", "--allow-url", "--assisted-approval", "--attachment", "--autopilot", "--available-tools", "--bash-env", "-C", "-c", "--choice", "--config-dir", "--connect", "--continue", "--decision", "--deny-tool", "--deny-url", "--disable-builtin-mcps", "--disable-mcp-server", "--disallow-temp-dir", "--dynamic-retrieval", "--enable-all-github-mcp-tools", "--enable-memory", "--excluded-tools", "--experimental", "--extension-sdk-path", "-i", "--interactive", "--log-dir", "--max-autopilot-continues", "--mcp-github-auth", "--mode", "-n", "--name", "--no-ask-user", "--no-auto-update", "--no-bash-env", "--no-custom-instructions", "--no-remote", "--no-remote-export", "--no-sandbox", "--output-format", "--plan", "--plugin-dir", "-r", "--remote", "--remote-export", "--resume", "--sandbox", "--secret-env-vars", "--session-id", "--share", "--share-gist", "-w", "--worktree", "--yolo", "--sync-session", "--trust-folder"},
 	},
 	"gemini": {
 		Tier: "certified",
+		Deny: []string{"--add-dir", "--admin-policy", "--allowed-tools", "--approval-mode", "--include-directories", "--policy", "-s", "--sandbox", "-y", "--yolo"},
 	},
 	"goose": {
 		Tier:          "uncertified",

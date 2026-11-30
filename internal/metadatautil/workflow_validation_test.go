@@ -1376,6 +1376,7 @@ jobs:
           WORKCELL_GITHUB_API_TOKEN_FILE="${token_file}" ./scripts/update-provider-pins.sh --apply | tee provider.log
           WORKCELL_GITHUB_API_TOKEN_FILE="${token_file}" ./scripts/update-provider-pins.sh --check
           ./scripts/check-pinned-inputs.sh
+          ./scripts/ci/upstream-refresh-flag-inventory.sh
           ./scripts/ci/upstream-refresh-candidate.sh provider "${RUNNER_TEMP}/upstream-refresh-candidate"
       - if: steps.existing_pr.outputs.toolchain == ''
         env:
@@ -1655,6 +1656,12 @@ func TestValidateUpstreamRefreshWorkflowRejectsMutations(t *testing.T) {
 		{"publish with a PAT", "GH_TOKEN: ${{ steps.app-token.outputs.token }}", "GH_TOKEN: ${{ secrets.OTHER_PAT }}", "must pass the App token as GH_TOKEN"},
 		{"toolchain refresh drops --toolchain-only", "./scripts/update-upstream-pins.sh --apply --toolchain-only | tee apply.log", "./scripts/update-upstream-pins.sh --apply | tee apply.log", "only with --toolchain-only"},
 		{"second full refresh in the provider step", "          ./scripts/ci/upstream-refresh-candidate.sh provider", "          ./scripts/update-upstream-pins.sh --apply\n          ./scripts/ci/upstream-refresh-candidate.sh provider", "only with --toolchain-only"},
+		{"provider step drops the flag inventory reconcile", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "", "run ./scripts/ci/upstream-refresh-flag-inventory.sh once"},
+		{"flag inventory reconcile after the provider candidate", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n          ./scripts/ci/upstream-refresh-candidate.sh provider \"${RUNNER_TEMP}/upstream-refresh-candidate\"\n", "          ./scripts/ci/upstream-refresh-candidate.sh provider \"${RUNNER_TEMP}/upstream-refresh-candidate\"\n          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "before the provider candidate builder"},
+		{"flag inventory reconcile takes an argument", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "          ./scripts/ci/upstream-refresh-flag-inventory.sh --skip\n", "run ./scripts/ci/upstream-refresh-flag-inventory.sh once"},
+		{"flag inventory reconcile runs twice", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "run ./scripts/ci/upstream-refresh-flag-inventory.sh once"},
+		{"flag inventory reconcile in the toolchain step", "          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "step for the provider candidate must run only when"},
+		{"flag inventory reconcile behind false", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "          false && ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "run ./scripts/ci/upstream-refresh-flag-inventory.sh once"},
 		{"toolchain refresh runs twice", "          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "          ./scripts/update-upstream-pins.sh --apply --toolchain-only\n          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "--apply --toolchain-only once"},
 		{"provider updater runs apply and check in one call", "update-provider-pins.sh --apply | tee provider.log\n          WORKCELL_GITHUB_API_TOKEN_FILE=\"${token_file}\" ./scripts/update-provider-pins.sh --check\n", "update-provider-pins.sh --apply --check | tee provider.log\n", "each updater --apply and --check once"},
 		{"provider step is skipped", "if: steps.existing_pr.outputs.provider == ''", "if: false", "must run only when"},
@@ -1778,6 +1785,9 @@ func TestValidateUpstreamRefreshWorkflowRejectsEvasions(t *testing.T) {
 			"          ./scripts/ci/upstream-refresh-candidate.sh "+kind+" \"${RUNNER_TEMP}/upstream-refresh-candidate\"",
 			"build the provider and toolchain candidates once each", metadatautil.ValidateUpstreamRefreshWorkflow)
 	}
+	RequireRejectsAllEvasions(t, upstreamRefreshWorkflowFixture,
+		"          ./scripts/ci/upstream-refresh-flag-inventory.sh",
+		"run ./scripts/ci/upstream-refresh-flag-inventory.sh once", metadatautil.ValidateUpstreamRefreshWorkflow)
 }
 
 func TestValidateHostedControlsWorkflowRequiresMainRef(t *testing.T) {

@@ -226,6 +226,21 @@ The `provider` candidate contains only these changes:
 The `toolchain` candidate contains the base images, the Debian snapshot, the Go and Rust toolchains, and the CI and release tools.
 Both candidates can change `runtime/container/Dockerfile`, but they do not change the same lines.
 
+The `provider` candidate can also change the CLI option inventory of each certified provider: `tests/fixtures/flags/<id>.txt`, the `[flags]` lists in `adapters/<id>/adapter.toml`, and `internal/providerpolicy/adapters_gen.go`.
+The scope guard does not allow these changes, so such a candidate does not auto-merge.
+When a certified provider pin moves, the `provider` step of `.github/workflows/upstream-refresh.yml` builds the runtime image and reads the CLI help in it with `--network none`.
+Then it runs `workcell-citools flag-inventory reconcile` (`internal/metadatautil/flag_reconcile.go`):
+
+- It adds each new option that the manifest does not classify to `deny`. It never adds an option to `allow`.
+- It removes each option that left the help from `allow`, and writes the fixture and the policy data again.
+- It fails and writes no file if the policy accepts a new denied option (`internal/metadatautil/flag_reconcile.go`).
+- It also fails if the policy refuses an option that it accepted before.
+- It also fails for a new command or a help layout that the parser cannot read.
+- It also fails for more than 50 new options or an option name longer than 64 bytes.
+
+`scripts/ci/upstream-refresh-publish.sh` lists each new or removed option and its class in the PR body and the audit comment.
+A person can move a denied option to `allow` in a later PR.
+
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |
 | `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read` | Builds the candidates and updates the tracking issue. |

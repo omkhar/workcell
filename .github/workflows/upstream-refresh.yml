@@ -22,7 +22,9 @@ jobs:
     name: Refresh pinned upstreams
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
-    timeout-minutes: 20
+    # The provider refresh builds the runtime image to read the help of each
+    # new CLI, as container smoke does.
+    timeout-minutes: 45
     outputs:
       candidate: ${{ steps.candidate.outputs.dir != '' }}
       failed: ${{ steps.candidate.outputs.failed }}
@@ -91,6 +93,7 @@ jobs:
           WORKCELL_GITHUB_API_TOKEN_FILE="${token_file}" ./scripts/update-provider-pins.sh --apply | tee "${RUNNER_TEMP}/upstream-refresh-provider-apply.log"
           WORKCELL_GITHUB_API_TOKEN_FILE="${token_file}" ./scripts/update-provider-pins.sh --check
           ./scripts/check-pinned-inputs.sh
+          ./scripts/ci/upstream-refresh-flag-inventory.sh
           ./scripts/ci/upstream-refresh-candidate.sh provider "${RUNNER_TEMP}/upstream-refresh-candidate"
 
       - id: toolchain_refresh

@@ -1109,6 +1109,7 @@ func validateUpstreamRefreshJobs(workflowText string) error {
 	skipUnlessNoPR := func(kind string) string { return "steps.existing_pr.outputs." + kind + " == ''" }
 	const candidateDir = "${RUNNER_TEMP}/upstream-refresh-candidate"
 	count := map[string]int{}
+	reconcileOutOfOrder := false
 	for _, step := range refresh.Steps {
 		// The same parser anchors the updaters and each candidate builder,
 		// so a comment or an unrun branch cannot stand in for the invocation.
@@ -1127,12 +1128,23 @@ func validateUpstreamRefreshJobs(workflowText string) error {
 			return nil
 		}
 		builders := ShellInvocations(step.Run, "./scripts/ci/upstream-refresh-candidate.sh")
+		// The flag inventory reconcile edits the tree that the provider
+		// candidate captures, so it runs in that step, before the builder.
+		reconciles := ShellInvocations(step.Run, "./scripts/ci/upstream-refresh-flag-inventory.sh")
 		if err := errors.Join(
 			counted("provider", ShellInvocations(step.Run, "WORKCELL_GITHUB_API_TOKEN_FILE=${token_file} ./scripts/update-provider-pins.sh"), []string{"--apply"}, []string{"--check"}),
 			counted("provider", builders, []string{"provider", candidateDir}),
 			counted("toolchain", builders, []string{"toolchain", candidateDir}),
+			counted("provider", reconciles, []string{}),
 		); err != nil {
 			return err
+		}
+		for _, reconcile := range reconciles {
+			if !slices.ContainsFunc(builders, func(b Invocation) bool {
+				return slices.Equal(b.Args, []string{"provider", candidateDir}) && b.Position > reconcile.Position
+			}) {
+				reconcileOutOfOrder = true
+			}
 		}
 		for _, command := range []string{"./scripts/update-upstream-pins.sh", "WORKCELL_GITHUB_API_TOKEN_FILE=${token_file} ./scripts/update-upstream-pins.sh"} {
 			runs := ShellInvocations(step.Run, command)
@@ -1149,9 +1161,10 @@ func validateUpstreamRefreshJobs(workflowText string) error {
 	if count["toolchain --apply --toolchain-only"] != 1 {
 		return fmt.Errorf("%s refresh job must run ./scripts/update-upstream-pins.sh --apply --toolchain-only once", path)
 	}
-	for _, key := range []string{"provider --apply", "provider --check", "toolchain --check --toolchain-only", "provider provider " + candidateDir, "toolchain toolchain " + candidateDir} {
-		if count[key] != 1 {
-			return fmt.Errorf("%s refresh job must run each updater --apply and --check once and build the provider and toolchain candidates once each", path)
+	// "provider " is the flag inventory reconcile, which takes no argument.
+	for _, key := range []string{"provider --apply", "provider --check", "toolchain --check --toolchain-only", "provider provider " + candidateDir, "toolchain toolchain " + candidateDir, "provider "} {
+		if count[key] != 1 || reconcileOutOfOrder {
+			return fmt.Errorf("%s refresh job must run each updater --apply and --check once, run ./scripts/ci/upstream-refresh-flag-inventory.sh once with no argument before the provider candidate builder, and build the provider and toolchain candidates once each", path)
 		}
 	}
 	if err := validateUpstreamRefreshReportJob(path, document.Jobs["report"]); err != nil {
