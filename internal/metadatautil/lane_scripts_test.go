@@ -243,6 +243,9 @@ func TestLaneScriptsReadsTheRootAndShadowingFunctions(t *testing.T) {
 		{"array in a subshell before an arithmetic test", laneRoot + "\n( a=(/) b=1 )\nX=0\nif [[ \"${X}\" -eq 1 ]]; then echo; fi\n" + gate, "", "wired"},
 		// A rerun from the root's scripts directory is the lane where the lane stands there.
 		{"rerun of the script of $0's name under the root", laneRoot + "\n" + rerunRooted + "f \"$@\"\n" + gate, "", "wired"},
+		// rerunning reads at most laneRerunLimit execs in functions; past it an exec ends the shell and nothing after the call runs.
+		{"rerun after 63 other execs in functions", laneRoot + "\n" + numberedLines(63, "g%d() {\n  exec /bin/bash -p \"$0\" \"$@\"\n}\n") + rerunRooted + "f \"$@\"\n" + gate, "", "wired"},
+		{"rerun after 64 other execs in functions", laneRoot + "\n" + numberedLines(64, "g%d() {\n  exec /bin/bash -p \"$0\" \"$@\"\n}\n") + rerunRooted + "f \"$@\"\n" + gate, "", "unwired"},
 		{"rerun of the script of $0's name under the root spelled by a quoted root", laneRoot + "\n" + strings.Replace(rerunRooted, `s="${ROOT_DIR}`, `s='${ROOT_DIR}'"`, 1) + "f \"$@\"\n" + gate, "", "unwired"},
 		// The canonical rerun reads as one.
 		{"canonical rerun of $0", entry + laneEntryRoot + "\nsource \"${ROOT_DIR}/scripts/lib/l.sh\"\nworkcell_require_modern_privileged_bash \"$@\"\n" + gate, canonicalReruns[0], "wired"},
@@ -993,6 +996,9 @@ func TestLaneScriptsReadsCaseBranches(t *testing.T) {
 		{name: "a pattern list opened by (", steps: gated("case $E in (a) exit 0;; esac", event), want: "wired"},
 		{name: "a later literal pattern list", steps: gated("case $E in y) :;; x | z) exit 0;; esac", event), want: "wired"},
 		{name: "a pipeline in an earlier branch", steps: gated("case \"$E\" in\n  a)\n    ls * | cat\n    ;;\n  b)\n    exit 0\n    ;;\nesac", event), want: "wired"},
+		// laneCaseNamed follows the cases on at most laneBodyNameLimit names in a body; past it a case is not followed.
+		{name: "a case on the 64th name", steps: gated(numberedLines(63, "case $E%d in a) exit 0;; esac\n")+"case $E in a | b) exit 0;; esac", event+numberedLines(63, "          E%d: ${{ github.event_name }}\n")), want: "wired"},
+		{name: "a case on the 65th name", steps: gated(numberedLines(64, "case $E%d in a) exit 0;; esac\n")+"case $E in a | b) exit 0;; esac", event+numberedLines(64, "          E%d: ${{ github.event_name }}\n")), want: ended},
 		{name: "a literal env value", steps: gated("case $E in a | b) exit 0;; esac", "        env:\n          E: a\n"), want: ended},
 		{name: "an env value from another env", steps: gated("case $E in a | b) exit 0;; esac", "        env:\n          E: ${{ env.X }}\n"), want: ended},
 		{name: "an env value with more after the github context", steps: gated("case $E in a | b) exit 0;; esac", "        env:\n          E: ${{ github.event_name }}${{ env.X }}\n"), want: ended},
@@ -1283,6 +1289,9 @@ func TestLaneScriptsReadsCaseBranches(t *testing.T) {
 		row{name: "a step that unzips into the scripts directory", steps: step("unzip -d scripts a.zip\n./scripts/gate.sh", ""), want: "unwired"},
 		row{name: "a step that writes a file in the runner's directory", steps: step("echo x > \"${RUNNER_TEMP}/x\"\n./scripts/gate.sh", ""), want: "wired"},
 		row{name: "a step that writes a set-once file in the runner's directory", steps: step("f=\"${RUNNER_TEMP}/x\"\necho x > \"${f}\"\n./scripts/gate.sh", ""), want: "wired"},
+		// setOnce reads at most laneBodyNameLimit names in a body; past it a write's target is one this reader cannot spell.
+		row{name: "a step that writes its 64th set-once file", steps: step(numberedLines(64, "f%dz=\"${RUNNER_TEMP}/x\"\necho x > \"${f%dz}\"\n")+"./scripts/gate.sh", ""), want: "wired"},
+		row{name: "a step that writes its 65th set-once file", steps: step(numberedLines(65, "f%dz=\"${RUNNER_TEMP}/x\"\necho x > \"${f%dz}\"\n")+"./scripts/gate.sh", ""), want: "unwired"},
 		row{name: "a step that writes a variable it sets twice", steps: step("f=\"${RUNNER_TEMP}/x\"\nf=scripts/gate.sh\necho x > \"${f}\"\n./scripts/gate.sh", ""), want: "unwired"},
 		row{name: "a step that writes GITHUB_OUTPUT where its env names a lane script", steps: step("echo x >> \"$GITHUB_OUTPUT\"\n./scripts/gate.sh", "        env:\n          GITHUB_OUTPUT: scripts/gate.sh\n"), want: "unwired"},
 		row{name: "a step that writes GITHUB_OUTPUT", steps: step("echo x=y >> \"$GITHUB_OUTPUT\"\n./scripts/gate.sh", ""), want: "wired"},
