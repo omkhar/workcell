@@ -138,11 +138,14 @@ start and again when it reloads its settings, and sets only variables that are
 not already set. The agent can write those files.
 
 So Node loads `gemini-env-guard.mjs` before Gemini, and the guard keeps any
-variable that is not set at start from being set. It also keeps each variable
-that the wrapper pins to an empty value empty. Gemini sets `GEMINI_CLI_WORKTREE_HANDLED` and
-`NODE_DEBUG` itself, so the wrapper starts them empty and the guard lets them
-change. Gemini deletes `GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the
-wrapper unsets it, and the guard keeps a file from setting it.
+variable that is not set at start from being set through `process.env`. It also
+keeps each variable that the wrapper pins to an empty value empty. Node's
+`process.loadEnvFile` writes through the same check, and a worker thread cannot
+share the environment. `scripts/container-smoke.sh` plants a name through each
+of these. Gemini sets `GEMINI_CLI_WORKTREE_HANDLED` and `NODE_DEBUG` itself, so
+the wrapper starts them empty and the guard lets them change. Gemini deletes
+`GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the wrapper unsets it, and the
+guard keeps a file from setting it.
 
 The wrapper sets each Gemini auth variable from the root-owned auth env mount,
 or to an empty value. The guard keeps that value. Gemini
