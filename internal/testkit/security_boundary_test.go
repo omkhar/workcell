@@ -1056,11 +1056,12 @@ done
 	const file = "# auth\nexport GEMINI_API_KEY = \"key-\\u0041 # kept\" # comment\n" +
 		"GOOGLE_CLOUD_PROJECT='proj #1'\nVERTEX_AI_LOCATION=us-east1 # comment\nOTHER_KEY=x\n"
 	cases := []struct {
-		name, file string
-		mount      bool
-		wantCode   int
-		want       map[string]string
+		name, file        string
+		mount, noManifest bool
+		wantCode          int
+		want              map[string]string
 	}{
+		{name: "no manifest", noManifest: true, wantCode: 0},
 		{name: "no mount", wantCode: 0},
 		{name: "mount", mount: true, file: file, wantCode: 0, want: map[string]string{
 			"GEMINI_API_KEY": "key-A # kept", "GOOGLE_CLOUD_PROJECT": "proj #1", "VERTEX_AI_LOCATION": "us-east1",
@@ -1082,6 +1083,9 @@ done
 			}
 			if err := os.WriteFile(manifest, []byte(body), 0o600); err != nil {
 				t.Fatal(err)
+			}
+			if tc.noManifest {
+				manifest = ""
 			}
 			code, output := runBashProbe(t, probe, map[string]string{
 				"HOME_SCRIPT":                 filepath.Join(repoRoot(t), "runtime", "container", "home-control-plane.sh"),

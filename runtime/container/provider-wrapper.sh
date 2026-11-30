@@ -699,7 +699,7 @@ case "${AGENT_NAME}" in
     sanitize_gemini_sandbox_env
     pin_gemini_auth_env
     workcell_provider_policy_check gemini "$@"
-    workcell_verify_control_plane_path /usr/local/libexec/workcell/gemini-env-guard.mjs
+    workcell_verify_control_plane_path "/usr/local/libexec/workcell/gemini-env-guard.mjs"
     # Gemini CLI self-relaunch conflicts with Workcell's protected exec boundary.
     GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false exec /usr/local/libexec/workcell/real/node \
       --import /usr/local/libexec/workcell/gemini-env-guard.mjs \

@@ -791,6 +791,7 @@ func ControlPlaneParityRows(manifestPath string) ([]string, error) {
 		{label: "claude-managed-settings", runtimePath: "/etc/claude-code/managed-settings.json"},
 		{label: "codex-requirements", runtimePath: "/etc/codex/requirements.toml"},
 		{label: "gemini-system-settings", runtimePath: "/etc/gemini-cli/settings.json"},
+		{label: "gemini-env-guard", runtimePath: "/usr/local/libexec/workcell/gemini-env-guard.mjs"},
 		{label: "development-wrapper", runtimePath: "/usr/local/libexec/workcell/development-wrapper.sh"},
 		{label: "detached-stdin-wrapper", runtimePath: "/usr/local/libexec/workcell/detached-stdin-wrapper.sh"},
 		{label: "sudo-wrapper", runtimePath: "/usr/local/libexec/workcell/sudo-wrapper.sh"},
