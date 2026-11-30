@@ -195,6 +195,41 @@ if [[ "${kind}" == toolchain ]]; then
   awk '/^diff --git /{header=1; next} header && /^\+\+\+ b\//{print substr($0, 7); next} /^@@/{header=0; next} !header && /^[-+]/{print}' "${work}/pin-diff" >"${work}/pins"
   [[ -s "${work}/pins" ]] || die "the toolchain candidate changes no pin line"
 fi
+# A provider PR lists each CLI option that its flag fixtures add or drop, with
+# the class that the staged manifest gives a new one. Only option lines are read.
+: >"${work}/flags"
+if [[ "${kind}" == provider ]]; then
+  git diff --cached --no-renames --no-color --no-ext-diff -U0 -- tests/fixtures/flags/ >"${work}/flag-diff" || die "git diff of the flag fixtures failed"
+  awk '
+    /^diff --git / { id = ""; next }
+    /^\+\+\+ b\/tests\/fixtures\/flags\/[a-z][a-z0-9-]*\.txt$/ { id = substr($0, 28); sub(/\.txt$/, "", id); next }
+    /^(\+\+\+|---) / { next }
+    id != "" && length($0) <= 65 && /^[-+](-[A-Za-z0-9][A-Za-z0-9]?|--[A-Za-z0-9][A-Za-z0-9-]*)$/ && n++ < 400 { print id, substr($0, 1, 1), substr($0, 2) }
+  ' "${work}/flag-diff" >"${work}/flag-changes"
+  while read -r id sign flag; do
+    class="gone from the help"
+    if [[ "${sign}" == + ]]; then
+      git show ":adapters/${id}/adapter.toml" >"${work}/manifest" || die "cannot read the staged ${id} manifest"
+      class="$(awk -v flag="${flag}" '
+        /^\[/ { table = $0; list = ""; next }
+        table == "[flags]" && /^(allow|deny) = \[$/ { list = $1; next }
+        list != "" && /^\]$/ { list = ""; next }
+        list != "" { for (i = 1; i <= NF; i++) { word = $i; gsub(/[",]/, "", word); if (word == flag) { print "new, " list; exit } } }
+      ' "${work}/manifest")"
+    fi
+    echo "- \`${flag}\` (${id}): ${class:-new, not in the manifest}" >>"${work}/flags"
+  done <"${work}/flag-changes"
+fi
+flags_section=""
+if [[ -s "${work}/flags" ]]; then
+  flags_section="## CLI options
+
+The refresh denies each new option that the manifest did not classify. A person can allow one later in its \`adapters/<id>/adapter.toml\`.
+
+$(cat "${work}/flags")
+
+"
+fi
 pins_section=""
 if [[ -s "${work}/pins" ]]; then
   pins_section="## Pins
@@ -285,7 +320,7 @@ cat >"${body_file}" <<EOF
 - candidate: ${kind}
 - scope guard: ${scope_result}
 ${rederive_line}
-${pins_section}## Diffstat
+${pins_section}${flags_section}## Diffstat
 
 \`\`\`
 $(cat "${work}/diffstat")
@@ -329,6 +364,10 @@ cooloff_hours="$(awk -F= '/^cooloff_hours[[:space:]]*=/ {gsub(/[[:space:]]/, "",
   if [[ "${kind}" == provider ]]; then
     echo "- versions:"
     grep -E '^\+ARG (CLAUDE|CODEX|COPILOT|GEMINI)_[A-Z0-9_]*VERSION=' "${patch}" | sed -e 's/^+ARG /  - /' || true
+    if [[ -s "${work}/flags" ]]; then
+      echo "- CLI options:"
+      sed -e 's/^/  /' "${work}/flags"
+    fi
   else
     echo "- pins, each old line then its new line:"
     echo

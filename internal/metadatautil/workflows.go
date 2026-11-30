@@ -82,8 +82,9 @@ type workflowStep struct {
 
 // decodeWorkflow decodes a workflow into the closed workflowDocument, so an
 // unmodelled key is an error rather than a field no validator reads. Only the
-// rederive step of a rederive job may set a step timeout-minutes, and the
-// upstream refresh validator pins its value.
+// rederive step of a rederive job and the provider_refresh step of a refresh
+// job may set a step timeout-minutes, and the upstream refresh validator pins
+// each value.
 func decodeWorkflow(content []byte) (workflowDocument, error) {
 	var document workflowDocument
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
@@ -93,8 +94,8 @@ func decodeWorkflow(content []byte) (workflowDocument, error) {
 	}
 	for name, job := range document.Jobs {
 		for _, step := range job.Steps {
-			if step.Timeout.Kind != 0 && (name != "rederive" || step.ID != "rederive") {
-				return document, fmt.Errorf("job %s sets a step timeout-minutes, which only the rederive step may set", name)
+			if step.Timeout.Kind != 0 && name+" "+step.ID != "rederive rederive" && name+" "+step.ID != "refresh provider_refresh" {
+				return document, fmt.Errorf("job %s sets a step timeout-minutes, which only the rederive step may set (and provider_refresh in refresh)", name)
 			}
 		}
 	}
@@ -934,6 +935,10 @@ WORKCELL_GITHUB_API_TOKEN_FILE="${token_file}" ./scripts/ci/upstream-refresh-red
 	// GitHub may report as cancelled.
 	upstreamRefreshRederiveJobTimeout  = "20"
 	upstreamRefreshRederiveStepTimeout = "15"
+	// The provider step builds the runtime image. It times out before its
+	// job, so a hung build fails only the provider kind.
+	upstreamRefreshJobTimeout          = "50"
+	upstreamRefreshProviderStepTimeout = "30"
 	// publish runs when the rederive job failed, so a rederive failure holds
 	// only the toolchain candidate. It needs a refresh and a scope guard that
 	// succeeded, and it does not run in a cancelled run.
@@ -1109,6 +1114,10 @@ func validateUpstreamRefreshJobs(workflowText string) error {
 	skipUnlessNoPR := func(kind string) string { return "steps.existing_pr.outputs." + kind + " == ''" }
 	const candidateDir = "${RUNNER_TEMP}/upstream-refresh-candidate"
 	count := map[string]int{}
+	reconcileOutOfOrder := false
+	if refresh.Timeout.Kind != yaml.ScalarNode || refresh.Timeout.Value != upstreamRefreshJobTimeout {
+		return fmt.Errorf("%s refresh job must set timeout-minutes: %s", path, upstreamRefreshJobTimeout)
+	}
 	for _, step := range refresh.Steps {
 		// The same parser anchors the updaters and each candidate builder,
 		// so a comment or an unrun branch cannot stand in for the invocation.
@@ -1127,12 +1136,28 @@ func validateUpstreamRefreshJobs(workflowText string) error {
 			return nil
 		}
 		builders := ShellInvocations(step.Run, "./scripts/ci/upstream-refresh-candidate.sh")
+		// The flag inventory reconcile reads the new pins and edits the tree
+		// that the provider candidate captures, so it runs in that step,
+		// after the --apply and before the builder.
+		reconciles := ShellInvocations(step.Run, "./scripts/ci/upstream-refresh-flag-inventory.sh")
+		updaters := ShellInvocations(step.Run, "WORKCELL_GITHUB_API_TOKEN_FILE=${token_file} ./scripts/update-provider-pins.sh")
 		if err := errors.Join(
-			counted("provider", ShellInvocations(step.Run, "WORKCELL_GITHUB_API_TOKEN_FILE=${token_file} ./scripts/update-provider-pins.sh"), []string{"--apply"}, []string{"--check"}),
+			counted("provider", updaters, []string{"--apply"}, []string{"--check"}),
 			counted("provider", builders, []string{"provider", candidateDir}),
 			counted("toolchain", builders, []string{"toolchain", candidateDir}),
+			counted("provider", reconciles, []string{}),
 		); err != nil {
 			return err
+		}
+		if len(reconciles) > 0 && (step.Timeout.Kind != yaml.ScalarNode || step.Timeout.Value != upstreamRefreshProviderStepTimeout) {
+			return fmt.Errorf("%s provider_refresh step must set timeout-minutes: %s, below the job's %s", path, upstreamRefreshProviderStepTimeout, upstreamRefreshJobTimeout)
+		}
+		for _, r := range reconciles {
+			reconcileOutOfOrder = reconcileOutOfOrder ||
+				!slices.ContainsFunc(updaters, func(u Invocation) bool { return slices.Equal(u.Args, []string{"--apply"}) && u.Position < r.Position }) ||
+				!slices.ContainsFunc(builders, func(b Invocation) bool {
+					return slices.Equal(b.Args, []string{"provider", candidateDir}) && b.Position > r.Position
+				})
 		}
 		for _, command := range []string{"./scripts/update-upstream-pins.sh", "WORKCELL_GITHUB_API_TOKEN_FILE=${token_file} ./scripts/update-upstream-pins.sh"} {
 			runs := ShellInvocations(step.Run, command)
@@ -1149,9 +1174,10 @@ func validateUpstreamRefreshJobs(workflowText string) error {
 	if count["toolchain --apply --toolchain-only"] != 1 {
 		return fmt.Errorf("%s refresh job must run ./scripts/update-upstream-pins.sh --apply --toolchain-only once", path)
 	}
-	for _, key := range []string{"provider --apply", "provider --check", "toolchain --check --toolchain-only", "provider provider " + candidateDir, "toolchain toolchain " + candidateDir} {
-		if count[key] != 1 {
-			return fmt.Errorf("%s refresh job must run each updater --apply and --check once and build the provider and toolchain candidates once each", path)
+	// "provider " is the flag inventory reconcile, which takes no argument.
+	for _, key := range []string{"provider --apply", "provider --check", "toolchain --check --toolchain-only", "provider provider " + candidateDir, "toolchain toolchain " + candidateDir, "provider "} {
+		if count[key] != 1 || reconcileOutOfOrder {
+			return fmt.Errorf("%s refresh job must run each updater --apply and --check once, run ./scripts/ci/upstream-refresh-flag-inventory.sh once with no argument after the provider --apply and before the provider candidate builder, and build the provider and toolchain candidates once each", path)
 		}
 	}
 	if err := validateUpstreamRefreshReportJob(path, document.Jobs["report"]); err != nil {

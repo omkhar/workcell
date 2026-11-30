@@ -6,7 +6,6 @@ package metadatautil
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -167,9 +166,9 @@ func RenderFlagFixtureFromHelp(root, id string, helpPaths []string) ([]byte, err
 	}
 	var help strings.Builder
 	for _, path := range helpPaths {
-		data, err := os.ReadFile(path)
+		data, err := rootio.ReadFileNoFollow(path, "CLI help output", flagHelpMaxBytes)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		help.Write(data)
 		help.WriteByte('\n')

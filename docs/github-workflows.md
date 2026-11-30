@@ -227,6 +227,22 @@ The `provider` candidate contains only these changes:
 The `toolchain` candidate contains the base images, the Debian snapshot, the Go and Rust toolchains, and the CI and release tools.
 Both candidates can change `runtime/container/Dockerfile`, but they do not change the same lines.
 
+The `provider` candidate can also change the CLI option inventory of each certified provider: `tests/fixtures/flags/<id>.txt`, the `[flags]` lists in `adapters/<id>/adapter.toml`, and `internal/providerpolicy/adapters_gen.go`.
+The scope guard does not allow these changes, so such a candidate does not auto-merge.
+When a certified provider pin moves, the `provider` step of `.github/workflows/upstream-refresh.yml` builds the runtime image and reads the CLI help in it with `--network none`.
+Then it runs `workcell-citools flag-inventory reconcile` (`internal/metadatautil/flag_reconcile.go`):
+
+- It adds each new option that the manifest does not classify to `deny`. It never adds an option to `allow`.
+- It removes each option that left the help from `allow`, and writes the fixture and the policy data again.
+- It writes no file if the policy accepts a new denied option or refuses an option that it accepted before (`internal/metadatautil/flag_reconcile.go`).
+- It also writes no file for a new command, a help layout it cannot read, over 50 new options, or a name over 64 bytes.
+- If a write or the final inventory check fails, the step fails, and the provider candidate is not published (`.github/workflows/upstream-refresh.yml`).
+
+The reconcile sees only the options that the help lists.
+It misses each option that the help hides or that a command below a listed subcommand or in `other_commands` takes.
+No person classifies such an option, and the certified policy passes it to the CLI (`internal/providerpolicy/manifestdeny.go`).
+`scripts/ci/upstream-refresh-publish.sh` lists each new or removed option and its class in the PR body and the audit comment.
+
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |
 | `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read` | Builds the candidates and updates the tracking issue. |

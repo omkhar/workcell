@@ -4,8 +4,10 @@
 package metadatautil
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -49,6 +51,115 @@ func TestParseBundleEnv(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("ParseBundleEnv() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestParseBundleEnvFailsClosed shows that each use of process.env that no
+// rule reads, or that hands out the whole of it, is a dynamic entry.
+func TestParseBundleEnvFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ src, want string }{
+		{`x = globalThis.process.env;`, "dynamic = globalThis.process.env ;"},
+		{`const e = process.env;`, "dynamic = process.env ;"},
+		{`const {env: e2} = process;`, "dynamic {env} = process"},
+		{`const { argv, env } = process3;`, "dynamic {env} = process"},
+		{`x = process["env"];`, `dynamic = process["env"] ;`},
+		{`x = process?.["env"].BRACKETED_ENV;`, "name BRACKETED_ENV"},
+		{`Reflect.get(process.env, key);`, "dynamic ( process.env ,"},
+		{`Reflect.get(process.env, "REFLECTED");`, "name REFLECTED"},
+		{`Object.getOwnPropertyNames(process.env);`, "dynamic Object.getOwnPropertyNames(process.env)"},
+		{`Object.entries(process.env);`, "dynamic Object.entries(process.env)"},
+		{`x = {...process.env};`, "dynamic ... process.env }"},
+		{`Object.assign({}, process.env);`, "dynamic , process.env )"},
+		{`run(process.env);`, "dynamic ( process.env )"},
+		{`x = process /* a */ . /* b */ env // c` + "\n" + `  .COMMENTED;`, "name COMMENTED"},
+		{`x = process.env /* a */ ;`, "dynamic = process.env ;"},
+		{`x = process.env[` + strings.Repeat("k", 130) + `];`, "dynamic process.env[...]"},
+		{`x = process.env[key`, "dynamic process.env[...]"},
+		{`x = node_process.env.NODE_PROCESS_NAME;`, "name NODE_PROCESS_NAME"},
+		{`x = PROCESS.env?.UPPER_PROCESS_NAME;`, "name UPPER_PROCESS_NAME"},
+		{`x = node_process.env;`, "dynamic = node_process.env ;"},
+		{`x = PROCESS.env.MixedCase;`, "name MixedCase"},
+		{`x = process.env?.OPTIONAL_NAME;`, "name OPTIONAL_NAME"},
+		{`x = process?.env?.["OPTIONAL_BRACKET"];`, "name OPTIONAL_BRACKET"},
+		{`x = process.env?.[key2];`, "dynamic key"},
+		{`const { KEPT, ...rest } = process.env;`, "dynamic {...} = process.env"},
+		{`x = process.env[UNASSIGNED_KEY];`, "dynamic UNASSIGNED_KEY"},
+		{`const LOWER_KEY = "lowercase"; x = process.env[LOWER_KEY];`, "dynamic LOWER_KEY"},
+		{`if ("PACKED"in process.env) {}`, "name PACKED"},
+		{`x = process.env ?? {};`, "dynamic = process.env ?"},
+	} {
+		var got []string
+		for _, entry := range ParseBundleEnv(tc.src) {
+			got = append(got, entry.Kind+" "+entry.Key)
+		}
+		if !slices.Contains(got, tc.want) {
+			t.Errorf("ParseBundleEnv(%q) = %q, want it to hold %q", tc.src, got, tc.want)
+		}
+	}
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `const { env } = other;`} {
+		if got := ParseBundleEnv(src); len(got) != 0 {
+			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
+		}
+	}
+}
+
+// TestReadBundleEnvFixture reads a small bundle shaped like Gemini's, with
+// the forms that the real bundle reads LOG_STREAM, LOG_TOKENS and
+// __MINIMATCH_TESTING_PLATFORM__ through.
+func TestReadBundleEnvFixture(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join("..", "..", "tests", "fixtures", "env", "bundle")
+	entries, err := ReadBundleEnv(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		got = append(got, entry.Kind+" "+entry.Key)
+	}
+	want := []string{
+		"name GEMINI_SANDBOX", "name GEMINI_WORKER_DEBUG", "name HTTPS_PROXY", "name LOG_STREAM",
+		"name LOG_TOKENS", "name LRU_CACHE_IGNORE_AC_WARNING", "name NO_PROXY", "name SEATBELT_PROFILE",
+		"name __MINIMATCH_TESTING_PLATFORM__", "name https_proxy",
+		"family OTEL_EXPORTER_OTLP_*_HEADERS",
+		"dynamic ... process.env ,", "dynamic = process.env ;", "dynamic Object.keys(process.env)", "dynamic {env} = process",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("ReadBundleEnv() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// The bundle is 3 JavaScript files of under 2 KiB.
+	if _, err := readBundleEnv(dir, 2048, 2); err == nil || !strings.Contains(err.Error(), "more than 2") {
+		t.Fatalf("readBundleEnv() past the file limit = %v, want an error", err)
+	}
+	if _, err := readBundleEnv(dir, 512, 3); err == nil || !strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("readBundleEnv() past the byte limit = %v, want an error", err)
+	}
+}
+
+// TestParseBundleEnvWorkGrowsLinearly counts the bytes the parser reads, so
+// that a key resolved through an assignment does not rescan the bundle.
+func TestParseBundleEnvWorkGrowsLinearly(t *testing.T) {
+	t.Parallel()
+
+	work := func(n int) int {
+		var src strings.Builder
+		for i := range n {
+			fmt.Fprintf(&src, "const KEY_%d = \"NAME_%d\"; process.env[KEY_%d]; var pad%d = 1;\n", i, i, i, i)
+		}
+		entries, read := parseBundleEnv(src.String())
+		for _, want := range []string{"NAME_0", fmt.Sprintf("NAME_%d", n-1)} {
+			if !slices.Contains(entries, EnvInventoryEntry{Kind: "name", Key: want, Class: envClassUnclassified}) {
+				t.Fatalf("parseBundleEnv() with %d keys misses %s", n, want)
+			}
+		}
+		return read
+	}
+	small, large := work(200), work(2000)
+	if large > 12*small {
+		t.Fatalf("parseBundleEnv() read %d bytes for 200 keys and %d for 2000, want linear growth", small, large)
 	}
 }
 

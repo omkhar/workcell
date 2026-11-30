@@ -47,8 +47,9 @@ func (s Session) allowsBreakglass() bool {
 type Adapter struct {
 	// Tier is the manifest tier: certified or uncertified.
 	Tier string
-	// Allow, Deny and OtherCommands are the [flags] lists of an uncertified
-	// adapter.
+	// Allow and OtherCommands are the [flags] lists of an uncertified
+	// adapter. Deny is the [flags] deny list of every adapter: a certified
+	// policy refuses each entry too, after its own reviewed checks.
 	Allow, Deny, OtherCommands []string
 }
 
@@ -86,15 +87,16 @@ func ValidateCommand(expected string, argv []string, s Session, adapters map[str
 // Check runs the provider policy of id over the provider arguments args. The
 // provider wrapper calls it after it fixes the launch target.
 func Check(id string, args []string, s Session, adapters map[string]Adapter) error {
+	deny := adapters[id].Deny
 	switch id {
 	case "codex":
-		return Codex(args, s)
+		return codex(args, s, deny)
 	case "claude":
-		return Claude(args, s)
+		return claude(args, s, deny)
 	case "gemini":
-		return Gemini(args, s)
+		return gemini(args, s, deny)
 	case "copilot":
-		return Copilot(args, s)
+		return copilot(args, s, deny)
 	}
 	return ManifestArgs(id, args, adapters)
 }
@@ -125,8 +127,9 @@ func ManifestArgs(id string, args []string, adapters map[string]Adapter) error {
 	return nil
 }
 
-// Claude is the reviewed Claude Code argument policy.
-func Claude(args []string, s Session) error {
+// claude is the reviewed Claude Code argument policy. deny is the manifest
+// deny list of the adapter (see manifestDenied).
+func claude(args []string, s Session, deny []string) error {
 	if s.allowsBreakglass() {
 		return nil
 	}
@@ -164,10 +167,20 @@ func Claude(args []string, s Session) error {
 		case name == "--discard-unpushed", name == "--force-remove-worktree", name == "--trust-workspace":
 			// These delete unpushed work or skip the workspace trust prompt.
 			return refuse("Workcell blocked unsafe Claude override: " + name)
+		default:
+			// commander compares option names exactly.
+			if shown, ok := manifestDenied(deny, arg, exactName, ClaudeBooleanShorts); ok {
+				return refuse("Workcell blocked unsafe Claude override: " + shown)
+			}
 		}
 	}
 	return nil
 }
+
+// ClaudeBooleanShorts are the allowed short options of the pinned Claude CLI
+// that take no value, so commander reads the next letter of a bundled group
+// as one more option. -d, -n, -r and -w take a value or an optional value.
+const ClaudeBooleanShorts = "chpv"
 
 var claudeUnsafeOptions = []string{
 	"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir",
@@ -177,8 +190,9 @@ var claudeUnsafeOptions = []string{
 	"--append-subagent-system-prompt-file", "--agents", "--permission-prompt-tool",
 }
 
-// Gemini is the reviewed Gemini CLI argument policy.
-func Gemini(args []string, s Session) error {
+// gemini is the reviewed Gemini CLI argument policy. deny is the manifest
+// deny list of the adapter (see manifestDenied).
+func gemini(args []string, s Session, deny []string) error {
 	if s.allowsBreakglass() {
 		return nil
 	}
@@ -202,10 +216,10 @@ func Gemini(args []string, s Session) error {
 		// leading -- so each spelling reaches the same key.
 		key := lower
 		if strings.HasPrefix(lower, "--") {
-			key = "--" + strings.ReplaceAll(lower[2:], "-", "")
+			key = geminiKey(lower)
 		}
 		switch {
-		case geminiUnsafeKey(key):
+		case geminiUnsafeKey(key), geminiUnsafeKey(geminiDotName(key)):
 			return refuse("Workcell blocked unsafe Gemini override: " + arg)
 		case len(key) >= 2 && key[0] == '-' && key[1] != '-':
 			// yargs-parser 21 reads each letter of a group as an option,
@@ -224,12 +238,51 @@ func Gemini(args []string, s Session) error {
 			}
 		case key == "--approvalmode":
 			expectApprovalMode = true
-		case strings.HasPrefix(key, "--approvalmode="):
+		case strings.HasPrefix(key, "--approvalmode="), strings.HasPrefix(key, "--approvalmode."):
 			return refuse(autonomy)
+		case strings.HasPrefix(arg, "--"):
+			// Compare the yargs key, so each spelling of a denied option
+			// meets it. yargs also reads --no-NAME as NAME set to false, for
+			// every option, so the negation of a denied option is refused too.
+			_, denied := manifestDenied(deny, arg, geminiDenyKey, "")
+			if negated, ok := strings.CutPrefix(lower, "--no-"); ok && !denied {
+				_, denied = manifestDenied(deny, "--"+negated, geminiDenyKey, "")
+			}
+			if denied {
+				return refuse("Workcell blocked unsafe Gemini override: " + arg)
+			}
+		}
+		if yargsShortGroupDenied(deny, arg) {
+			return refuse("Workcell blocked unsafe Gemini override: " + arg)
 		}
 	}
 	return nil
 }
+
+// geminiKey folds a long option to the key that yargs sets: ASCII lowercase,
+// with no - or _ after the leading -- (camel-case expansion drops both).
+func geminiKey(option string) string {
+	lower := asciiLower(option)
+	return "--" + strings.NewReplacer("-", "", "_", "").Replace(strings.TrimPrefix(lower, "--"))
+}
+
+// geminiDotName drops the part of the name of a folded key from its first dot.
+// yargs reads --NAME.SUB as the key NAME (dot notation), so --yolo.x sets
+// yolo.
+func geminiDotName(key string) string {
+	name, value, attached := strings.Cut(key, "=")
+	if base, _, ok := strings.Cut(name, "."); ok {
+		name = base
+	}
+	if attached {
+		return name + "=" + value
+	}
+	return name
+}
+
+// geminiDenyKey is the fold that compares a long option with a manifest deny
+// entry: the yargs key without its dot-notation part.
+func geminiDenyKey(option string) string { return geminiDotName(geminiKey(option)) }
 
 func geminiUnsafeKey(key string) bool {
 	if !strings.HasPrefix(key, "--") {
@@ -261,8 +314,9 @@ func geminiUnsafeKey(key string) bool {
 	return false
 }
 
-// Copilot is the reviewed GitHub Copilot CLI argument policy.
-func Copilot(args []string, s Session) error {
+// copilot is the reviewed GitHub Copilot CLI argument policy. deny is the manifest
+// deny list of the adapter (see manifestDenied).
+func copilot(args []string, s Session, deny []string) error {
 	if s.allowsBreakglass() {
 		return nil
 	}
@@ -312,6 +366,10 @@ func Copilot(args []string, s Session) error {
 			return refuse(unsafe + arg[:2])
 		case len(arg) > 2 && arg[0] == '-' && arg[1] != '-':
 			return refuse("Workcell blocked bundled Copilot short options: " + arg)
+		}
+		// The policy compares long option names in lowercase, as above.
+		if shown, ok := manifestDenied(deny, arg, asciiLower, ""); ok {
+			return refuse(unsafe + shown)
 		}
 	}
 	return nil

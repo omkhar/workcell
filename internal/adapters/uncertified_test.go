@@ -53,7 +53,7 @@ func runRuntimePolicy(t *testing.T, manifests []Manifest, kind string, args ...s
 	for _, m := range manifests {
 		switch m.Tier {
 		case "certified":
-			data[m.ID] = providerpolicy.Adapter{Tier: m.Tier}
+			data[m.ID] = providerpolicy.Adapter{Tier: m.Tier, Deny: m.Flags.Deny}
 		case "uncertified":
 			data[m.ID] = providerpolicy.Adapter{Tier: m.Tier, Allow: m.Flags.Allow, Deny: m.Flags.Deny, OtherCommands: m.Flags.OtherCommands}
 		}
@@ -144,7 +144,7 @@ func TestRejectManifestArgsFailsClosed(t *testing.T) {
 
 // TestRenderProviderPolicyUncertifiedTables parses the rendered provider
 // policy data and pins the tier and [flags] lists of an uncertified manifest,
-// and the tier alone for a certified one.
+// and the tier and the deny list alone for a certified one.
 func TestRenderProviderPolicyUncertifiedTables(t *testing.T) {
 	rendered, err := RenderProviderPolicyGo(loadUncertifiedFixture(t))
 	if err != nil {
@@ -152,7 +152,7 @@ func TestRenderProviderPolicyUncertifiedTables(t *testing.T) {
 	}
 	got := parseProviderPolicyAdapters(t, rendered)
 	want := map[string]map[string][]string{
-		"codex": {"Tier": {"certified"}},
+		"codex": {"Tier": {"certified"}, "Deny": providerpolicy.Adapters["codex"].Deny},
 		"zz-fixture": {
 			"Tier":          {"uncertified"},
 			"Allow":         {"-h", "--help", "-m", "--model"},

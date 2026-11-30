@@ -66,7 +66,6 @@ internal/metadatautil/coverage.go	os.Open	9d6d698a	CI tooling over the checked-o
 internal/metadatautil/doclanguage_check.go	filepath.Glob	92e7d640	CI tooling over the checked-out repository tree; no operator-controlled path
 internal/metadatautil/doclanguage_check.go	os.Open	d525c4f5	CI tooling over the checked-out repository tree; no operator-controlled path
 internal/metadatautil/doclanguage_check.go	os.ReadFile	941f92bd	CI tooling over the checked-out repository tree; no operator-controlled path
-internal/metadatautil/flag_inventory.go	os.ReadFile	0fd159ec	CI tooling over the checked-out repository tree; no operator-controlled path
 internal/metadatautil/generated_artifacts_check.go	filepath.Glob	e3814d63	CI tooling over the checked-out repository tree; no operator-controlled path
 internal/metadatautil/generated_artifacts_check.go	os.ReadFile	25222d9f,85ef6697,658758bc,ab23a1ca	CI tooling over the checked-out repository tree; no operator-controlled path
 internal/metadatautil/generated_artifacts_check.go	os.RemoveAll	030421dd	CI tooling over the checked-out repository tree; no operator-controlled path

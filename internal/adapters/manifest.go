@@ -172,6 +172,12 @@ func readManifestFile(rootFD int, dir string) ([]byte, error) {
 	return io.ReadAll(file)
 }
 
+// ParseManifest parses and validates the content of one adapter.toml, as
+// LoadManifests does for each file it reads. path names the file in errors.
+func ParseManifest(path string, content []byte) (Manifest, error) {
+	return parseManifest(path, content)
+}
+
 // parseManifest parses one adapter.toml with the strict TOML subset parser.
 // It rejects unknown tables, unknown keys, and values of the wrong type.
 func parseManifest(path string, content []byte) (Manifest, error) {
