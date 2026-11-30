@@ -337,30 +337,51 @@ type laneCaller struct {
 // command given as EveryShellCommand reads it, with a NUL word before its
 // arguments. Each command of the body that spells one, past its assignments
 // and redirections, gives its own words; each command no such command
-// accounts for gives an unread call.
+// accounts for gives an unread call. Each call is given once, however many
+// commands spell it, since every reader of the calls asks only whether one
+// exists.
 func laneCallers(body string, commands [][]string, gating laneGating, fails bool) []laneCaller {
 	scanned, _, _ := laneScan(body)
+	words, spelled := make([][]word, len(scanned)), map[string][]int{} // each command's words past its assignments and redirections, and the commands with each words
+	for at, each := range scanned {
+		words[at] = laneUnredirectedWords(each.args)
+		words[at] = words[at][assignmentPrefix(texts(words[at])):]
+		key := laneWordsKey(texts(words[at]))
+		spelled[key] = append(spelled[key], at)
+	}
+	counts := map[string]int{}
+	for _, command := range commands {
+		counts[laneWordsKey(command)]++
+	}
 	var calls []laneCaller
 	for _, command := range commands {
-		count, matched := 0, 0
-		for _, each := range commands {
-			if slices.Equal(each, command) {
-				count++
-			}
+		count, first := counts[laneWordsKey(command)]
+		if !first {
+			continue // read at its first copy
 		}
+		delete(counts, laneWordsKey(command))
 		start := slices.Index(command, "\x00")
-		for at, each := range scanned {
-			words := laneUnredirectedWords(each.args)
-			if words = words[assignmentPrefix(texts(words)):]; slices.Equal(texts(words), slices.Delete(slices.Clone(command), start, start+1)) {
-				calls = append(calls, laneCaller{args: words[start:], read: true, runs: gating.certain[at], gated: fails && gating.gates[at]})
-				matched++
-			}
+		matched := spelled[laneWordsKey(slices.Delete(slices.Clone(command), start, start+1))]
+		for _, at := range matched {
+			calls = append(calls, laneCaller{args: words[at][start:], read: true, runs: gating.certain[at], gated: fails && gating.gates[at]})
 		}
-		for ; matched < count; matched++ {
+		if len(matched) < count {
 			calls = append(calls, laneCaller{})
 		}
 	}
 	return calls
+}
+
+// laneWordsKey joins words into a string that no other list of words joins
+// to, each word after its length.
+func laneWordsKey(words []string) string {
+	var key strings.Builder
+	for _, word := range words {
+		key.WriteString(strconv.Itoa(len(word)))
+		key.WriteByte(':')
+		key.WriteString(word)
+	}
+	return key.String()
 }
 
 // laneSite is where a body runs: a step, with the env names a case may read

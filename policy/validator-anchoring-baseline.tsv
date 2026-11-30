@@ -322,7 +322,6 @@ internal/metadatautil	laneArithmeticOperand	52af8613	the pattern splits one arit
 internal/metadatautil	laneNesting.read	09920859,8dd89c45,94d6eeca,9fb62694,aec07487,b12bb300,c33d0193,cba5a32b	fails closed: a closer that does not match the innermost opener marks the nesting lost, so no write counts for a later read
 internal/metadatautil	laneNumberWrite	41ecb704,44ade9bb,5a6df017,b8ed9651,f79fcb20	fails closed: a write it cannot match as a number leaves the variable out of the numbers arithmetic may read
 internal/metadatautil	laneOperatorReason	15af6a92,b70a76ff	fails closed: an @X} operator outside a fixed inert list, wherever the text holds one, makes the lane unreadable
-internal/metadatautil	laneReading.bares	42f32b49	the check compares a variable name with the prefixes of the names an unset may remove, both from words the reader parsed; it reads no text a lane holds
 internal/metadatautil	laneReading.unsetsListed	b8633007,f2203794	the check reads a value the reader parsed from a write for the names a listing expands; it parses one value, not free text
 internal/metadatautil	laneSubscripts	df9e7966	the pattern reads the subscript of one unset operand that a closed reader returns; it parses a word, not free text
 internal/metadatautil	laneUnredirectedWords	10a0c9f5	the check reads one command word as the line spells it for a redirection operator; it parses words, not free text
