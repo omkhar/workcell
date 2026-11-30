@@ -153,7 +153,9 @@ proxy variables stay with the egress controls.
 It pins the OAuth callback host and port and the Cloud Workstations redirect
 host of Gemini's sign-ins. It pins the Bazel test variables, which make Gemini
 trust executables under the working directory. It pins `DEV`, which connects
-the terminal UI to React DevTools.
+the terminal UI to React DevTools. It pins `CLOUD_SHELL` and
+`EDITOR_IN_CLOUD_SHELL`, which turn on compute ADC sign-in, and the metadata
+server variables that ADC reads.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

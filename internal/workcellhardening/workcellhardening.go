@@ -2114,9 +2114,101 @@ var geminiTrustEnvKnobs = []string{
 	`export BAZEL_TEST=""`,
 	`export RUNFILES_DIR=""`,
 	`export DEV=""`,
+	`export CLOUD_SHELL=""`,
+	`export EDITOR_IN_CLOUD_SHELL=""`,
+	`export GCE_METADATA_HOST=""`,
+	`export GCE_METADATA_IP=""`,
+	`export METADATA_SERVER_DETECTION=""`,
 }
 
-// providerLauncherAuthorityChecks returns the ninety-seven provider-launcher-authority
+// geminiOtelEnvPins lists the OpenTelemetry variables that the Gemini bundle
+// reads. The provider wrapper exports each as an empty value in one
+// `for env_name in ...; do export "${env_name}="` loop. Each name must sit on a
+// line of that loop's word list, which holds only OTEL_ names and ends in a
+// line continuation or "; do", so a comment, an unset or another command that
+// names it does not count. A name holds only capitals, digits and "_", so it
+// goes into the check's regex as is.
+var geminiOtelEnvPins = []string{
+	"OTEL_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT",
+	"OTEL_BLRP_EXPORT_TIMEOUT",
+	"OTEL_BLRP_MAX_EXPORT_BATCH_SIZE",
+	"OTEL_BLRP_MAX_QUEUE_SIZE",
+	"OTEL_BLRP_SCHEDULE_DELAY",
+	"OTEL_BSP_EXPORT_TIMEOUT",
+	"OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
+	"OTEL_BSP_MAX_QUEUE_SIZE",
+	"OTEL_BSP_SCHEDULE_DELAY",
+	"OTEL_CONFIG_FILE",
+	"OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_EXPORTER_OTLP_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_HEADERS",
+	"OTEL_EXPORTER_OTLP_INSECURE",
+	"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_LOGS_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_LOGS_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_LOGS_HEADERS",
+	"OTEL_EXPORTER_OTLP_LOGS_INSECURE",
+	"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_METRICS_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_METRICS_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION",
+	"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+	"OTEL_EXPORTER_OTLP_METRICS_INSECURE",
+	"OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE",
+	"OTEL_EXPORTER_OTLP_METRICS_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+	"OTEL_EXPORTER_OTLP_TRACES_INSECURE",
+	"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT",
+	"OTEL_EXPORTER_PROMETHEUS_HOST",
+	"OTEL_EXPORTER_PROMETHEUS_PORT",
+	"OTEL_EXPORTER_ZIPKIN_ENDPOINT",
+	"OTEL_LINK_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT",
+	"OTEL_LOGS_EXPORTER",
+	"OTEL_LOG_LEVEL",
+	"OTEL_METRICS_EXEMPLAR_FILTER",
+	"OTEL_METRICS_EXPORTER",
+	"OTEL_METRIC_EXPORT_INTERVAL",
+	"OTEL_METRIC_EXPORT_TIMEOUT",
+	"OTEL_NODE_EXPERIMENTAL_SDK_METRICS",
+	"OTEL_NODE_RESOURCE_DETECTORS",
+	"OTEL_PROPAGATORS",
+	"OTEL_RESOURCE_ATTRIBUTES",
+	"OTEL_SDK_DISABLED",
+	"OTEL_SERVICE_NAME",
+	"OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_SPAN_ATTRIBUTE_PER_EVENT_COUNT_LIMIT",
+	"OTEL_SPAN_ATTRIBUTE_PER_LINK_COUNT_LIMIT",
+	"OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT",
+	"OTEL_SPAN_EVENT_COUNT_LIMIT",
+	"OTEL_SPAN_LINK_COUNT_LIMIT",
+	"OTEL_TRACES_EXPORTER",
+	"OTEL_TRACES_SAMPLER",
+	"OTEL_TRACES_SAMPLER_ARG",
+}
+
+// providerLauncherAuthorityChecks returns the one hundred seventy-nine provider-launcher-authority
 // invariants in the same order as the former inline block in
 // scripts/verify-invariants.sh (the block between the Copilot / docker-run
 // group `go_verify_citools` call and the pinned-native-Claude-exec probe at the
@@ -2232,6 +2324,14 @@ func providerLauncherAuthorityChecks() []check {
 			targetFile: providerWrapperRelPath,
 		})
 	}
+	for _, name := range geminiOtelEnvPins {
+		cs = append(cs, check{
+			kind:       kindRegexPresent,
+			regex:      `^[ \t]+(?:OTEL_[A-Z0-9_]+[ \t]+)*` + name + `(?:[ \t]+OTEL_[A-Z0-9_]+)*(?: \\|; do)$`,
+			message:    "Expected provider wrapper to pin Gemini OpenTelemetry env knob in its export loop: " + name,
+			targetFile: providerWrapperRelPath,
+		})
+	}
 	cs = append(cs,
 		// Pinned native Claude exec line (trailing backslash preserved).
 		check{
@@ -2306,7 +2406,7 @@ func providerLauncherAuthorityChecks() []check {
 	return cs
 }
 
-// CheckProviderLauncherAuthority runs the ninety-seven provider-launcher-authority
+// CheckProviderLauncherAuthority runs the one hundred seventy-nine provider-launcher-authority
 // invariants against the repo rooted at rootDir, in the shell's original order.
 // It returns nil when every invariant holds (the shell's exit 0), or an error
 // whose message equals the shell's stderr for the first violated invariant (the

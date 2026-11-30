@@ -15,6 +15,8 @@ The GitHub Releases page contains old details that are not in this file.
 - `dependabot-follow-up.yml` uploads that table's patch for each Dependabot
   workflow bump with a read-only token, for the daily Dependabot check to push
   (`.github/workflows/dependabot-follow-up.yml`).
+- `dependabot-inputs.yml` commits that table to each Dependabot action bump
+  with the upstream-refresh App (`internal/metadatautil/dependabot_inputs_test.go`).
 - `--target apple-container` selects the preview-only
   `local_vm/apple-container/per-session-vm` target. On Apple Silicon macOS 27
   or later, `--dry-run` prints a reviewed plan and `--doctor` prints
@@ -226,7 +228,8 @@ The fixes are below.
   file (`runtime/container/provider-wrapper.sh`). It also pins the
   `GEMINI_PROMPT_*` section switches, the log file variables and the
   authentication and TLS variables that Gemini reads. The OAuth callback and
-  redirect host variables, the Bazel test variables and `DEV` are pinned too.
+  redirect host variables, the Bazel test variables, `DEV`, the Cloud Shell
+  variables and the metadata server variables are pinned too.
 
 ### Added
 
