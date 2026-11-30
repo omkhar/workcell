@@ -326,6 +326,13 @@ func TestGeminiPolicy(t *testing.T) {
 		{[]string{"--no-policy"}, unsafe + "--no-policy"},
 		{[]string{"--skip-trust"}, unsafe + "--skip-trust"},
 		{[]string{"--skipTrust=true"}, unsafe + "--skipTrust=true"},
+		// Options that the Gemini help hides.
+		{[]string{"--fake-responses", "f.json"}, unsafe + "--fake-responses"},
+		{[]string{"--fakeResponsesNonStrict=f.json"}, unsafe + "--fakeResponsesNonStrict=f.json"},
+		{[]string{"-d", "--record-responses=/tmp/r"}, unsafe + "--record-responses=/tmp/r"},
+		{[]string{"--record_responses", "r"}, unsafe + "--recordresponses"},
+		{[]string{"--isCommand"}, unsafe + "--isCommand"},
+		{[]string{"--is-command"}, unsafe + "--is-command"},
 		// yargs gives a -- after -r or -w, which take a value with no nargs,
 		// to that option and reads on. After --resume, -- ends the options.
 		{[]string{"-r", "--", "-y"}, unsafe + "-y"},

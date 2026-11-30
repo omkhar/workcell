@@ -2442,7 +2442,8 @@ func TestCheckCopilotDockerRunRealRepo(t *testing.T) {
 // providerLauncherAuthorityHappyProviderWrapper is a minimal but structurally
 // faithful runtime/container/provider-wrapper.sh: it contains every affirmative
 // provider-wrapper needle (the authority marker, the parent-verification pair,
-// all twelve Gemini sandbox knobs, the pinned Claude/Gemini exec lines with their
+// all twelve Gemini sandbox knobs and the Gemini trust knobs, the pinned
+// Claude/Gemini exec lines with their
 // trailing backslash, the Copilot token-handoff needles, and the staged-token
 // requirement) and NEITHER of the two negated needles (no caller-supplied
 // WORKCELL_COPILOT_TOKEN_FILE default, no WORKCELL_COPILOT_GITHUB_TOKEN:- env
@@ -2466,6 +2467,14 @@ unset SANDBOX_ENV
 unset SANDBOX_PORTS
 unset SANDBOX_SET_UID_GID
 unset SEATBELT_PROFILE
+unset GEMINI_CLI_TRUST_WORKSPACE
+unset GEMINI_CLI_TRUSTED_FOLDERS_PATH
+unset GEMINI_CLI_HOME
+unset GEMINI_CLI_SYSTEM_DEFAULTS_PATH
+unset GEMINI_CLI_INTEGRATION_TEST
+unset VITEST
+unset GEMINI_EXP
+for env_name in "${!GEMINI_CLI_IDE_@}"; do
 unset GH_CONFIG_DIR
 copilot_github_token="$(workcell_load_copilot_github_token)"
 token_file="$(head -n1 "${WORKCELL_RUNTIME_COPILOT_TOKEN_FILE_PATH}")"
@@ -2614,6 +2623,16 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 			wantErr:          "Expected provider wrapper to scrub Gemini sandbox env knob: unset SEATBELT_PROFILE",
 		},
 		{
+			// A Gemini trust scrub check: without the clear, the variable acts
+			// as --skip-trust.
+			name:             "provider wrapper missing gemini trust knob",
+			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, "unset GEMINI_CLI_TRUST_WORKSPACE", "unset OTHER_WORKSPACE", 1),
+			workcellLauncher: providerLauncherAuthorityHappyWorkcellLauncher,
+			launcherCommon:   providerLauncherAuthorityHappyLauncherCommon,
+			rustLib:          providerLauncherAuthorityHappyLib,
+			wantErr:          "Expected provider wrapper to scrub Gemini trust env knob: unset GEMINI_CLI_TRUST_WORKSPACE",
+		},
+		{
 			// Escaped-exec needle (pinned Claude line, trailing backslash): drop
 			// the trailing backslash so the fixed-string containment fails.
 			name:             "provider wrapper missing pinned claude exec",
@@ -2697,11 +2716,11 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 }
 
 // TestCheckProviderLauncherAuthorityCount asserts the check list contains
-// exactly thirty invariants, guarding against an accidentally truncated or
+// exactly thirty-eight invariants, guarding against an accidentally truncated or
 // duplicated migration of the shell block.
 func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 	got := len(providerLauncherAuthorityChecks())
-	const want = 30
+	const want = 38
 	if got != want {
 		t.Fatalf("providerLauncherAuthorityChecks() has %d checks, want %d", got, want)
 	}
@@ -2709,7 +2728,7 @@ func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 
 // TestCheckProviderLauncherAuthorityRealRepo asserts that the real
 // provider-wrapper.sh, workcell-launcher.rs, launcher_common.rs, and lib.rs in
-// this repository satisfy all thirty provider-launcher-authority invariants.
+// this repository satisfy all thirty-eight provider-launcher-authority invariants.
 // This is the key guard against a mis-transcribed needle, a mis-resolved
 // variable needle, or a wrong target file: if any Go pattern is not a byte-exact
 // substring of the actual file (or the wrong file), this test fails with the

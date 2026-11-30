@@ -207,10 +207,16 @@ The fixes are below.
 - The Gemini policy now refuses `--skip-trust`, as Claude refuses
   `--trust-workspace` (`internal/providerpolicy/providerpolicy.go`,
   `adapters/gemini/adapter.toml`). Workcell already trusts
-  `/workspace`, and the option would trust any other folder for the session.
-  The policy also refuses `--no-policy` and the other negated unsafe list
-  options, which yargs reads as the path `false`
+  `/workspace`, and in `breakglass` the option would skip Gemini's own
+  folder-trust flow. The policy also refuses `--no-policy` and the other
+  negated unsafe list options, which yargs reads as the path `false`
   (`internal/providerpolicy/providerpolicy.go`).
+- The Gemini policy now refuses the options that the Gemini help hides:
+  `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
+  `--is-command` (`internal/providerpolicy/providerpolicy.go`).
+- The provider wrapper now clears `GEMINI_CLI_TRUST_WORKSPACE`, which acts as
+  `--skip-trust`, and the other Gemini variables that turn folder trust off or
+  move its files (`runtime/container/provider-wrapper.sh`).
 
 ### Added
 

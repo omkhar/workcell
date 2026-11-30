@@ -251,7 +251,11 @@ func geminiUnsafeKey(key string) bool {
 		"--skiptrust",
 		// yargs reads --no-policy as the array [false], which the CLI reads
 		// as the path "false".
-		"--nopolicy", "--noadminpolicy", "--noallowedtools", "--noincludedirectories":
+		"--nopolicy", "--noadminpolicy", "--noallowedtools", "--noincludedirectories",
+		// Hidden test and internal options: --fake-responses scripts the model
+		// replies, --record-responses writes a file, --isCommand skips the
+		// sandbox and auth setup.
+		"--fakeresponses", "--fakeresponsesnonstrict", "--recordresponses", "--iscommand":
 		return true
 	}
 	return false

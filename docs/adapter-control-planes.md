@@ -117,8 +117,21 @@ boundary and does not cover non-Bash Claude tools.
 Workcell seeds Gemini's trusted-folders state for `/workspace` on the managed
 path so masked ephemeral sessions do not force a restart-based trust prompt.
 `breakglass` restores Gemini's own folder-trust flow. The managed policy refuses
-`--skip-trust`, which would trust any other folder for the session
-(`internal/providerpolicy/providerpolicy.go`).
+`--skip-trust`, which would skip that flow
+(`internal/providerpolicy/providerpolicy.go`). The provider wrapper clears the
+environment variables that do the same or move the files that Workcell seeds
+(`runtime/container/provider-wrapper.sh`):
+
+- `GEMINI_CLI_TRUST_WORKSPACE`, which acts as `--skip-trust`
+- `GEMINI_CLI_INTEGRATION_TEST` and `VITEST`, which turn folder trust off
+- `GEMINI_CLI_IDE_*`, through which an IDE connection reports its own trust
+- `GEMINI_CLI_TRUSTED_FOLDERS_PATH`, `GEMINI_CLI_HOME` and
+  `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, which move the trust and settings files
+- `GEMINI_EXP`, whose file can turn off the server-side admin controls
+
+The managed policy also refuses the options that the Gemini help hides:
+`--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
+`--is-command` (`internal/providerpolicy/providerpolicy.go`).
 
 ### Provider trust and permissions
 

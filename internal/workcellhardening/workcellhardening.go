@@ -2039,7 +2039,22 @@ var geminiSandboxEnvKnobs = []string{
 	"unset SEATBELT_PROFILE",
 }
 
-// providerLauncherAuthorityChecks returns the thirty provider-launcher-authority
+// geminiTrustEnvKnobs lists the Gemini env variables that widen folder trust,
+// move the seeded settings or trust files, or turn off the admin controls
+// experiment, which the provider wrapper must also scrub. Each is a fixed
+// string matched by grep -Fq, as each sandbox knob is.
+var geminiTrustEnvKnobs = []string{
+	"unset GEMINI_CLI_TRUST_WORKSPACE",
+	"unset GEMINI_CLI_TRUSTED_FOLDERS_PATH",
+	"unset GEMINI_CLI_HOME",
+	"unset GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+	"unset GEMINI_CLI_INTEGRATION_TEST",
+	"unset VITEST",
+	"unset GEMINI_EXP",
+	`for env_name in "${!GEMINI_CLI_IDE_@}"; do`,
+}
+
+// providerLauncherAuthorityChecks returns the thirty-eight provider-launcher-authority
 // invariants in the same order as the former inline block in
 // scripts/verify-invariants.sh (the block between the Copilot / docker-run
 // group `go_verify_citools` call and the pinned-native-Claude-exec probe at the
@@ -2147,6 +2162,14 @@ func providerLauncherAuthorityChecks() []check {
 			targetFile: providerWrapperRelPath,
 		})
 	}
+	for _, knob := range geminiTrustEnvKnobs {
+		cs = append(cs, check{
+			kind:       kindPresent,
+			pattern:    knob,
+			message:    "Expected provider wrapper to scrub Gemini trust env knob: " + knob,
+			targetFile: providerWrapperRelPath,
+		})
+	}
 	cs = append(cs,
 		// Pinned native Claude exec line (trailing backslash preserved).
 		check{
@@ -2221,7 +2244,7 @@ func providerLauncherAuthorityChecks() []check {
 	return cs
 }
 
-// CheckProviderLauncherAuthority runs the thirty provider-launcher-authority
+// CheckProviderLauncherAuthority runs the thirty-eight provider-launcher-authority
 // invariants against the repo rooted at rootDir, in the shell's original order.
 // It returns nil when every invariant holds (the shell's exit 0), or an error
 // whose message equals the shell's stderr for the first violated invariant (the

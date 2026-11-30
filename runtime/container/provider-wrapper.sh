@@ -302,6 +302,8 @@ codex_app_server_sandbox_args() {
 }
 
 sanitize_gemini_sandbox_env() {
+  local env_name=""
+
   unset GEMINI_SANDBOX
   unset GEMINI_SANDBOX_IMAGE
   unset GEMINI_SANDBOX_IMAGE_DEFAULT
@@ -314,6 +316,21 @@ sanitize_gemini_sandbox_env() {
   unset SANDBOX_PORTS
   unset SANDBOX_SET_UID_GID
   unset SEATBELT_PROFILE
+  # Each of these widens Gemini folder trust or moves the settings or trust
+  # files that Workcell seeds: GEMINI_CLI_TRUST_WORKSPACE=true acts as
+  # --skip-trust, and the test variables turn folder trust off.
+  unset GEMINI_CLI_TRUST_WORKSPACE
+  unset GEMINI_CLI_TRUSTED_FOLDERS_PATH
+  unset GEMINI_CLI_HOME
+  unset GEMINI_CLI_SYSTEM_DEFAULTS_PATH
+  unset GEMINI_CLI_INTEGRATION_TEST
+  unset VITEST
+  # A GEMINI_EXP file can turn off the server-side admin controls experiment.
+  unset GEMINI_EXP
+  # An IDE companion connection reports its own workspace trust.
+  for env_name in "${!GEMINI_CLI_IDE_@}"; do
+    unset "${env_name}"
+  done
 }
 
 gemini_provider_script_path() {

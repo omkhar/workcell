@@ -886,3 +886,22 @@ printf '%s|%s|%s\n' "${CODEX_CA_CERTIFICATE-unset}" "${SSL_CERT_FILE-unset}" "${
 		t.Fatalf("probe = %d %q, want every CA variable cleared", code, output)
 	}
 }
+
+// TestProviderWrapperClearsGeminiTrustEnv proves that the provider wrapper
+// clears each Gemini env variable that skips folder trust, turns it off or
+// moves the seeded settings and trust files, and keeps the others.
+func TestProviderWrapperClearsGeminiTrustEnv(t *testing.T) {
+	t.Parallel()
+	probe := `set -euo pipefail
+eval "$(sed -n '/^sanitize_gemini_sandbox_env() {$/,/^}$/p' "${PROBE_SCRIPT}")"
+export GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_TRUSTED_FOLDERS_PATH=/workspace/t.json GEMINI_CLI_HOME=/workspace
+export GEMINI_CLI_SYSTEM_DEFAULTS_PATH=/workspace/d.json GEMINI_CLI_INTEGRATION_TEST=true VITEST=true GEMINI_EXP=/workspace/e.json
+export GEMINI_CLI_IDE_SERVER_PORT=1 GEMINI_CLI_IDE_WORKSPACE_PATH=/ GEMINI_API_KEY=kept
+sanitize_gemini_sandbox_env
+env | grep -E '^(GEMINI|VITEST)' | sort
+`
+	code, output := runBashProbe(t, probe, map[string]string{"PROBE_SCRIPT": filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh")})
+	if code != 0 || output != "GEMINI_API_KEY=kept\n" {
+		t.Fatalf("probe = %d %q, want only GEMINI_API_KEY left", code, output)
+	}
+}
