@@ -26,6 +26,28 @@ type hostedAuditRun struct {
 	Started    time.Time `json:"run_started_at"`
 }
 
+// hostedAuditRuns is the answer of the workflow runs API.
+type hostedAuditRuns struct {
+	Runs []hostedAuditRun `json:"workflow_runs"`
+}
+
+// botMergePins reads the ruleset IDs that bot_merge_rulesets pins, for bot
+// merge. The audit checks the table and each ruleset; a bad ID pins none.
+func botMergePins(policy map[string]any) map[string][]int64 {
+	pins := map[string][]int64{}
+	sets, _ := policy["bot_merge_rulesets"].(map[string]any)
+	for name, entry := range sets {
+		entry, _ := entry.(map[string]any)
+		ids, _ := entry["ids"].([]any)
+		for _, id := range ids {
+			if n, ok := id.(int); ok && n > 0 {
+				pins[name] = append(pins[name], int64(n))
+			}
+		}
+	}
+	return pins
+}
+
 // hostedAuditHold says why bot merge must not yet trust a pinned ruleset. The
 // latest completed audit run of main must be on main's head at sha, must have
 // passed, and must have started after the pinned ruleset last changed. A PR

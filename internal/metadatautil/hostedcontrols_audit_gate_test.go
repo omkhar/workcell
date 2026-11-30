@@ -4,9 +4,19 @@
 package metadatautil
 
 import (
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/omkhar/workcell/internal/tomlsubset"
 )
+
+func TestHostedBotMergePins(t *testing.T) {
+	policy, err := tomlsubset.Parse("[bot_merge_rulesets.x]\nids = [0, \"3\", 4, 5]\n[bot_merge_rulesets.y]\nid = 5\n", "p")
+	if got := fmt.Sprint(botMergePins(policy)); err != nil || got != "map[x:[4 5]]" {
+		t.Errorf("botMergePins() = %s, %v", got, err)
+	}
+}
 
 func TestHostedAuditHold(t *testing.T) {
 	sha, changed := "1111111111111111111111111111111111111111", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
