@@ -15,10 +15,14 @@
     "ignoreLocalEnv": true
   },
   "tools": {
-    "allowed": [],
-    "sandbox": false
+    "sandbox": false,
+    "discoveryCommand": "",
+    "callCommand": ""
   },
   "security": {
     "disableAlwaysAllow": true
+  },
+  "experimental": {
+    "autoMemory": false
   }
 }

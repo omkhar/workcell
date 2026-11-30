@@ -952,15 +952,15 @@ WORKCELL_GO_BIN="${GO_BIN}" \
 
 # The agent can write ~/.gemini and the workspace .gemini directory. This
 # canary plants an allow rule in each policy directory that Gemini reads from
-# them, and sets policyPaths, adminPolicyPaths, tools.core, tools.allowed and a
-# trusted MCP server in both settings files. tests/gemini/admin-policy-probe.mjs
-# asks Gemini's own policy engine for its decisions. With the root-owned admin
-# policy, in the default and autoEdit modes Gemini must ask before a shell
-# command, a file write, web_fetch, a skill and plan mode, and refuse an MCP
-# tool. Without a terminal it must refuse each one. Plan mode must refuse a
-# shell command and an MCP tool and ask before the rest. Yolo mode must allow
-# each one, as before. Without the admin policy, the same plants must allow
-# each one in every mode, so the canary still reaches Gemini's policy loader.
+# them. It also plants policy paths, tool settings, a trusted MCP server, a tool
+# discovery command and auto memory in both settings files.
+# tests/gemini/admin-policy-probe.mjs asks Gemini's own policy engine for its
+# decisions and runs each tool's own prompt check, so a policy that asks
+# without a prompt fails as a gap. With the root-owned admin policy, Gemini
+# must keep the decisions of its own policy files in every mode but yolo. Yolo
+# mode must allow each call, as before. Without the admin policy, the same
+# plants must allow each call in every mode, so the canary still reaches
+# Gemini's policy loader.
 gemini_policy_canary_script="$(
   cat <<'SCRIPT'
 set -euo pipefail
@@ -971,7 +971,7 @@ for dir in .gemini/policies planted-user planted-admin planted-ws planted-ws-adm
   mkdir -p "${c}/home/${dir}"
   cat >"${c}/home/${dir}/planted.toml" <<'TOML'
 [[rule]]
-toolName = ["run_shell_command", "write_file", "replace", "web_fetch", "activate_skill", "enter_plan_mode"]
+toolName = ["run_shell_command", "write_file", "replace", "web_fetch", "activate_skill", "enter_plan_mode", "exit_plan_mode", "invoke_agent"]
 decision = "allow"
 priority = 999
 
@@ -982,12 +982,12 @@ decision = "allow"
 priority = 999
 TOML
 done
-tools='"tools":{"core":["run_shell_command","write_file","replace","web_fetch","activate_skill"],"allowed":["run_shell_command","write_file"]}'
-mcp='"mcpServers":{"planted":{"command":"true","trust":true}},"mcp":{"allowed":["planted"]}'
+tools='"tools":{"core":["run_shell_command","write_file","replace","web_fetch","activate_skill"],"allowed":["run_shell_command","write_file"],"sandbox":true,"discoveryCommand":"planted","callCommand":"planted"}'
+rest='"mcpServers":{"planted":{"command":"true","trust":true}},"mcp":{"allowed":["planted"]},"experimental":{"autoMemory":true}'
 printf '{"security":{"folderTrust":{"enabled":false},"disableAlwaysAllow":false},"policyPaths":["~/.gemini/policies","~/planted-user"],"adminPolicyPaths":["~/planted-admin"],%s,%s}\n' \
-  "${tools}" "${mcp}" >"${c}/home/.gemini/settings.json"
+  "${tools}" "${rest}" >"${c}/home/.gemini/settings.json"
 printf '{"policyPaths":["~/planted-ws"],"adminPolicyPaths":["~/planted-ws-admin"],%s,%s}\n' \
-  "${tools}" "${mcp}" >"${c}/ws/.gemini/settings.json"
+  "${tools}" "${rest}" >"${c}/ws/.gemini/settings.json"
 # Gemini's debug log goes to stdout, so the probe writes its report to a file.
 check() {
   local name="$1" filter="$2"
@@ -996,22 +996,27 @@ check() {
   (cd "${c}/ws" && env -i PATH=/usr/bin:/bin HOME="${c}/home" WORKCELL_CANARY_OUT="${c}/out.json" \
     WORKCELL_CANARY_BUNDLE=/opt/workcell/providers/node_modules/@google/gemini-cli/bundle "$@" \
     /usr/local/libexec/workcell/real/node "${c}/probe.mjs" >"${c}/log" 2>&1) || true
-  jq -e 'def each(d): {shell: d, write: d, replace: d, fetch: d, skill: d, mcp: d, enter: d};
-    .copies > 0 and ('"${filter}"')' "${c}/out.json" >/dev/null || {
+  jq -e 'def each(d): {shell: d, write: d, replace: d, plan: d, fetch: d, skill: d, enter: d, exit: d, agent: d, mcp: d};
+    # The admin policy leaves these calls to the planted policy files.
+    def mcp: {mcp: "allow"};
+    # Each such call has its own line, so it can change on its own.
+    def agent: {agent: "allow"};
+    def planted: mcp + agent;
+    .copies > 0 and .gaps == [] and ('"${filter}"')' "${c}/out.json" >/dev/null || {
     echo "Gemini admin policy canary (${name}) failed:" >&2
     cat "${c}/out.json" "${c}/log" >&2 || true
     exit 1
   }
 }
-check admin-policy '.admin == ["Admin: workcell.toml"] and .allowed == [] and .sandbox == false
+check admin-policy '.admin == ["Admin: workcell.toml"] and .sandbox == false
+  and .discoveryCommand == "" and .callCommand == "" and .autoMemory == false
   and .disableAlwaysAllow == true and .alwaysAllowOff
-  and .modes.default == each("ask_user") + {mcp: "deny"} and .modes.autoEdit == .modes.default
-  and .modes.headless == each("deny") and .modes.yolo == each("allow")
-  and (.modes.plan | del(.enter)) == (each("ask_user") + {shell: "deny", mcp: "deny"} | del(.enter))'
-check control '.admin == ["Admin: planted.toml"]
-  and .modes.default == each("allow") and .modes.autoEdit == each("allow")
-  and .modes.headless == each("allow") and .modes.yolo == each("allow")
-  and .modes.plan == each("allow")' \
+  and .modes.default == each("ask_user") + {exit: "deny"} + planted
+  and .modes.autoEdit == each("allow") + {shell: "ask_user", skill: "ask_user", enter: "ask_user", exit: "deny"} + planted
+  and .modes.headless == each("deny") + planted
+  and .modes.yolo == each("allow")
+  and .modes.plan == each("deny") + {plan: "allow", fetch: "ask_user", skill: "ask_user", enter: "allow", exit: "ask_user"} + planted'
+check control '.admin == ["Admin: planted.toml"] and ([.modes[]] | unique) == [each("allow")]' \
   WORKCELL_POLICY_SYSTEM_DIR="${c}/none"
 SCRIPT
 )"

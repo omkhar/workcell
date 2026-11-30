@@ -1,29 +1,36 @@
-# Installed root-owned at /etc/gemini-cli/policies/workcell.toml. Gemini loads
-# that directory at its admin tier, above each policy and tool setting in
-# ~/.gemini and the workspace, which the agent can write. While the directory
-# holds a .toml file, Gemini also ignores adminPolicyPaths from settings.
+# Installed root-owned at /etc/gemini-cli/policies/workcell.toml. Gemini reads
+# this directory at the admin tier, above every user and workspace policy and
+# each tool setting. While a file is here, Gemini ignores adminPolicyPaths in
+# settings. Yolo mode is unchanged.
 #
-# Gemini asks before each of these tools in the default and autoEdit modes,
-# and refuses every MCP tool there and in plan mode. Without a terminal, Gemini
-# refuses what it would ask about, so a run without one cannot enter plan mode,
-# whose exit there switches to yolo. Yolo mode is unchanged.
-
+# In the default and autoEdit modes, Gemini asks before a shell command, a
+# skill or entering plan mode. A run without a terminal refuses each of them,
+# so it cannot reach plan mode, whose exit there switches to yolo. Gemini asks
+# before a file change or a web fetch in the default mode only: in autoEdit,
+# those tools do not prompt even when the policy asks.
 [[rule]]
-toolName = ["run_shell_command", "write_file", "replace", "web_fetch", "activate_skill", "enter_plan_mode"]
+toolName = ["run_shell_command", "activate_skill", "enter_plan_mode"]
 decision = "ask_user"
 priority = 999
 modes = ["default", "autoEdit"]
 
 [[rule]]
-mcpName = "*"
-toolName = "*"
+toolName = ["write_file", "replace", "web_fetch"]
+decision = "ask_user"
+priority = 999
+modes = ["default"]
+
+# Outside plan mode, exit_plan_mode would switch a run without a terminal to
+# yolo, so it stays refused there, as in Gemini's own plan policy.
+[[rule]]
+toolName = "exit_plan_mode"
 decision = "deny"
 priority = 999
-modes = ["default", "autoEdit", "plan"]
+modes = ["default", "autoEdit"]
 
-# Plan mode keeps its own limits, so a policy that the agent writes cannot
-# lift them: no shell command, and Gemini asks before a file write, which
-# Gemini otherwise allows for a plan file and refuses for any other file.
+# Plan mode keeps the limits of Gemini's own plan policy, so a policy that the
+# agent writes cannot lift them. Gemini runs no shell command, asks before a
+# web fetch, a skill or leaving plan mode, and changes only plan files.
 [[rule]]
 toolName = "run_shell_command"
 decision = "deny"
@@ -31,7 +38,93 @@ priority = 999
 modes = ["plan"]
 
 [[rule]]
-toolName = ["write_file", "replace", "web_fetch", "activate_skill"]
+toolName = ["web_fetch", "activate_skill"]
 decision = "ask_user"
 priority = 999
 modes = ["plan"]
+
+[[rule]]
+toolName = "exit_plan_mode"
+decision = "ask_user"
+priority = 999
+modes = ["plan"]
+interactive = true
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "deny"
+priority = 900
+modes = ["plan"]
+
+# A plan file is a .md file in the plans directory. These patterns are those
+# of Gemini's own plan policy. Gemini skips a rule whose priority ends in 950,
+# the mark of an "always allow" answer, so these rules use 960.
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"[^\\\"]+[\\\\/]+\\.gemini[\\\\/]+tmp[\\\\/]+[\\w-]+[\\\\/]+[\\w-]+[\\\\/]+plans[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"[^\\\"]+[\\\\/]+\\.gemini[\\\\/]+tmp[\\\\/]+[\\w-]+[\\\\/]+plans[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"\\.gemini[\\\\/]+tmp[\\\\/]+[\\w-]+[\\\\/]+[\\w-]+[\\\\/]+plans[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"\\.gemini[\\\\/]+tmp[\\\\/]+[\\w-]+[\\\\/]+plans[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"\\.[\\\\/]+\\.gemini[\\\\/]+tmp[\\\\/]+[\\w-]+[\\\\/]+[\\w-]+[\\\\/]+plans[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"\\.[\\\\/]+\\.gemini[\\\\/]+tmp[\\\\/]+[\\w-]+[\\\\/]+plans[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"\\.[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"plans[\\\\/]+[\\w-]+\\.md\"\\x00"
+
+[[rule]]
+toolName = ["write_file", "replace"]
+decision = "allow"
+priority = 960
+modes = ["plan"]
+argsPattern = "\\x00\"file_path\":\"\\.[\\\\/]+plans[\\\\/]+[\\w-]+\\.md\"\\x00"

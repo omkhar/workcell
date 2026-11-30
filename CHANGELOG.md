@@ -182,12 +182,11 @@ The GitHub Releases page contains old details that are not in this file.
   `pre_restore_snapshot_id`. It appends a `session_restore` audit record and
   signs the audit head again.
 - Gemini now reads a root-owned admin policy at
-  `/etc/gemini-cli/policies/workcell.toml`. In the default and autoEdit modes,
-  Gemini asks before a shell command, a file change, a web fetch, a skill or
-  plan mode. It does not run MCP tools there.
-  No policy file or setting that the agent writes can lift that, and Gemini
-  saves no "always allow" answer (`scripts/container-smoke.sh`). Yolo mode is
-  unchanged.
+  `/etc/gemini-cli/policies/workcell.toml`. A policy file or setting that the
+  agent writes can no longer lift Gemini's own prompts or plan-mode limits
+  outside yolo mode (`scripts/container-smoke.sh`). A run with no terminal can
+  no longer enter plan mode. Gemini saves no "always allow" answer and runs no
+  tool discovery command.
 
 ### Security hardening
 

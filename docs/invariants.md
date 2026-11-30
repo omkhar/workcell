@@ -302,7 +302,7 @@ workspace settings. They disable Gemini hooks and ignore the workspace `.env` fi
 
 The Gemini admin policy at `/etc/gemini-cli/policies/workcell.toml` outranks
 every user and workspace policy file and each tool setting. A workspace or
-`~/.gemini` file cannot lift its prompts.
+`~/.gemini` file cannot lift its prompts or its plan-mode limits.
 `scripts/container-smoke.sh` plants each of these and checks Gemini's own policy
 engine. [Gemini admin policy](adapter-control-planes.md#gemini-admin-policy)
 lists what the policy does not cover.
