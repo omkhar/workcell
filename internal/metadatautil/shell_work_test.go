@@ -4,6 +4,7 @@
 package metadatautil
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -90,5 +91,102 @@ func TestEveryShellCommandStaysWithinItsReadBound(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// helperShapes are scripts whose helpers ShellInvocations walks at each call:
+// helpers that each call the next twice, a helper of many calls called many
+// times, the same call written many times in a helper called many times, and
+// helpers that each hand the next their words twice.
+var helperShapes = map[string]func(n int) string{
+	"called twice at each level": func(n int) string {
+		var script strings.Builder
+		for level := 1; level <= n; level++ {
+			fmt.Fprintf(&script, "f%d() {\n  f%d a\n  f%d b\n}\n", level, level+1, level+1)
+		}
+		return script.String() + "f1 x\nrun-me\n"
+	},
+	"many calls called many times": func(n int) string {
+		var script strings.Builder
+		script.WriteString("f() {\n")
+		for call := range n {
+			fmt.Fprintf(&script, "  g%d\n", call)
+		}
+		return script.String() + "}\n" + strings.Repeat("f\n", n) + "run-me\n"
+	},
+	"one call written many times": func(n int) string {
+		return "g() {\n  true\n}\nf() {\n" + strings.Repeat("  g a\n", n) + "}\n" + strings.Repeat("f\n", n) + "run-me\n"
+	},
+	"words doubled at each level": func(n int) string {
+		var script strings.Builder
+		for level := 1; level <= n; level++ {
+			fmt.Fprintf(&script, "f%d() {\n  f%d \"$@\" \"$@\"\n}\n", level, level+1)
+		}
+		return script.String() + "f1 x\nrun-me\n"
+	},
+}
+
+// TestShellInvocationsWalksHelpersInLinearWork counts the work of the helper
+// walks at two sizes. A walk reads a helper two callers reach once, not once
+// per path, so helpers that call the next twice cost linear work in their
+// depth, which stays under helperPathBound here; and every walk is charged to
+// one budget linear in the script, so a helper of many calls called many
+// times costs linear work too. Words doubled at each level grow past any
+// linear count well before the budget's floor, and
+// TestShellInvocationsStaysWithinItsWalkBound bounds them instead.
+func TestShellInvocationsWalksHelpersInLinearWork(t *testing.T) {
+	for name, n := range map[string]int{"called twice at each level": 4, "many calls called many times": 1024, "one call written many times": 1024} {
+		t.Run(name, func(t *testing.T) {
+			RequireLinearShellWork(t, "ShellInvocations()", n, func(n int) func() {
+				script := helperShapes[name](n)
+				return func() { ShellInvocations(script, "run-me") }
+			})
+		})
+	}
+}
+
+// TestShellInvocationsStaysWithinItsWalkBound walks each helper shape at sizes
+// from a few levels to past every bound. The heap bytes must stay within a
+// bound linear in the script, written here rather than taken from the walk's
+// budget, so a budget that stops being linear fails too; a short script proves
+// its call, and a walk past the budget proves no call after it, the barrier
+// the reader stops at when it cannot finish a walk.
+func TestShellInvocationsStaysWithinItsWalkBound(t *testing.T) {
+	for name, shape := range helperShapes {
+		t.Run(name, func(t *testing.T) {
+			for n := 4; n <= 4096; n *= 4 {
+				script := shape(n)
+				var found []Invocation
+				work := measureShellWork(func() { found = ShellInvocations(script, "run-me") })
+				if bound := uint64(64 * (64*len(script) + 1<<20)); !raceEnabled && work.bytes > bound {
+					t.Fatalf("ShellInvocations() allocated %d bytes at %d, more than the linear bound of %d", work.bytes, n, bound)
+				}
+				if proved := len(found) == 1; n == 4 && !proved {
+					t.Fatalf("ShellInvocations() proved %d calls at %d, want the one call", len(found), n)
+				}
+			}
+			past := shape(4096)
+			if found := ShellInvocations(past, "run-me"); len(found) != 0 {
+				t.Fatalf("ShellInvocations() proved %v past its bounds, want no call", found)
+			}
+		})
+	}
+}
+
+// TestShellInvocationsWalkKeepsThePathBound reaches one helper twice in one
+// walk, first one call from the top and then two, where the helper starts a
+// chain of calls. A chain whose last call sits at helperPathBound from the
+// second reach is a barrier there, though the first reach cleared it one call
+// higher, so a helper cleared higher up must not clear it lower down; a chain
+// one call shorter stays inside the bound and proves the call after it.
+func TestShellInvocationsWalkKeepsThePathBound(t *testing.T) {
+	for links, want := range map[int]int{helperPathBound - 3: 1, helperPathBound - 2: 0} {
+		script := "f() {\n  k0\n  a\n}\na() {\n  k0\n}\n"
+		for link := range links {
+			script += fmt.Sprintf("k%d() {\n  k%d\n}\n", link, link+1)
+		}
+		if found := ShellInvocations(script+"f\nrun-me\n", "run-me"); len(found) != want {
+			t.Errorf("ShellInvocations() after a chain of %d calls proved %d calls, want %d", links, len(found), want)
+		}
 	}
 }

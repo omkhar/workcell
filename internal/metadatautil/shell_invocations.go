@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // heredoc is one body the shell has still to read: the delimiter word that
@@ -626,10 +628,11 @@ func functionBodies(text string) []functionPart {
 			split = append(split, piece{owner, text.String() + "\n", closes})
 		}
 		if header && !continues {
-			line = ""
+			var pieces strings.Builder // joined once, since a line may hold many commands
 			for _, each := range split {
-				line += each.text
+				pieces.WriteString(each.text)
 			}
+			line = pieces.String()
 		}
 		switch {
 		case mixed && defining && !continues:
@@ -733,15 +736,18 @@ func rewriteHeredocsEnding(script string) (string, string) {
 	var prefix string // the end of a quoted span the opening line starts with
 	var openQuote byte
 	var stack []byte
-	release := func() {
-		for i, each := range slices.Backward(opened) {
+	release := func() { // each operator in turn, from the line's start, so a line of many is copied once
+		at := 0
+		for i, each := range opened {
 			text := "<<<$_" // a body that never ends is not one the reader can spell
 			if i < len(bodies) {
 				text = bodies[i]
 			}
-			held = held[:each.start] + text + held[each.end:]
+			out.WriteString(held[at:each.start])
+			out.WriteString(text)
+			at = each.end
 		}
-		out.WriteString(held)
+		out.WriteString(held[at:])
 		opened, bodies = nil, nil
 	}
 	for line := range strings.Lines(script) {
@@ -1013,18 +1019,40 @@ func substitutionKeyword(script string, at int, before, keyword string) bool {
 		if before == "" || strings.ContainsRune("\n;&|()", rune(before[len(before)-1])) {
 			return true
 		}
-		fields := strings.Fields(before)
-		last := fields[len(fields)-1]
+		last, rest := lastField(before) // read back from the end, since before may hold the whole substitution
+		previous, _ := lastField(rest)
 		before = before[:len(before)-len(last)]
 		switch {
 		case slices.Contains([]string{"then", "do", "else", "elif", "{", "!", "time", "if", "while", "until", "coproc"}, last):
-		case len(fields) > 1 && last == "-p" && fields[len(fields)-2] == "time": // time -p
-		case len(fields) > 1 && fields[len(fields)-2] == "function": // function NAME, whose body may be any compound command
+		case last == "-p" && previous == "time": // time -p
+		case previous == "function": // function NAME, whose body may be any compound command
 			before = strings.TrimSuffix(strings.TrimRight(before, " \t"), "function")
 		default:
 			return false
 		}
 	}
+}
+
+// lastField returns the last of strings.Fields(text), or "", and the text
+// before it, reading back from the end of text only as far as the field.
+func lastField(text string) (field, before string) {
+	end := len(text)
+	for end > 0 {
+		last, size := utf8.DecodeLastRuneInString(text[:end])
+		if !unicode.IsSpace(last) {
+			break
+		}
+		end -= size
+	}
+	start := end
+	for start > 0 {
+		last, size := utf8.DecodeLastRuneInString(text[:start])
+		if unicode.IsSpace(last) {
+			break
+		}
+		start -= size
+	}
+	return text[start:end], text[:start]
 }
 
 // markQuotedNewline turns a quoted newline into quotedNewline, so a word stays on one line; commandWords turns it back, so a shell program keeps its lines.
@@ -1090,7 +1118,11 @@ func ShellInvocations(script, commandName string) []Invocation {
 	// and the words it hands them, so a barrier reached through a helper that
 	// is defined after its caller is still found when the caller is called.
 	helperCalls := map[string][]helperCall{}
-	graph := helperGraph{barrierFunctions, forwarders, helperCalls}
+	// left is what the walks of the helpers may still read: a call to a
+	// helper walks its callees again, so every walk is charged to one budget,
+	// shellReadLimit of the script, and past it each walk is a barrier.
+	left := shellReadLimit(script)
+	graph := helperGraph{barrierFunctions, forwarders, helperCalls, &left}
 	// prelude holds while only commands that cannot move ROOT_DIR have run
 	// (see preludeSafe). fixedRoot holds when the first command, in execution
 	// order, that names ROOT_DIR is the canonical assignment on a line of its
@@ -1864,7 +1896,15 @@ func forwards(names []string) bool {
 // s${x-}ource.
 func (g helperGraph) callsBarrier(names []string) bool {
 	callee, args, ok := helperCallWords(names)
-	return ok && g.reaches(callee, args, map[string]bool{})
+	return ok && g.reaches(callee, args, helperWalk{map[string]bool{}, map[string]int{}})
+}
+
+// helperWalk is one walk of the helper graph from a call: the keys on the
+// current path, and the keys already cleared with the depth each was cleared
+// at, so a helper that two callers reach is walked once, not once per path.
+type helperWalk struct {
+	visited map[string]bool
+	cleared map[string]int
 }
 
 // helperCall is one call a function body makes: the helper's name and the
@@ -1879,6 +1919,7 @@ type helperCall struct {
 type helperGraph struct {
 	barriers, forwarders map[string]bool
 	calls                map[string][]helperCall
+	left                 *int // the budget every walk is charged to
 }
 
 // helperCallWords splits a command into its command word and arguments after
@@ -1915,10 +1956,20 @@ func bodyWords(names []string) []string {
 // visited set is scoped to the current path and keyed by the callee and its
 // words, so a helper called twice with different words, or a recursion that
 // changes its words, is judged on each call and only an exact repeat is cut.
-func (g helperGraph) reaches(callee string, args []string, visited map[string]bool) bool {
+func (g helperGraph) reaches(callee string, args []string, walk helperWalk) bool {
 	// The path key holds the words too, so a recursive call that changes its
 	// words is followed, and only a call that repeats itself exactly is cut.
 	key := callee + "\x00" + strings.Join(args, "\x00")
+	visited := walk.visited
+	if !shellReadCharge(key, g.left) {
+		return true // a walk past the budget is a barrier
+	}
+	if depth, read := walk.cleared[key]; read && len(visited) <= depth {
+		// A call cleared at this depth or deeper reached no barrier, no repeat
+		// and no bound below it, and a path no deeper than that one cannot
+		// reach either: a repeat through this call would have been cut there.
+		return false
+	}
 	if visited[key] {
 		// A call that repeats itself exactly, as loop() { loop "$@"; } does,
 		// never returns in bash, so nothing after it is proved to run.
@@ -1951,10 +2002,11 @@ func (g helperGraph) reaches(callee string, args []string, visited map[string]bo
 				handed = append(handed, args...)
 			}
 		}
-		if g.reaches(call.callee, handed, visited) {
+		if g.reaches(call.callee, handed, walk) {
 			return true
 		}
 	}
+	walk.cleared[key] = max(walk.cleared[key], len(visited)-1) // the deferred delete has not run yet
 	return false
 }
 
