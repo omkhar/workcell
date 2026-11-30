@@ -13497,3 +13497,93 @@ Product has one line of room (14999 of 15000). The next candidate number is C102
     		})
     	}
     }
+
+## S-F87: C101, a bare repository under a plain name (I8, medium): fixed
+
+C101 is fixed with commits 3d9bc49 and 2285ae2, PR #402. The record of the finding, with the verifier's ruling,
+is the section `## S-1025` above; this section is what S-1026 links to.
+
+Test (S4, T6): cmd/workcell/c101_test.go, TestC101BareUnderPlainName, 80 lines, six arms. Commit f9d80cc holds
+the 70 lines of the record, made again byte for byte (sha256
+01c43ebe3b4a8a178d4ccba7c0c0e4cec93b9ca7e4cb11ba93cfa2dbd78d6947, checked by the orchestrator, the redteam and
+the reviewer). Commit 73bd71b holds seven lines more, the redteam's, written before any fix (sha256
+ff8f56190135da1779cc10216a10cfa5f5a42da4a08a836506e5be57212807fe): two arms, each first shown by a run through
+the real write on main. `d commondir` is the shape the unit line gave from the orchestrator's probe: the guest's
+`d/HEAD` and a file `d/commondir` holding `../e`, then `e/objects/`, `e/refs/` and `e/config`, so the entry that
+completes the git directory `d` lies in `e` and comes after d's. `d symlink HEAD` sends `d/HEAD` first, as a
+symbolic link to `refs/heads/main`, which git accepts and the writer's read of a file cannot see. Commit 5935490
+holds three lines more, the redteam's, written after the review and before the fix round (sha256
+8575c9842cafbd9967316553a087704ad11f88321f7d3ee519df296eedb65992): the arm `d commondir link`, where
+`d/commondir` is a symbolic link to `../cd`, dangling when it is made, and the file `cd` holding `../e` is the
+last entry of all. On main (bce93d5) the 80-line file fails in all five arms that hold a HEAD, each at line 65
+(write returned nil and the guest's names lie in the work tree) and line 76 (git in d/sub named `d` as its git
+directory and `git branch` on a pseudo-terminal ran the planted core.pager, by the canary), and passes in
+`control`, run by the orchestrator in a work tree of main; the redteam and the reviewer ran the 77-line file on
+main with the same verdict in its four arms. On 3d9bc49 five arms pass and `d commondir link` fails at the same
+two lines. On 2285ae2 all six pass, plain and under -race, and TestC100LinkedWorktree, whose file is unchanged,
+passes in its three arms, its control among them.
+
+Fix: cmd/workcell/pull_vm.go alone. The writer knows a git directory by git's own test of one (is_git_directory):
+a HEAD that git accepts (headref: a symbolic link into `refs/`, or a file holding `ref:` and a name under
+`refs/`, or forty hex digits) and a store, the directory itself or what its `commondir` names, that holds
+`objects` and `refs` (store, has). The walk that reads every `.git` of the destination before the write now also
+records each directory that is a git directory already (gits.bare, by identity: the operator's, which stay
+writable, as the control arm of C100's test demands) and each that holds half of one, an accepted HEAD with a
+`commondir` or with a link named `objects` or `refs`, which an entry elsewhere could complete (gits.halves).
+After each entry put asks made: when the entry's name folds to HEAD, commondir, objects or refs, its directory
+must not now hold an accepted HEAD beside a `commondir` of any kind, file, link or directory, whatever it holds,
+or beside `objects` and `refs`, unless that directory was a git directory before the write; and no half of the
+operator's may have become whole. A file is judged once its bytes are in, a directory or a link when it is made.
+The refused entry is unlinked again, and the denial names its path: `<path>: a component is a .git or what a
+.git names, or the entry would make or redirect one, or make or complete a git directory (HEAD beside objects and
+refs, or a commondir)`. A refused pull leaves the entries before the refused one, which were each judged to
+complete nothing, and never the entry that completes. Names are compared as checkPath compares `.git`, by
+strings.EqualFold, and the shape is then read through the kernel, so a host that folds case judges `d/head` as
+git there would; that was not run (below). Product is 14997 of 15000 and test 28493 of 28495: the fix and the
+80 test lines are paid by folds with no case, row or assertion lost, which the reviewer checked for the first
+round: comment runs joined in internal/policy/policy.go, cmd/workcell/update.go and cmd/workcell/run_vm.go
+(word for word the same after joining, by a normalised diff), and set-up error checks turned into `must(...)`
+in eight test files of cmd/workcell and four of internal/vmm/firecracker, which gains a `must` of its own.
+
+Review: one round, one finding, accepted under R2 (I8; guest root of a clone session; run by the reviewer and
+again by the orchestrator): the first fix, 3d9bc49, read `commondir` through no link, and git follows one, so
+`d/HEAD` beside a link `d/commondir` to a guest file holding `../e` landed with `e/objects/`, `e/refs/` and
+`e/config`, git in d/sub named `d` and ran the pager; with a planted commit carrying a gpgsig header and an
+`e/config` holding log.showSignature and gpg.program, `git log` ran the guest's program with no terminal. One
+fix round, 2285ae2: made refuses a HEAD beside a commondir of any kind, unread; the commondir of an operator's
+directory is read through a link, as git reads it; and an operator's directory whose commondir is a link to a
+file not there yet is kept as a half by its own path and its store read again after every entry. No second
+review (R1): what 2285ae2 changed beyond the reviewer's own suggestion, the last two of those three, was judged
+by no reviewer. The reviewer's four layouts were run again by the orchestrator on 2285ae2 with the reviewer's
+probe file: each is refused and no canary ran.
+
+Shown beyond the test, by throwaway runs through the real write that are not kept. The redteam, on main: the
+same layout at the root of a destination that holds no `.git` lands, and git finds the destination from itself
+and from below; a `d/HEAD` of forty hex digits is a git directory too; with a planted commit `git log` and `git
+show` page, and `git tag` and `git branch <name>` run a planted hooks/reference-transaction with no terminal;
+core.sshCommand of `d/config` runs on `git fetch`, `git ls-remote` and `git remote show` with no terminal (the
+go tool sets GIT_SSH_COMMAND, which hides this under go test); core.fsmonitor and core.alternateRefsCommand were
+not shown. All rest on git finding `d`. The builder and the reviewer, on the fix: refused, with git finding no
+repository in `d` after: the root layout, with and without a `.git` in the destination; the forty-hex HEAD and
+`ref:` with a tab or no space; `objects` and `refs` as links or as files; HEAD first; the operator's `objects/`
+and `refs/` with the guest's HEAD and the reverse; an operator's half that the guest completes in `e`, by a link
+`e` or in a second pull; the layout nested in `d/x`; and, on 2285ae2 by the builder alone, a link commondir in
+both orders, with a link HEAD, with its target under `e`, as a chain of links, a directory named commondir, and
+`cd` holding `../.git`. Landing still, and no repository to git: `d/head` on Linux, a HEAD alone, `objects/` and
+`refs/` with no HEAD, a link HEAD that leads outside `refs/`. Cost (I10): the reviewer counted 23.1 system calls
+an entry on 3d9bc49 against 21.3 on main over 80000 entries, and a list that completes a git directory is
+refused at its first completing entry; the builder's timings on 2285ae2 against main: 2000 directories each
+with an empty HEAD, objects, refs and config, 0.73 s against 1.0 s; 8000 entries against 8000 gitfiles that name
+nothing, the cost S-F85 left, unchanged; and 8000 guest directories against K halves of the operator's that
+hold a commondir, 2.3 s against 0.9 s at K=100 and 27 s against 0.70 s at K=2000. That last cost is entries
+times halves, and only the operator's tree sets halves up: a refused pull leaves no half behind.
+
+Not closed, in PARKED.md as the line `S-F87 reviewer notes`: a write into a complete git directory that the
+operator made and that no `.git` names, HEAD and config included, which the control arm of C100's test demands
+and the reviewer has now run through the writer to the pager; `d/head` on a host that folds case, closed by
+reading and by no run; the two changes of the fix round that no reviewer judged; the cost of an operator's
+halves; and what the fix refuses that an ordinary tree might want, a guest that makes a bare fixture or a
+worktree-shaped directory. Gate: loop/gate.sh GATE PASS on 2285ae2; hosted on 3d9bc49 gate (304 s, VM suite
+with the pull and diff rows included), gate-macos (186 s), gate-arm64 (83 s) and guard green; hosted on 2285ae2
+gate (314 s), gate-macos (192 s), gate-arm64 (88 s) and guard green. pull.go and pull_vm.go are not ported from v1 and the discovery is git's documented one, which
+safe.bareRepository governs: nothing private (S14), no `also in v1 main` line.

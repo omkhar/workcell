@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Omkhar Arasaratnam
 
-// Package policy reads the session policy of SPEC section 5, ~/.config/workcell/config.toml.
-// The file is TOML, but only the subset the specification shows: tables [name] and [[name]],
-// bare keys, basic double-quoted strings, integers, arrays of strings and # comments. The
-// reader is the package's own, so that no module sits on the trust path: ReadRepo reads a
-// repository-controlled workcell.toml with it (I13), which is why it is fuzzed (T5). Anything
-// outside the subset is refused with the line it stands on.
+// Package policy reads the session policy of SPEC section 5, ~/.config/workcell/config.toml. The file is TOML, but only the subset the specification shows: tables [name] and [[name]], bare keys, basic double-quoted strings, integers, arrays of strings and # comments. The reader is the package's own, so that no module sits on the trust path: ReadRepo reads a repository-controlled workcell.toml with it (I13), which is why it is fuzzed (T5). Anything outside the subset is refused with the line it stands on.
 package policy
 
 import (
@@ -31,23 +26,17 @@ const maxBytes = 1 << 20
 
 // Policy is what the file grants, as far as this build reads it.
 type Policy struct {
-	// Allow is the allow array of the [network] table: each entry a bare DNS name, which means
-	// port 443 by SNI, or "name:port", with the line it stands on. The entries are checked by
-	// the proxy's allowlist, not here. Nothing allowed means no TCP port is relayed.
+	// Allow is the allow array of the [network] table: each entry a bare DNS name, which means port 443 by SNI, or "name:port", with the line it stands on. The entries are checked by the proxy's allowlist, not here. Nothing allowed means no TCP port is relayed.
 	Allow []Entry
-	// AllowSet is whether the file has an allow array, even an empty one: for a repository's file
-	// that is the difference between narrowing the network to nothing and not speaking of it.
+	// AllowSet is whether the file has an allow array, even an empty one: for a repository's file that is the difference between narrowing the network to nothing and not speaking of it.
 	AllowSet bool
-	// Secret is the [[secret]] rows, in file order. Each is checked by the proxy and the
-	// broker, not here, beyond what the file must say.
+	// Secret is the [[secret]] rows, in file order. Each is checked by the proxy and the broker, not here, beyond what the file must say.
 	Secret []Secret
 	// Update is the [update] table, the user's alone: ReadRepo refuses a file that carries it (I13).
 	Update Update
 }
 
-// Update is the [update] table (SPEC B10): Channel "stable", "hold" or an https URL, "" when left
-// out; Cooloff, more wait than the project's; CA, the path of a PEM file whose certificates alone
-// are trusted; Key, the one public key trusted, nil for the built-in keys; Line, the table's, 0 for none.
+// Update is the [update] table (SPEC B10): Channel "stable", "hold" or an https URL, "" when left out; Cooloff, more wait than the project's; CA, the path of a PEM file whose certificates alone are trusted; Key, the one public key trusted, nil for the built-in keys; Line, the table's, 0 for none.
 type Update struct {
 	Channel, CA string
 	Cooloff     time.Duration
@@ -55,12 +44,7 @@ type Update struct {
 	Line        int
 }
 
-// Secret is one [[secret]] row: the secret Name, read on the host from Source, is sent only
-// in Header to Host (both "" when a provider's secret of that name is to fill them in). Env names
-// the guest variable that carries its placeholder, Path narrows the swap to requests under that
-// path prefix; each is "" when the row leaves it out. Repos is the repos array, the git
-// repositories "owner/name" the swap is narrowed to instead; nil when left out. Line is the row's,
-// for an error that names it.
+// Secret is one [[secret]] row: the secret Name, read on the host from Source, is sent only in Header to Host (both "" when a provider's secret of that name is to fill them in). Env names the guest variable that carries its placeholder, Path narrows the swap to requests under that path prefix; each is "" when the row leaves it out. Repos is the repos array, the git repositories "owner/name" the swap is narrowed to instead; nil when left out. Line is the row's, for an error that names it.
 type Secret struct {
 	Name, Source, Host, Header, Env, Path string
 	Repos                                 []string
@@ -89,10 +73,7 @@ func Read(path string) (Policy, error) {
 // ErrNotRegular is what ReadRepo says of a symbolic link, a pipe, a directory or any other thing but a file.
 var ErrNotRegular = errors.New("not a regular file")
 
-// ReadRepo reads a repository's workcell.toml, the bytes of which the guest may have written (R6):
-// the last name is opened without following a link and without waiting for a writer, and only a regular
-// file is read. A file that does not exist is an empty policy; anything else that is not a regular file
-// is ErrNotRegular, never opened for reading.
+// ReadRepo reads a repository's workcell.toml, the bytes of which the guest may have written (R6): the last name is opened without following a link and without waiting for a writer, and only a regular file is read. A file that does not exist is an empty policy; anything else that is not a regular file is ErrNotRegular, never opened for reading.
 func ReadRepo(path string) (Policy, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
 	switch {
@@ -125,11 +106,7 @@ func readAll(f *os.File, path string) (Policy, error) {
 	return Parse(string(b), path)
 }
 
-// Narrow is the user's policy as a repository's file leaves it (I13): that file can take grants away
-// and give none. With an allow array, only the user's entries it names, with exactly the same text, stay, and a secret whose host that drops goes too;
-// with [[secret]] rows, only the user's rows whose name a row of it names stay, as the user wrote them. Of a
-// repository's row only the name is read. [workspace] and [resources] are not read. What the
-// repository asked for that the user did not grant comes back as asked: a host or a secret's name, each quoted.
+// Narrow is the user's policy as a repository's file leaves it (I13): that file can take grants away and give none. With an allow array, only the user's entries it names, with exactly the same text, stay, and a secret whose host that drops goes too; with [[secret]] rows, only the user's rows whose name a row of it names stay, as the user wrote them. Of a repository's row only the name is read. [workspace] and [resources] are not read. What the repository asked for that the user did not grant comes back as asked: a host or a secret's name, each quoted.
 func Narrow(user, repo Policy) (got Policy, asked []string) {
 	got = user
 	if repo.AllowSet {
@@ -149,8 +126,7 @@ func Narrow(user, repo Policy) (got Policy, asked []string) {
 	return got, asked
 }
 
-// keep is the user's entries whose key a repository's entry has, and, each quoted after what, the
-// keys the repository has that the user lacks.
+// keep is the user's entries whose key a repository's entry has, and, each quoted after what, the keys the repository has that the user lacks.
 func keep[T any](user, repo []T, key func(T) string, what string) (kept []T, asked []string) {
 	has := func(es []T, k string) bool { return slices.ContainsFunc(es, func(e T) bool { return key(e) == k }) }
 	for _, u := range user {
@@ -216,9 +192,7 @@ func Parse(text, name string) (Policy, error) {
 	return p, nil
 }
 
-// updateTable reads the [update] table: channel, "stable", "hold" or an https URL; cooloff, a
-// duration that is not negative; ca, a path; key, 64 hex characters; each a string, each optional,
-// and nothing else.
+// updateTable reads the [update] table: channel, "stable", "hold" or an https URL; cooloff, a duration that is not negative; ca, a path; key, 64 hex characters; each a string, each optional, and nothing else.
 func updateTable(t Table, name string, u *Update) error {
 	u.Line = t.Line
 	for key, v := range t.Keys {
@@ -275,10 +249,7 @@ func Tables(text, name string) ([]Table, error) {
 	return doc, nil
 }
 
-// secretRow reads one [[secret]] table: name and source, each a string, with host, header, env
-// and path optional, repos an optional array of strings, and nothing else. An empty string
-// or array is as good as no key. A row without host and header names a provider's secret, which
-// supplies them (cmd/workcell).
+// secretRow reads one [[secret]] table: name and source, each a string, with host, header, env and path optional, repos an optional array of strings, and nothing else. An empty string or array is as good as no key. A row without host and header names a provider's secret, which supplies them (cmd/workcell).
 func secretRow(t Table, name string) (Secret, error) {
 	s := Secret{Line: t.Line}
 	fields := map[string]*string{"name": &s.Name, "source": &s.Source, "host": &s.Host, "header": &s.Header, "env": &s.Env, "path": &s.Path}

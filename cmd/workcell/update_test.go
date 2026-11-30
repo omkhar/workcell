@@ -69,10 +69,7 @@ func TestUnpack(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := os.CreateTemp(t.TempDir(), "artifact")
-			if err != nil {
-				t.Fatal(err)
-			}
+			f := must(os.CreateTemp(t.TempDir(), "artifact"))
 			f.Write(tc.body)
 			f.Seek(0, io.SeekStart)
 			tr, err := unpack(f, "fake")
@@ -192,10 +189,7 @@ func TestUpdate(t *testing.T) {
 			}
 		})
 	}
-	rec, err := os.ReadFile(filepath.Join(dir, "updates.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rec := must(os.ReadFile(filepath.Join(dir, "updates.log")))
 	lines := strings.Split(strings.TrimSuffix(string(rec), "\n"), "\n")
 	if len(lines) != len(results) {
 		t.Fatalf("%d record lines; want one per step that changed or refused: %d", len(lines), len(results))

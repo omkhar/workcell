@@ -33,24 +33,15 @@ func auditSession(t *testing.T, records []audit.Record) (dir string, log []byte)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	key, err := audit.LoadKey(filepath.Join(data, "workcell"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := audit.Create(dir, key, func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 6e6, time.UTC) })
-	if err != nil {
-		t.Fatal(err)
-	}
+	key := must(audit.LoadKey(filepath.Join(data, "workcell")))
+	l := must(audit.Create(dir, key, func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 6e6, time.UTC) }))
 	for _, r := range records {
 		if err := l.Record(r); err != nil {
 			t.Fatal(err)
 		}
 	}
 	l.Close()
-	log, err = os.ReadFile(filepath.Join(dir, audit.LogName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	log = must(os.ReadFile(filepath.Join(dir, audit.LogName)))
 	return dir, log
 }
 

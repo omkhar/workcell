@@ -109,8 +109,7 @@ func session(argv []string, caps limits, mount bool, a artifacts, allow *proxy.A
 		}
 		log.Close()
 	}()
-	// A clone session copies the directory into the session directory: the image the guest gets as /workspace. The image lives in the data directory, not under TMPDIR, because
-	// a reflink only works within one filesystem and the data directory shares the home filesystem with most repositories. It is as big as the repository plus the room the guest may write, which is --disk or 1 GiB (I10). It stays when the session ends, for diff and pull.
+	// A clone session copies the directory into the session directory: the image the guest gets as /workspace. The image lives in the data directory, not under TMPDIR, because a reflink only works within one filesystem and the data directory shares the home filesystem with most repositories. It is as big as the repository plus the room the guest may write, which is --disk or 1 GiB (I10). It stays when the session ends, for diff and pull.
 	image, live := filepath.Join(dir, "workspace.ext4"), ""
 	if mount {
 		image, live = "", "." // the record alone: the work lands in the directory itself
@@ -186,9 +185,7 @@ func session(argv []string, caps limits, mount bool, a artifacts, allow *proxy.A
 	}
 }
 
-// end closes this terminal's client and returns r without waiting for it: a client parked in a write the terminal does not take must not hold the VM, the lock
-// and the session_end record (C50). The last output still came first: the client sits on a net.Pipe, so seat.send of the Exit returned only once the client had
-// read it, after its earlier stdout writes returned. When no Exit came, the close is what ends the client.
+// end closes this terminal's client and returns r without waiting for it: a client parked in a write the terminal does not take must not hold the VM, the lock and the session_end record (C50). The last output still came first: the client sits on a net.Pipe, so seat.send of the Exit returned only once the client had read it, after its earlier stdout writes returned. When no Exit came, the close is what ends the client.
 func end(theirs net.Conn, r result) result { theirs.Close(); return r }
 
 // booted is a guest whose init has connected. close ends the VM and removes its files; it returns only once the VMM process is gone, so the next boot may reuse the CID.
@@ -330,9 +327,7 @@ func boot(a artifacts, caps limits, sigs <-chan os.Signal, session string, log *
 	return &booted{conn: raw, dir: dir, took: time.Since(start), ca: ca, close: func() { raw.Close(); closeAll() }}, 0, nil
 }
 
-// bind makes p terminate every allowed name with ca and swap each binding's placeholder for the value its broker releases on the host, which it does only once
-// the use is durable in the session's audit log (I9): the host, header and name of each use, never a byte of the value. With no binding there is no broker and
-// nothing is swapped.
+// bind makes p terminate every allowed name with ca and swap each binding's placeholder for the value its broker releases on the host, which it does only once the use is durable in the session's audit log (I9): the host, header and name of each use, never a byte of the value. With no binding there is no broker and nothing is swapped.
 func bind(p *proxy.Proxy, ca *proxy.SessionCA, secrets []binding, log *audit.Log) error {
 	if len(secrets) == 0 {
 		return p.Terminate(ca, nil, nil)
@@ -351,8 +346,7 @@ func bind(p *proxy.Proxy, ca *proxy.SessionCA, secrets []binding, log *audit.Log
 	return p.Terminate(ca, broker, rules)
 }
 
-// once is the channel's listener: it takes exactly one connection, the init's, then closes, so the backend refuses every later guest connection to the port
-// instead of queuing each one, and whatever the guest writes on it, for the whole session (I12).
+// once is the channel's listener: it takes exactly one connection, the init's, then closes, so the backend refuses every later guest connection to the port instead of queuing each one, and whatever the guest writes on it, for the whole session (I12).
 type once struct{ net.Listener }
 
 func (l once) Accept() (net.Conn, error) {
@@ -377,8 +371,7 @@ func serveMount(ln net.Listener, s mountService) {
 	}
 }
 
-// accept waits for the guest to dial in. A guest that never does is reported with the end of its console. A non-nil conn means the session goes on; otherwise
-// code and err are the result.
+// accept waits for the guest to dial in. A guest that never does is reported with the end of its console. A non-nil conn means the session goes on; otherwise code and err are the result.
 func accept(ln net.Listener, m vmm.Machine, sigs <-chan os.Signal, console *tail) (net.Conn, int, error) {
 	type accepted struct {
 		c   net.Conn
@@ -406,8 +399,7 @@ func accept(ln net.Listener, m vmm.Machine, sigs <-chan os.Signal, console *tail
 	return nil, 0, fmt.Errorf("guest did not boot (%s)\n%s", why, lastLines(console.bytes(), 10))
 }
 
-// result is how the session ended: the command's code, or an error. first holds for an Exit with Err that was the guest's first frame: the init could not start
-// the command, so nothing ran in the guest; a process there that forged one spoke before it (I12, A1). Only that ends the command's layer (fail).
+// result is how the session ended: the command's code, or an error. first holds for an Exit with Err that was the guest's first frame: the init could not start the command, so nothing ran in the guest; a process there that forged one spoke before it (I12, A1). Only that ends the command's layer (fail).
 type result struct {
 	code  int
 	err   error
@@ -529,8 +521,7 @@ func (s *seat) send(f wire.Frame) {
 // attachLimit is how long a client may wait to hand over a frame: the supervisor takes none while the command has not read the input it was sent.
 const attachLimit = time.Hour
 
-// client shows the session's terminal over raw until the command ends, the terminal goes away or another client takes the seat. restore puts the terminal back;
-// tty says there is one. Without a terminal the end of input closes the command's stdin; with one it means the terminal is gone.
+// client shows the session's terminal over raw until the command ends, the terminal goes away or another client takes the seat. restore puts the terminal back; tty says there is one. Without a terminal the end of input closes the command's stdin; with one it means the terminal is gone.
 func client(raw net.Conn, restore func(), tty bool) (int, error) {
 	defer raw.Close()
 	defer restore()
@@ -592,8 +583,7 @@ func client(raw net.Conn, restore func(), tty bool) (int, error) {
 	}
 }
 
-// attach is `workcell attach [id]`: it takes the terminal of a running session, by default the newest run in this directory, from whoever has it. Closing the
-// terminal detaches; the session goes on.
+// attach is `workcell attach [id]`: it takes the terminal of a running session, by default the newest run in this directory, from whoever has it. Closing the terminal detaches; the session goes on.
 func attach(args []string, stderr io.Writer) int {
 	dir, err := logSession(strings.Join(args, " ")) // two words name no session
 	var listed []byte
@@ -658,8 +648,7 @@ func lastLines(b []byte, n int) string {
 // minFree is the room doctor asks of the data directory's volume: its images, and a session's clone at the default 1GiB cap.
 const minFree = 4 << 30
 
-// doctor is `workcell doctor`: "ok" or "FAIL" and a fix line for the hypervisor, the artifacts and the disk space a session needs. It exits 1 if any fails, and
-// only reports: `workcell update` fills the data directory.
+// doctor is `workcell doctor`: "ok" or "FAIL" and a fix line for the hypervisor, the artifacts and the disk space a session needs. It exits 1 if any fails, and only reports: `workcell update` fills the data directory.
 func doctor(args []string, stdout, stderr io.Writer) int {
 	dir, err := dataDir()
 	if err != nil || len(args) != 0 {

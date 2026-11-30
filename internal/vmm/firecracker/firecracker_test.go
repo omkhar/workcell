@@ -202,10 +202,7 @@ func TestFirecracker(t *testing.T) {
 		helper.Env = append(os.Environ(), helperEnv+"="+strings.Join([]string{dir, in.binary, in.kernel, in.initrd}, "\n"))
 		var stderr bytes.Buffer
 		helper.Stderr = &stderr
-		out, err := helper.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
+		out := must(helper.StdoutPipe())
 		if err := helper.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -250,17 +247,11 @@ func TestHelper(t *testing.T) {
 	}
 	in := inputs{binary: f[1], kernel: f[2], initrd: f[3]}
 	m := in.machine(t, f[0], nil)
-	ln, err := m.Listen(port)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := must(m.Listen(port))
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	c, err := ln.Accept()
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := must(ln.Accept())
 	if _, err := bufio.NewReader(c).ReadString('\n'); err != nil {
 		t.Fatal(err)
 	}
@@ -291,10 +282,7 @@ func boot(t *testing.T, in inputs) (m *Machine, conn net.Conn, dir string, bootM
 // consoleFile is a file for the guest's console, logged if the test fails.
 func consoleFile(t *testing.T) *os.File {
 	t.Helper()
-	console, err := os.Create(filepath.Join(t.TempDir(), "console.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	console := must(os.Create(filepath.Join(t.TempDir(), "console.txt")))
 	t.Cleanup(func() {
 		_ = console.Close()
 		if b, _ := os.ReadFile(console.Name()); t.Failed() {
@@ -309,10 +297,7 @@ func launch(t *testing.T, in inputs) (m *Machine, conn net.Conn, dir string, boo
 	t.Helper()
 	dir = shortDir(t)
 	m = in.machine(t, dir, consoleFile(t))
-	ln, err := m.Listen(port)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := must(m.Listen(port))
 	t0 := time.Now()
 	if err := m.Start(context.Background()); err != nil {
 		t.Fatal(err)
@@ -320,6 +305,7 @@ func launch(t *testing.T, in inputs) (m *Machine, conn net.Conn, dir string, boo
 	if err := ln.(interface{ SetDeadline(time.Time) error }).SetDeadline(time.Now().Add(bootLimit)); err != nil {
 		t.Fatal(err)
 	}
+	var err error
 	if conn, err = ln.Accept(); err != nil {
 		t.Fatalf("no vsock connection from the guest within %v: %v", bootLimit, err)
 	}
@@ -342,10 +328,7 @@ func shortDir(t *testing.T) string {
 
 func list(t *testing.T, dir string) (names []string) {
 	t.Helper()
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ents := must(os.ReadDir(dir))
 	for _, e := range ents {
 		names = append(names, e.Name())
 	}
@@ -436,10 +419,7 @@ func build(t *testing.T, dir, pkg string) []byte {
 	if o, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build %s: %v\n%s", pkg, err, o)
 	}
-	b, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := must(os.ReadFile(out))
 	return b
 }
 
@@ -533,4 +513,12 @@ func initramfs(t *testing.T, dir string, files ...file) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// must is the value of a setup step that cannot fail in a working test; a failure panics.
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }

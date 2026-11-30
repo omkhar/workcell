@@ -63,10 +63,7 @@ func TestReach(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			a, err := allowlist(tc.allow, "/c/config.toml")
-			if err != nil {
-				t.Fatal(err)
-			}
+			a := must(allowlist(tc.allow, "/c/config.toml"))
 			if got := reach("/c/config.toml", tc.exists, tc.flags, a); got != tc.want {
 				t.Errorf("reach = %q, want %q", got, tc.want)
 			}

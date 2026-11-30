@@ -197,10 +197,7 @@ func repository(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("git on this host: %v", err)
 	}
-	git, err := os.ReadFile(gitPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	git := must(os.ReadFile(gitPath))
 	for name, content := range map[string]struct {
 		b    []byte
 		mode os.FileMode
@@ -239,18 +236,9 @@ func connectMount(t *testing.T, in inputs, export string, limit int64) (*client,
 	t.Helper()
 	dir := shortDir(t)
 	m := in.machine(t, dir, consoleFile(t))
-	ln, err := m.Listen(port)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := m.Listen(fileserve.Port)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, err := fileserve.Open(export, limit)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln := must(m.Listen(port))
+	files := must(m.Listen(fileserve.Port))
+	srv := must(fileserve.Open(export, limit))
 	t.Cleanup(srv.Close)
 	t0 := time.Now()
 	if err := m.Start(context.Background()); err != nil {

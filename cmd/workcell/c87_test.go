@@ -42,18 +42,14 @@ func c87(t *testing.T, held bool) {
 			w, err = unix.Open(fifo, unix.O_WRONLY, 0)
 			unix.Close(r)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		must(0, err)
 	}
 	defer func() { unix.Close(w) }()
 	m, wfd := &manifest{}, 0 // the guest's tree is the host's as it is now, walked on its own descriptor (a dup would share the offset compare's walk reads from)
 	if wfd, err = unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0); err == nil {
 		err = guest.Walk(wfd, func(e guest.Entry) error { m.entries = append(m.entries, e); return nil })
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(0, err)
 	var once sync.Once
 	data := func(int) (_ []byte, err error) { // a's byte is asked for after the walk judged b and before b is opened: the FIFO takes b's name then
 		once.Do(func() { err = os.Rename(fifo, b) })

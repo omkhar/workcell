@@ -262,10 +262,7 @@ dd if=/dev/zero of=/var/tmp/b bs=1M count=80 2>&1 | grep -o 'No space left on de
 echo exit=$rc; echo compiles=$(printf '%s\n' "$out" | grep -c '/compile '); [ $rc = 0 ] || printf '%s\n' "$out"; `
 		image := filepath.Join(data, "caches", "go.ext4")
 		sum := func() string {
-			f, err := os.Open(image)
-			if err != nil {
-				t.Fatal(err)
-			}
+			f := must(os.Open(image))
 			defer f.Close()
 			h := sha256.New()
 			if _, err := io.Copy(h, f); err != nil {
@@ -299,10 +296,7 @@ echo exit=$rc; echo compiles=$(printf '%s\n' "$out" | grep -c '/compile '); [ $r
 	t.Run("terminal", func(t *testing.T) {
 		master, slave := openPTY(t)
 		setSize(t, master, 24, 80)
-		before, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
-		if err != nil {
-			t.Fatal(err)
-		}
+		before := must(unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS))
 		cmd := workcell(repo, slave, "sh", "-c", "stty size; echo READY; read x; stty size; exit 3")
 		cmd.Stdout, cmd.Stderr = slave, slave
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true} // the slave is its terminal, as in a shell
@@ -325,7 +319,7 @@ echo exit=$rc; echo compiles=$(printf '%s\n' "$out" | grep -c '/compile '); [ $r
 		if _, err := master.WriteString("go\n"); err != nil {
 			t.Fatal(err)
 		}
-		err = cmd.Wait()
+		err := cmd.Wait()
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 3 {
 			t.Fatalf("workcell ended with %v, want exit 3", err)
@@ -419,10 +413,7 @@ func onTerminal(t *testing.T, cmd *exec.Cmd) *terminal {
 	t.Helper()
 	master, slave := openPTY(t)
 	setSize(t, master, 24, 80)
-	before, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := must(unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	out := &screen{}
@@ -491,17 +482,12 @@ func debianImage(t *testing.T, dir string) string {
 // openPTY is a host pseudo-terminal pair, closed when the test ends.
 func openPTY(t *testing.T) (master, slave *os.File) {
 	t.Helper()
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	master = must(os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0))
 	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
 	if err == nil {
 		err = unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	must(0, err)
 	if slave, err = os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|syscall.O_NOCTTY, 0); err != nil {
 		t.Fatal(err)
 	}

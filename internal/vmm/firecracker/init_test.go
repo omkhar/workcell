@@ -252,10 +252,7 @@ func (g *client) exit() guest.Exit {
 	g.t.Helper()
 	for {
 		if f := g.read(); f.Type == guest.TypeExit {
-			e, err := guest.DecodeExit(f.Payload)
-			if err != nil {
-				g.t.Fatal(err)
-			}
+			e := must(guest.DecodeExit(f.Payload))
 			return e
 		}
 	}

@@ -88,10 +88,7 @@ func TestAcceptBlockedNpmInstallNamesTheHostToAllow(t *testing.T) {
 		t.Fatalf("reply %x, want REFUSED", a)
 	}
 	var out bytes.Buffer
-	written, err := os.ReadFile(filepath.Join(dir, audit.LogName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	written := must(os.ReadFile(filepath.Join(dir, audit.LogName)))
 	(&denyReader{cfg: "/home/me/.config/workcell/config.toml"}).feed(written, &out)
 	want := "denied registry.npmjs.org (dns): allow it with  workcell run --allow registry.npmjs.org  or add \"registry.npmjs.org\" to [network] allow in /home/me/.config/workcell/config.toml\n"
 	if out.String() != want {

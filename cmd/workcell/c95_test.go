@@ -24,10 +24,7 @@ func TestC95DamagedSerialStoreRefusesOlderManifest(t *testing.T) {
 	in := installer{dir: t.TempDir(), keys: []channel.Key{{Public: pub, NotAfter: now.Add(time.Hour)}}}
 	sign := func(serial int64) []byte {
 		body, _ := json.Marshal(channel.Manifest{Serial: serial, Expires: serial + 13*24*3600})
-		raw, err := channel.Sign(body, []ed25519.PrivateKey{key})
-		if err != nil {
-			t.Fatal(err)
-		}
+		raw := must(channel.Sign(body, []ed25519.PrivateKey{key}))
 		return raw
 	}
 	newer, older, store := sign(now.Unix()-60), sign(now.Unix()-3600), filepath.Join(in.dir, "channel.serial")

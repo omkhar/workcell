@@ -30,10 +30,7 @@ func TestLockCache(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			for _, c := range tc.held {
-				f, err := lockCache(dir, c)
-				if err != nil {
-					t.Fatal(err)
-				}
+				f := must(lockCache(dir, c))
 				defer f.Close()
 			}
 			f, err := lockCache(dir, tc.take)

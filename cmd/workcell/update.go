@@ -42,10 +42,7 @@ const (
 	channelBound = 10 * time.Minute
 )
 
-// update is `workcell update [--to VERSION | --rollback] [AGENT]`: the host side of a provider CLI's install (A10). What may be installed is a pin of the
-// signed channel manifest (I14), or of the row under pins/ when the channel is held or no key is trusted: fetched on the host by its URL, refused unless its
-// sha256 is the pin's (B8), and unpacked into a layer, an ext4 image under the data directory that a session attaches read-only. A `current` marker names the
-// layer once the image is complete; the one it replaces stays as `previous`, which --rollback goes back to without fetching.
+// update is `workcell update [--to VERSION | --rollback] [AGENT]`: the host side of a provider CLI's install (A10). What may be installed is a pin of the signed channel manifest (I14), or of the row under pins/ when the channel is held or no key is trusted: fetched on the host by its URL, refused unless its sha256 is the pin's (B8), and unpacked into a layer, an ext4 image under the data directory that a session attaches read-only. A `current` marker names the layer once the image is complete; the one it replaces stays as `previous`, which --rollback goes back to without fetching.
 func update(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -230,9 +227,7 @@ func (in installer) verify(raw []byte, now time.Time) (*channel.Manifest, error)
 	return m, writeMarker(in.dir, "channel.serial", strconv.FormatInt(m.Serial, 10))
 }
 
-// daily is the day's channel check (B9) at a session start: the first of a UTC day, by <data>/channel.day, fetches channel.json once, in a goroutine the
-// session never awaits (A9: it dies with the process), and keeps a manifest that verifies as <data>/channel.next for the next start to apply; later starts that
-// day, and a held channel, fetch nothing. It says whether a check started.
+// daily is the day's channel check (B9) at a session start: the first of a UTC day, by <data>/channel.day, fetches channel.json once, in a goroutine the session never awaits (A9: it dies with the process), and keeps a manifest that verifies as <data>/channel.next for the next start to apply; later starts that day, and a held channel, fetch nothing. It says whether a check started.
 func (in installer) daily(now time.Time) bool {
 	day := now.UTC().Format("2006-01-02")
 	if in.channel == "" || marker(in.dir, "channel.day") == day || writeMarker(in.dir, "channel.day", day) != nil {
@@ -248,9 +243,7 @@ func (in installer) daily(now time.Time) bool {
 	return true
 }
 
-// apply is what a session start makes of the manifest the last daily check kept (B9): <data>/channel.next, removed first whatever follows, is verified again
-// and its pin installed for each provider with a row, as the verb does, except that a pin whose image is the one marked failed is skipped (B10) while the image that is
-// current is not one the manifest withdraws (C96); each result or error is one line on stderr, and the session goes on. It pairs each image it installed, as against found current or rolled back to, with the one it replaced: fail's (fresh).
+// apply is what a session start makes of the manifest the last daily check kept (B9): <data>/channel.next, removed first whatever follows, is verified again and its pin installed for each provider with a row, as the verb does, except that a pin whose image is the one marked failed is skipped (B10) while the image that is current is not one the manifest withdraws (C96); each result or error is one line on stderr, and the session goes on. It pairs each image it installed, as against found current or rolled back to, with the one it replaced: fail's (fresh).
 func (in installer) apply(provs []provider.Provider, stderr io.Writer) (fresh []string) {
 	raw := marker(in.dir, "channel.next")
 	if os.Remove(filepath.Join(in.dir, "channel.next")); raw == "" || in.channel == "" {
@@ -285,9 +278,7 @@ func (in installer) apply(provs []provider.Provider, stderr io.Writer) (fresh []
 	return fresh
 }
 
-// fail is the self-rollback (B10): the command's binary is a provider's whose current and previous layers are still a pair apply installed in this very start (fresh), and the init could not start it,
-// so that image is named in layers/<agent>/failed, which apply skips, unless the image it fell back to is one the manifest withdraws (C96), until its pin changes and update brings back from disk, and current
-// goes back to the previous layer by itself, nothing fetched and no manifest read; with no previous, the next session boots without the layer. One record line, "failed", names the layer set aside. For a layer an earlier start installed, or one the operator chose since (B10), nothing: the guest's word alone changes nothing on the host (I12).
+// fail is the self-rollback (B10): the command's binary is a provider's whose current and previous layers are still a pair apply installed in this very start (fresh), and the init could not start it, so that image is named in layers/<agent>/failed, which apply skips, unless the image it fell back to is one the manifest withdraws (C96), until its pin changes and update brings back from disk, and current goes back to the previous layer by itself, nothing fetched and no manifest read; with no previous, the next session boots without the layer. One record line, "failed", names the layer set aside. For a layer an earlier start installed, or one the operator chose since (B10), nothing: the guest's word alone changes nothing on the host (I12).
 func (in installer) fail(binary string, stderr io.Writer) {
 	if len(in.fresh) == 0 { // this start installed nothing, so there is nothing to set aside: no marker is read, and none against the working directory when startup had no data directory to give (C60)
 		return
@@ -311,8 +302,7 @@ func (in installer) fail(binary string, stderr io.Writer) {
 	}
 }
 
-// startup is the channel's part of a session start (B9), each step best-effort and an error one line on stderr: the manifest the last daily check kept is
-// applied, then the day's check starts. It returns the installer, for fail after the session.
+// startup is the channel's part of a session start (B9), each step best-effort and an error one line on stderr: the manifest the last daily check kept is applied, then the day's check starts. It returns the installer, for fail after the session.
 func startup(stderr io.Writer) installer {
 	in, err := newInstaller()
 	provs, perr := provider.All()
@@ -342,8 +332,7 @@ func choose(cands []channel.Pin, to string, cooloff time.Duration, now time.Time
 	return cands[0], nil
 }
 
-// fetch downloads the pin into dir as the image name, through its digest check (B8): the bytes go to a temporary file as they are hashed, and are unpacked only
-// once the digest is the pin's, a mismatch leaving nothing behind; the image, written over the download, takes its name once complete and durable.
+// fetch downloads the pin into dir as the image name, through its digest check (B8): the bytes go to a temporary file as they are hashed, and are unpacked only once the digest is the pin's, a mismatch leaving nothing behind; the image, written over the download, takes its name once complete and durable.
 func (in installer) fetch(ctx context.Context, dir, name, binary string, pin channel.Pin) error {
 	body, err := artifact.Fetch(ctx, in.client, pin.URL, "", artifact.MaxArtifact)
 	if err != nil {
@@ -371,9 +360,7 @@ func (in installer) fetch(ctx context.Context, dir, name, binary string, pin cha
 	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
-// unpack reads the artifact f into the tree of a layer, its shape told by content and never by URL: a gzip stream or a tar is applied as a layer, anything else
-// is one bare file. Then, once, a tree without bin/<binary> whose root holds exactly one regular file and no bin/ entry has that file become bin/<binary>, mode
-// 0755; the bare file is that case. Any other shape is refused.
+// unpack reads the artifact f into the tree of a layer, its shape told by content and never by URL: a gzip stream or a tar is applied as a layer, anything else is one bare file. Then, once, a tree without bin/<binary> whose root holds exactly one regular file and no bin/ entry has that file become bin/<binary>, mode 0755; the bare file is that case. Any other shape is refused.
 func unpack(f *os.File, binary string) (*rootfs.Tree, error) {
 	head := make([]byte, 262)
 	n, _ := f.ReadAt(head, 0)
@@ -400,8 +387,7 @@ func unpack(f *os.File, binary string) (*rootfs.Tree, error) {
 	return t, errors.Join(t.Put("bin", rootfs.Node{Kind: rootfs.Dir, Mode: 0o755}), t.Link(files[0], want), t.Remove(files[0]))
 }
 
-// point makes the complete image current, keeps previous to roll back to and the image fail set aside, removes any other image, records the result when there is one
-// and reports. The image set aside is kept until a later fail names another, or until it is current again, which ends its being set aside.
+// point makes the complete image current, keeps previous to roll back to and the image fail set aside, removes any other image, records the result when there is one and reports. The image set aside is kept until a later fail names another, or until it is current again, which ends its being set aside.
 func (in installer) point(agent, dir, current, previous, result string) (string, error) {
 	if err := writeMarker(dir, "previous", previous); err != nil {
 		return "", err

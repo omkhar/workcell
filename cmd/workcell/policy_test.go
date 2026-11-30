@@ -55,9 +55,7 @@ func TestAllowlist(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			must(0, err)
 			var ports []uint16
 			if got != nil {
 				ports = got.Ports()
@@ -116,9 +114,7 @@ func TestBindings(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			must(0, err)
 			seen := map[string]bool{}
 			for i, b := range got {
 				if b.grant.Name != tc.rows[i].Name || b.grant.Source != tc.rows[i].Source || b.grant.Host != b.rule.Host || b.grant.Header != b.rule.Header || b.rule.Placeholder == "" || seen[b.rule.Placeholder] {
