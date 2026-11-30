@@ -2487,6 +2487,44 @@ export GEMINI_WRITE_SYSTEM_MD=""
 export GEMINI_CLI_EXP_AGENT=""
 export GEMINI_CLI_EXTENSION_REGISTRY_URI=""
 export NODE_OPTIONS=""
+export GEMINI_TELEMETRY_ENABLED=""
+export GEMINI_TELEMETRY_TRACES_ENABLED=""
+export GEMINI_TELEMETRY_TARGET="local"
+export GEMINI_TELEMETRY_OTLP_ENDPOINT=""
+export GEMINI_TELEMETRY_OTLP_PROTOCOL="grpc"
+export GEMINI_TELEMETRY_OTLP_HEADERS=""
+export GEMINI_TELEMETRY_LOG_PROMPTS=""
+export GEMINI_TELEMETRY_OUTFILE=""
+export GEMINI_TELEMETRY_USE_COLLECTOR=""
+export GEMINI_TELEMETRY_USE_CLI_AUTH=""
+for env_name in "${!OTEL_@}"; do
+export "${env_name}="
+export GEMINI_PROMPT_AGENTCONTEXTS=""
+export GEMINI_PROMPT_AGENTSKILLS=""
+export GEMINI_PROMPT_COREMANDATES=""
+export GEMINI_PROMPT_FINALREMINDER=""
+export GEMINI_PROMPT_GIT=""
+export GEMINI_PROMPT_HOOKCONTEXT=""
+export GEMINI_PROMPT_INTERACTIVEYOLOMODE=""
+export GEMINI_PROMPT_OPERATIONALGUIDELINES=""
+export GEMINI_PROMPT_PLANNINGWORKFLOW=""
+export GEMINI_PROMPT_PREAMBLE=""
+export GEMINI_PROMPT_PRIMARYWORKFLOWS=""
+export GEMINI_PROMPT_SANDBOX=""
+export GEMINI_CLI_ACTIVITY_LOG_TARGET=""
+export GEMINI_DEBUG_LOG_FILE=""
+export GEMINI_CONTEXT_TRACE_DIR=""
+export GEMINI_CLI_CUSTOM_HEADERS=""
+export GEMINI_DEFAULT_AUTH_TYPE=""
+export GEMINI_API_KEY_AUTH_MECHANISM=""
+export GEMINI_CLI_USE_COMPUTE_ADC=""
+export GEMINI_FORCE_FILE_STORAGE=""
+export GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=""
+export GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=""
+export GOOGLE_API_CERTIFICATE_CONFIG=""
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=""
+export NODE_TLS_REJECT_UNAUTHORIZED=""
+export GITHUB_TOKEN=""
 unset GH_CONFIG_DIR
 copilot_github_token="$(workcell_load_copilot_github_token)"
 token_file="$(head -n1 "${WORKCELL_RUNTIME_COPILOT_TOKEN_FILE_PATH}")"
@@ -2728,11 +2766,11 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 }
 
 // TestCheckProviderLauncherAuthorityCount asserts the check list contains
-// exactly fifty invariants, guarding against an accidentally truncated or
+// exactly eighty-eight invariants, guarding against an accidentally truncated or
 // duplicated migration of the shell block.
 func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 	got := len(providerLauncherAuthorityChecks())
-	const want = 50
+	const want = 88
 	if got != want {
 		t.Fatalf("providerLauncherAuthorityChecks() has %d checks, want %d", got, want)
 	}
@@ -2740,7 +2778,7 @@ func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 
 // TestCheckProviderLauncherAuthorityRealRepo asserts that the real
 // provider-wrapper.sh, workcell-launcher.rs, launcher_common.rs, and lib.rs in
-// this repository satisfy all fifty provider-launcher-authority invariants.
+// this repository satisfy all eighty-eight provider-launcher-authority invariants.
 // This is the key guard against a mis-transcribed needle, a mis-resolved
 // variable needle, or a wrong target file: if any Go pattern is not a byte-exact
 // substring of the actual file (or the wrong file), this test fails with the

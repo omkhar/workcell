@@ -221,6 +221,11 @@ The fixes are below.
   `.gemini/.env` file cannot set them again
   (`runtime/container/provider-wrapper.sh`). It does the same for
   `GEMINI_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT` and the extension registry.
+- The provider wrapper now pins Gemini's telemetry and OpenTelemetry
+  variables, so a `.env` file cannot turn telemetry on or log prompts to a
+  file (`runtime/container/provider-wrapper.sh`). It also pins the
+  `GEMINI_PROMPT_*` section switches, the log file variables and the
+  authentication and TLS variables that Gemini reads.
 
 ### Added
 
