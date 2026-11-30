@@ -181,6 +181,8 @@ The GitHub Releases page contains old details that are not in this file.
   It first snapshots the worktree and prints that id as
   `pre_restore_snapshot_id`. It appends a `session_restore` audit record and
   signs the audit head again.
+- Gemini runs no MCP tool outside yolo mode
+  (`adapters/gemini/admin-policy.toml`).
 - Gemini now reads a root-owned admin policy at
   `/etc/gemini-cli/policies/workcell.toml`. A policy file or setting that the
   agent writes can no longer lift Gemini's own prompts or plan-mode limits

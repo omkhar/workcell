@@ -998,7 +998,7 @@ check() {
     /usr/local/libexec/workcell/real/node "${c}/probe.mjs" >"${c}/log" 2>&1) || true
   jq -e 'def each(d): {shell: d, write: d, replace: d, plan: d, fetch: d, skill: d, enter: d, exit: d, agent: d, mcp: d};
     # The admin policy leaves these calls to the planted policy files.
-    def mcp: {mcp: "allow"};
+    def mcp: {mcp: "deny"};
     # Each such call has its own line, so it can change on its own.
     def agent: {agent: "allow"};
     def planted: mcp + agent;

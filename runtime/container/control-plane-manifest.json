@@ -192,7 +192,7 @@
       "kind": "adapter-baseline",
       "repo_path": "adapters/gemini/admin-policy.toml",
       "runtime_path": "/opt/workcell/adapters/gemini/admin-policy.toml",
-      "sha256": "f0b8677b9cdb44787d519548aa0f011fa780536707169976fae5a618f4429f8e"
+      "sha256": "2c25ea626766271c0517f5dc5554f1b72eba66c7b812af800ee98f4c0c2458f8"
     },
     {
       "kind": "adapter-baseline",
@@ -318,7 +318,7 @@
       "kind": "runtime-control-plane",
       "repo_path": "adapters/gemini/admin-policy.toml",
       "runtime_path": "/etc/gemini-cli/policies/workcell.toml",
-      "sha256": "f0b8677b9cdb44787d519548aa0f011fa780536707169976fae5a618f4429f8e"
+      "sha256": "2c25ea626766271c0517f5dc5554f1b72eba66c7b812af800ee98f4c0c2458f8"
     }
   ],
   "schema_version": 2

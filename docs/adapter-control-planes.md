@@ -180,6 +180,8 @@ each prompt into a refusal, so it cannot enter plan mode. Outside plan mode,
 In plan mode, Gemini runs no shell command and changes only plan files. It
 asks before `web_fetch`, `activate_skill` and leaving plan mode.
 
+Gemini runs no MCP tool outside yolo mode, whoever trusts or allows its server.
+
 The Gemini system settings set `security.disableAlwaysAllow`, so Gemini saves
 no "always allow" answer. They empty `tools.discoveryCommand` and
 `tools.callCommand`, so Gemini runs no tool discovery command. They also turn
@@ -195,7 +197,6 @@ prompt.
 The policy covers tool calls only. These paths remain open:
 
 - An MCP server in Gemini's settings starts without a prompt.
-- A policy file that the agent writes can allow the tools of an MCP server.
 - A read-only shell command such as `ls`, `cat` or `id` on workspace files
   runs without a prompt, as in Gemini's own policy.
 - A subagent that the agent defines in `~/.gemini/agents` runs without a

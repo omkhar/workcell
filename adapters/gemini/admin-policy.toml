@@ -20,6 +20,15 @@ decision = "ask_user"
 priority = 999
 modes = ["default"]
 
+# Gemini runs no MCP tool outside yolo mode, so a policy or a trusted server
+# that the agent adds cannot allow one.
+[[rule]]
+mcpName = "*"
+toolName = "*"
+decision = "deny"
+priority = 999
+modes = ["default", "autoEdit", "plan"]
+
 # Outside plan mode, exit_plan_mode would switch a run without a terminal to
 # yolo, so it stays refused there, as in Gemini's own plan policy.
 [[rule]]
