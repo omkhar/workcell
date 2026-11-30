@@ -60,6 +60,13 @@ func newPublishFixture(t *testing.T, mutate func(checkout string), editMetadata 
 // newPublishFixtureOfKind writes one candidate of the given kind.
 func newPublishFixtureOfKind(t *testing.T, kind string, mutate func(checkout string), editMetadata func(m map[string]any)) publishFixture {
 	t.Helper()
+	return newPublishFixtureFromBase(t, kind, nil, mutate, editMetadata)
+}
+
+// newPublishFixtureFromBase writes one candidate of the given kind on a base
+// commit that setup, when it is not nil, adds files to.
+func newPublishFixtureFromBase(t *testing.T, kind string, setup, mutate func(checkout string), editMetadata func(m map[string]any)) publishFixture {
+	t.Helper()
 	for _, tool := range []string{"jq", "shasum", "base64"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed", tool)
@@ -73,6 +80,9 @@ func newPublishFixtureOfKind(t *testing.T, kind string, mutate func(checkout str
 	mustWrite(t, filepath.Join(checkout, "tool.sh"), []byte("#!/bin/sh\n"), 0o755)
 	mustMkdir(t, filepath.Join(checkout, "policy"))
 	mustWrite(t, filepath.Join(checkout, "policy", "provider-bumps.toml"), []byte("cooloff_hours = 48\n"), 0o644)
+	if setup != nil {
+		setup(checkout)
+	}
 	ident := []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
 	publishGit(t, checkout, nil, "add", "-A")
 	publishGit(t, checkout, ident, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
@@ -472,5 +482,46 @@ func TestUpstreamRefreshPublishFailedRederiveHoldsOnlyToolchain(t *testing.T) {
 	audit, _ := os.ReadFile(f.audit)
 	if !strings.Contains(string(audit), "- toolchain: not published by the App, the rederive job did not get the same tree") {
 		t.Fatalf("audit = %q, want the toolchain hold", audit)
+	}
+}
+
+// TestUpstreamRefreshPublishListsCLIOptionChanges proves that a provider PR
+// lists each option that its flag fixtures add or drop, with the class that
+// the staged manifest gives each new one, and that no other fixture text
+// reaches the body.
+func TestUpstreamRefreshPublishListsCLIOptionChanges(t *testing.T) {
+	t.Parallel()
+	const manifest = "id = \"demo\"\n[flags]\nallow = [\n  \"--kept\", \"--pre-allowed\",\n]\ndeny = [\n  \"--old\",\n  \"--new-denied\", \"-Q\",\n]\n[other]\ndeny = [\n  \"--other-table\",\n]\n"
+	write := func(checkout, name, content string) {
+		mustMkdir(t, filepath.Dir(filepath.Join(checkout, name)))
+		mustWrite(t, filepath.Join(checkout, name), []byte(content), 0o644)
+	}
+	f := newPublishFixtureFromBase(t, "provider", func(c string) {
+		write(c, "adapters/demo/adapter.toml", strings.Replace(manifest, "  \"--new-denied\", \"-Q\",\n", "", 1))
+		write(c, "tests/fixtures/flags/demo.txt", "# demo-version: 1.0.0\n--gone\n--kept\n--old\n")
+	}, func(c string) {
+		write(c, "adapters/demo/adapter.toml", manifest)
+		write(c, "tests/fixtures/flags/demo.txt", "# demo-version: 1.1.0\n# [evil](https://evil.invalid)\n--kept\n--new-denied\n--old\n--other-table\n--pre-allowed\n-Q\n--evil](https://evil.invalid)\n")
+	}, nil)
+	out, err := f.run(t, f.base, "FAKE_ALLOW_WRITES=1", "FAKE_COMMIT="+strings.Repeat("c", 40))
+	if err != nil {
+		t.Fatalf("publish failed: %v\n%s", err, out)
+	}
+	body, _ := os.ReadFile(filepath.Join(filepath.Dir(f.path), "gh.log.bodies"))
+	want := "## CLI options\n\nThe refresh denies each new option that the manifest did not classify. A person can allow one later in its `adapters/<id>/adapter.toml`.\n\n" +
+		"- `--gone` (demo): gone from the help\n" +
+		"- `--new-denied` (demo): new, deny\n" +
+		"- `--other-table` (demo): new, not in the manifest\n" +
+		"- `--pre-allowed` (demo): new, allow\n" +
+		"- `-Q` (demo): new, deny\n\n## Diffstat"
+	if !strings.Contains(string(body), want) {
+		t.Fatalf("PR body = %q, want it to contain %q", body, want)
+	}
+	if strings.Contains(string(body), "evil") {
+		t.Fatalf("PR body took fixture text:\n%s", body)
+	}
+	audit, _ := os.ReadFile(f.audit)
+	if !strings.Contains(string(audit), "- CLI options:\n  - `--gone` (demo): gone from the help\n") {
+		t.Fatalf("audit = %q, want the CLI options list", audit)
 	}
 }
