@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1032,8 +1033,20 @@ var geminiAuthEnv = []string{
 // TestProviderWrapperPinsGeminiAuthEnv shows that each Gemini auth variable
 // comes from the mounted auth env file, or is empty, whatever the caller set,
 // and that a file the wrapper cannot read stops the launch.
+// geminiAuthPinDefinition matches each way that bash can define
+// pin_gemini_auth_env, so that a second definition cannot replace the one
+// that the probe below tests.
+var geminiAuthPinDefinition = regexp.MustCompile(`(?m)(?:^|[;&|(){}\s])(?:function\s+pin_gemini_auth_env\b|pin_gemini_auth_env\s*\(\s*\))`)
+
 func TestProviderWrapperPinsGeminiAuthEnv(t *testing.T) {
 	t.Parallel()
+	wrapper, err := os.ReadFile(filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(geminiAuthPinDefinition.FindAll(wrapper, -1)); got != 1 {
+		t.Fatalf("provider-wrapper.sh defines pin_gemini_auth_env %d times, want once", got)
+	}
 	probe := `set -euo pipefail
 workcell_die() { printf 'died: %s\n' "$*" >&2; exit 3; }
 source() {
