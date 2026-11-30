@@ -128,5 +128,6 @@ in by the proxy; the guest holds a placeholder. The rules are in `loop/SPEC.md`.
   there yet. Linux arm64 builds and passes the unit tests in CI, and has not run a session.
 - There is no release. See the top of this file.
 - A session works on a copy of your directory. `workcell pull` brings the work back, and `workcell diff` lists it first.
-  With `--mount` the guest writes straight into the real directory, and there is nothing to pull back.
+  With `--mount` the guest writes straight into the real directory, and there is nothing to pull back. That includes
+  `.git`, so a hook or git config the guest writes runs at your next git command on the host.
 - Only invariants listed in `escape/enforced.txt` have a passing test on a real VM. Nothing else is promised.

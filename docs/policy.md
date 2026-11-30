@@ -48,13 +48,16 @@ that one TCP port as it is. IP addresses are refused. With no entry, the guest h
 
 ### [workspace], [resources], [update]
 
-The reader checks the syntax of these tables, but not their keys yet. A typo in them passes silently.
-Use the flags instead:
+The reader checks the syntax of `[workspace]` and `[resources]`, but not their keys yet. A typo in them passes
+silently. Use the flags instead:
 
 - `--mount` makes the workspace live. Without it the guest gets a copy (A5). Under `--mount` a file with more than
   one hard link can be read but not changed, also when all its names lie inside the directory; a copy has no such limit.
+  The guest can write `.git` too, so a hook or git config it writes runs at your next git command on the host.
 - `--cpus` (1 to 32, default 2), `--memory` (at least 128MiB, default 1GiB) and `--disk` (default 1GiB).
-- `workcell update` installs provider CLIs. The `[update]` channel and cool-off of SPEC B10 are not read yet.
+- `workcell update` installs provider CLIs. Its `[update]` table takes four keys, each a string, and refuses any other,
+  naming the line: `channel` (`"stable"`, `"hold"` or an https URL), `cooloff` (a duration such as `"72h"`, not
+  negative), `ca`, and `key` (64 hex characters, the one public key trusted to sign the channel).
 - The `[update]` `ca` key, the only TLS root of the host's channel and artifact fetches, must be an absolute path no part
   of which lies in, or is a link into, the directory the session is run in (the guest's `/workspace`) or the data directory.
 
@@ -78,8 +81,8 @@ A repository's `workcell.toml` narrows your grants. It cannot widen them (I13).
 - `[[secret]]` rows, if it has any, keep only your rows with a name it also names. Your row whose host
   the narrowed allow list drops goes too. A dropped `signin:` row whose token host stays allowed refuses the
   session, since nothing would hide that endpoint's answers from the guest: name the row or drop the host.
-- Its `[workspace]`, `[resources]` and `[update]` tables are ignored. Of its `[[secret]]` rows only the
-  `name` is used, but `source` is still required.
+- Its `[workspace]` and `[resources]` tables are ignored, and an `[update]` table is refused. Of its
+  `[[secret]]` rows only the `name` is used, but `source` is still required.
 
 A `workcell.toml` that is a symbolic link, a pipe or a directory is ignored, with a line on stderr. One
 that does not parse stops the session before anything starts.

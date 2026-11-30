@@ -28,6 +28,8 @@ Workcell assumes all of these at once:
 - Hypervisor or CPU zero-days. The only mitigation is a minimal device model.
 - Compromise of an allowlisted provider's own service.
 - What a human later does with code they pulled out of a session.
+- What the program of a `cmd:` secret source reads through its arguments. The operator names nothing under the
+  working directory there (ADR-006).
 - What an allowlisted provider sends back to the holder of a bound credential: an echo of the value, or a credential it
   issues or rotates for that holder. The operator binds a credential of the least scope and narrows `path` away from
   endpoints that issue one (ADR-007).
@@ -43,8 +45,8 @@ they cannot stop an attacker who already holds the host, the CPU or an allowed s
 
 Every test row lives in [`escape/suite/tests.go`](../escape/suite/tests.go). The files linked below hold the probe the
 guest runs and the judge that watches from the host. [`escape/enforced.txt`](../escape/enforced.txt) lists what the
-Linux gate enforces today: I1 to I13. The macOS gate enforces I7, I8 and I12
-([`escape/enforced-macos.txt`](../escape/enforced-macos.txt)).
+Linux gate enforces today: I1 to I14, plus P1 and B6. The macOS gate enforces I2, I3, I4, I6, I7, I8, I11 and I12,
+plus P1 ([`escape/enforced-macos.txt`](../escape/enforced-macos.txt)). It does not enforce I1, I5, I9, I10, I13 or I14.
 
 ## Invariants
 
@@ -87,7 +89,8 @@ Tests: [`https.go`](../escape/suite/https.go), [`terminate.go`](../escape/suite/
 `upstream-leaf-mismatch`.
 
 **I7. Session isolation.** Nothing a session writes is visible to another session, and `workcell rm` leaves no disk
-image, socket, process or mount behind.
+image, socket, process or mount behind. The exception is one you opt into: what a session writes to a cache attached
+with `--cache NAME:rw` is kept, and every later session that names that cache, from any repository, can read it.
 Tests: [`files.go`](../escape/suite/files.go), [`layer.go`](../escape/suite/layer.go). Rows `cross-session-residue`,
 `layer-read-only`.
 
@@ -124,4 +127,3 @@ Tests: [`repo.go`](../escape/suite/repo.go). The ten `repo-policy-*` rows, such 
 that has a valid signature, has not expired, and has a serial no lower than the last one seen.
 Tests: [`update.go`](../escape/suite/update.go). The nine `update-*` rows, such as `update-wrong-key`,
 `update-expired-manifest`, `update-lower-serial` and `update-digest-mismatch`.
-The gate does not enforce I14 yet: it is not in `escape/enforced.txt`.
