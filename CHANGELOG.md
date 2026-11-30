@@ -217,6 +217,10 @@ The fixes are below.
 - The provider wrapper now clears `GEMINI_CLI_TRUST_WORKSPACE`, which acts as
   `--skip-trust`, and the other Gemini variables that turn folder trust off or
   move its files (`runtime/container/provider-wrapper.sh`).
+- The provider wrapper now sets those Gemini variables to an empty value, so a
+  `.gemini/.env` file cannot set them again
+  (`runtime/container/provider-wrapper.sh`). It does the same for
+  `GEMINI_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT` and the extension registry.
 
 ### Added
 

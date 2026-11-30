@@ -118,16 +118,27 @@ Workcell seeds Gemini's trusted-folders state for `/workspace` on the managed
 path so masked ephemeral sessions do not force a restart-based trust prompt.
 `breakglass` restores Gemini's own folder-trust flow. The managed policy refuses
 `--skip-trust`, which would skip that flow
-(`internal/providerpolicy/providerpolicy.go`). The provider wrapper clears the
-environment variables that do the same or move the files that Workcell seeds
+(`internal/providerpolicy/providerpolicy.go`). The provider wrapper sets these
+environment variables to an empty value, which Gemini reads as unset
 (`runtime/container/provider-wrapper.sh`):
 
 - `GEMINI_CLI_TRUST_WORKSPACE`, which acts as `--skip-trust`
 - `GEMINI_CLI_INTEGRATION_TEST` and `VITEST`, which turn folder trust off
-- `GEMINI_CLI_IDE_*`, through which an IDE connection reports its own trust
-- `GEMINI_CLI_TRUSTED_FOLDERS_PATH`, `GEMINI_CLI_HOME` and
-  `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`, which move the trust and settings files
+- the six `GEMINI_CLI_IDE_*` variables, through which an IDE reports its trust
+- `GEMINI_CLI_TRUSTED_FOLDERS_PATH`, `GEMINI_CLI_HOME`,
+  `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `GEMINI_CLI_SYSTEM_DEFAULTS_PATH`,
+  which move the trust and settings files
 - `GEMINI_EXP`, whose file can turn off the server-side admin controls
+- `GEMINI_SYSTEM_MD`, `GEMINI_WRITE_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT`,
+  `GEMINI_CLI_EXTENSION_REGISTRY_URI`, `NODE_OPTIONS` and the sandbox variables
+
+Gemini loads the first `.env` file it finds, such as `.gemini/.env` or
+`~/.gemini/.env`. It sets only variables that are not already set. The agent
+can write those files, so an empty value keeps a file from setting one again.
+Gemini deletes `GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the wrapper
+clears it but cannot pin it. It only picks the authentication type.
+Endpoint variables such as `GOOGLE_GEMINI_BASE_URL` and `CODE_ASSIST_ENDPOINT`,
+the proxy variables and `GEMINI_TELEMETRY_*` stay with the egress controls.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

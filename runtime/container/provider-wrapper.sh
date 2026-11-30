@@ -304,33 +304,57 @@ codex_app_server_sandbox_args() {
 sanitize_gemini_sandbox_env() {
   local env_name=""
 
+  # Gemini copies each key of the first .env file it finds (.gemini/.env in
+  # the workspace or a parent, ~/.gemini/.env, ~/.env) into its environment
+  # unless the variable is already set, and the agent can write those files.
+  # So each variable below is set to an empty value, which every Gemini read
+  # treats as unset, and a .env file cannot set it again. The exec sets
+  # GEMINI_SANDBOX=false.
   unset GEMINI_SANDBOX
-  unset GEMINI_SANDBOX_IMAGE
-  unset GEMINI_SANDBOX_IMAGE_DEFAULT
-  unset GEMINI_SANDBOX_PROXY_COMMAND
-  unset BUILD_SANDBOX
-  unset SANDBOX
-  unset SANDBOX_FLAGS
-  unset SANDBOX_MOUNTS
-  unset SANDBOX_ENV
-  unset SANDBOX_PORTS
-  unset SANDBOX_SET_UID_GID
-  unset SEATBELT_PROFILE
+  export GEMINI_SANDBOX_IMAGE=""
+  export GEMINI_SANDBOX_IMAGE_DEFAULT=""
+  export GEMINI_SANDBOX_PROXY_COMMAND=""
+  export BUILD_SANDBOX=""
+  export SANDBOX=""
+  export SANDBOX_FLAGS=""
+  export SANDBOX_MOUNTS=""
+  export SANDBOX_ENV=""
+  export SANDBOX_PORTS=""
+  export SANDBOX_SET_UID_GID=""
+  export SEATBELT_PROFILE=""
   # Each of these widens Gemini folder trust or moves the settings or trust
   # files that Workcell seeds: GEMINI_CLI_TRUST_WORKSPACE=true acts as
   # --skip-trust, and the test variables turn folder trust off.
-  unset GEMINI_CLI_TRUST_WORKSPACE
-  unset GEMINI_CLI_TRUSTED_FOLDERS_PATH
-  unset GEMINI_CLI_HOME
-  unset GEMINI_CLI_SYSTEM_DEFAULTS_PATH
-  unset GEMINI_CLI_INTEGRATION_TEST
-  unset VITEST
+  export GEMINI_CLI_TRUST_WORKSPACE=""
+  export GEMINI_CLI_TRUSTED_FOLDERS_PATH=""
+  export GEMINI_CLI_HOME=""
+  export GEMINI_CLI_SYSTEM_SETTINGS_PATH=""
+  export GEMINI_CLI_SYSTEM_DEFAULTS_PATH=""
+  export GEMINI_CLI_INTEGRATION_TEST=""
+  export VITEST=""
   # A GEMINI_EXP file can turn off the server-side admin controls experiment.
-  unset GEMINI_EXP
-  # An IDE companion connection reports its own workspace trust.
+  export GEMINI_EXP=""
+  # An IDE companion connection reports its own workspace trust. Gemini
+  # reads only these six names.
   for env_name in "${!GEMINI_CLI_IDE_@}"; do
     unset "${env_name}"
   done
+  export GEMINI_CLI_IDE_AUTH_TOKEN=""
+  export GEMINI_CLI_IDE_PID=""
+  export GEMINI_CLI_IDE_SERVER_PORT=""
+  export GEMINI_CLI_IDE_SERVER_STDIO_ARGS=""
+  export GEMINI_CLI_IDE_SERVER_STDIO_COMMAND=""
+  export GEMINI_CLI_IDE_WORKSPACE_PATH=""
+  # The system prompt, experimental agent and extension registry overrides.
+  export GEMINI_SYSTEM_MD=""
+  export GEMINI_WRITE_SYSTEM_MD=""
+  export GEMINI_CLI_EXP_AGENT=""
+  export GEMINI_CLI_EXTENSION_REGISTRY_URI=""
+  # Gemini deletes this one when it reads it, so it cannot stay set.
+  unset GEMINI_CLI_AUTH_OVERRIDE
+  # Node reads NODE_OPTIONS only at start; the empty value keeps a .env file
+  # from setting it for the commands that Gemini runs.
+  export NODE_OPTIONS=""
 }
 
 gemini_provider_script_path() {

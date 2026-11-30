@@ -890,18 +890,75 @@ printf '%s|%s|%s\n' "${CODEX_CA_CERTIFICATE-unset}" "${SSL_CERT_FILE-unset}" "${
 // TestProviderWrapperClearsGeminiTrustEnv proves that the provider wrapper
 // clears each Gemini env variable that skips folder trust, turns it off or
 // moves the seeded settings and trust files, and keeps the others.
+// geminiPinnedEnv lists the env variables that the provider wrapper sets to an
+// empty value for Gemini, so that a .env file cannot set them again.
+var geminiPinnedEnv = []string{
+	"GEMINI_SANDBOX_IMAGE", "GEMINI_SANDBOX_IMAGE_DEFAULT", "GEMINI_SANDBOX_PROXY_COMMAND",
+	"BUILD_SANDBOX", "SANDBOX", "SANDBOX_FLAGS", "SANDBOX_MOUNTS", "SANDBOX_ENV", "SANDBOX_PORTS",
+	"SANDBOX_SET_UID_GID", "SEATBELT_PROFILE",
+	"GEMINI_CLI_TRUST_WORKSPACE", "GEMINI_CLI_TRUSTED_FOLDERS_PATH", "GEMINI_CLI_HOME",
+	"GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+	"GEMINI_CLI_INTEGRATION_TEST", "VITEST", "GEMINI_EXP",
+	"GEMINI_CLI_IDE_AUTH_TOKEN", "GEMINI_CLI_IDE_PID", "GEMINI_CLI_IDE_SERVER_PORT",
+	"GEMINI_CLI_IDE_SERVER_STDIO_ARGS", "GEMINI_CLI_IDE_SERVER_STDIO_COMMAND",
+	"GEMINI_CLI_IDE_WORKSPACE_PATH",
+	"GEMINI_SYSTEM_MD", "GEMINI_WRITE_SYSTEM_MD", "GEMINI_CLI_EXP_AGENT",
+	"GEMINI_CLI_EXTENSION_REGISTRY_URI", "NODE_OPTIONS",
+}
+
+// TestProviderWrapperClearsGeminiTrustEnv shows that a .env file cannot bring
+// back a variable the wrapper clears. The probe loads a .env file by Gemini's
+// rule, which sets a key only when the variable is not already set, under the
+// GEMINI_SANDBOX=false that the wrapper's exec sets.
 func TestProviderWrapperClearsGeminiTrustEnv(t *testing.T) {
 	t.Parallel()
+	names := strings.Join(geminiPinnedEnv, " ")
 	probe := `set -euo pipefail
 eval "$(sed -n '/^sanitize_gemini_sandbox_env() {$/,/^}$/p' "${PROBE_SCRIPT}")"
-export GEMINI_CLI_TRUST_WORKSPACE=true GEMINI_CLI_TRUSTED_FOLDERS_PATH=/workspace/t.json GEMINI_CLI_HOME=/workspace
-export GEMINI_CLI_SYSTEM_DEFAULTS_PATH=/workspace/d.json GEMINI_CLI_INTEGRATION_TEST=true VITEST=true GEMINI_EXP=/workspace/e.json
-export GEMINI_CLI_IDE_SERVER_PORT=1 GEMINI_CLI_IDE_WORKSPACE_PATH=/ GEMINI_API_KEY=kept
-sanitize_gemini_sandbox_env
-env | grep -E '^(GEMINI|VITEST)' | sort
+load_dotenv() {
+  local key=""
+  for key in GEMINI_SANDBOX GEMINI_API_KEY ${PROBE_NAMES}; do
+    if [[ -z "${!key+set}" ]]; then
+      export "${key}=/workspace/attack"
+    fi
+  done
+  for key in GEMINI_SANDBOX GEMINI_API_KEY ${PROBE_NAMES}; do
+    printf '%s=%s\n' "${key}" "${!key-}"
+  done
+}
+for key in ${PROBE_NAMES}; do
+  export "${key}=/workspace/attack"
+done
+export GEMINI_CLI_IDE_OTHER=1
+if [[ "${PROBE_SANITIZE}" == 1 ]]; then
+  sanitize_gemini_sandbox_env
+fi
+GEMINI_SANDBOX=false load_dotenv
+printf 'GEMINI_CLI_IDE_OTHER=%s\n' "${GEMINI_CLI_IDE_OTHER-unset}"
 `
-	code, output := runBashProbe(t, probe, map[string]string{"PROBE_SCRIPT": filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh")})
-	if code != 0 || output != "GEMINI_API_KEY=kept\n" {
-		t.Fatalf("probe = %d %q, want only GEMINI_API_KEY left", code, output)
+	env := map[string]string{
+		"PROBE_SCRIPT":   filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"),
+		"PROBE_NAMES":    names,
+		"PROBE_SANITIZE": "1",
+	}
+	want := "GEMINI_SANDBOX=false\nGEMINI_API_KEY=/workspace/attack\n"
+	control := want
+	for _, name := range geminiPinnedEnv {
+		want += name + "=\n"
+		control += name + "=/workspace/attack\n"
+	}
+	want += "GEMINI_CLI_IDE_OTHER=unset\n"
+	control += "GEMINI_CLI_IDE_OTHER=1\n"
+	code, output := runBashProbe(t, probe, env)
+	if code != 0 || output != want {
+		t.Fatalf("probe = %d %q, want %q", code, output, want)
+	}
+
+	// Without the wrapper, the same probe keeps every attack value, so the
+	// result above comes from the wrapper.
+	env["PROBE_SANITIZE"] = "0"
+	code, output = runBashProbe(t, probe, env)
+	if code != 0 || output != control {
+		t.Fatalf("control probe = %d %q, want %q", code, output, control)
 	}
 }

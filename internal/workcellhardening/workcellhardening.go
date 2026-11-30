@@ -2021,40 +2021,54 @@ func CheckCopilotDockerRun(rootDir string) error {
 
 // geminiSandboxEnvKnobs lists the twelve Gemini sandbox env variables that the
 // shell's `for gemini_sandbox_env in ...` loop asserted the provider wrapper
-// scrubs.  Order matches the shell verbatim so the generated checks reproduce
+// scrubs; the wrapper now sets all but GEMINI_SANDBOX to an empty value.  Order matches the shell verbatim so the generated checks reproduce
 // the shell's first-failure stderr exactly.  Each knob is a fixed
 // single-quoted shell literal, matched by `grep -Fq`.
 var geminiSandboxEnvKnobs = []string{
 	"unset GEMINI_SANDBOX",
-	"unset GEMINI_SANDBOX_IMAGE",
-	"unset GEMINI_SANDBOX_IMAGE_DEFAULT",
-	"unset GEMINI_SANDBOX_PROXY_COMMAND",
-	"unset BUILD_SANDBOX",
-	"unset SANDBOX",
-	"unset SANDBOX_FLAGS",
-	"unset SANDBOX_MOUNTS",
-	"unset SANDBOX_ENV",
-	"unset SANDBOX_PORTS",
-	"unset SANDBOX_SET_UID_GID",
-	"unset SEATBELT_PROFILE",
+	`export GEMINI_SANDBOX_IMAGE=""`,
+	`export GEMINI_SANDBOX_IMAGE_DEFAULT=""`,
+	`export GEMINI_SANDBOX_PROXY_COMMAND=""`,
+	`export BUILD_SANDBOX=""`,
+	`export SANDBOX=""`,
+	`export SANDBOX_FLAGS=""`,
+	`export SANDBOX_MOUNTS=""`,
+	`export SANDBOX_ENV=""`,
+	`export SANDBOX_PORTS=""`,
+	`export SANDBOX_SET_UID_GID=""`,
+	`export SEATBELT_PROFILE=""`,
 }
 
 // geminiTrustEnvKnobs lists the Gemini env variables that widen folder trust,
-// move the seeded settings or trust files, or turn off the admin controls
-// experiment, which the provider wrapper must also scrub. Each is a fixed
-// string matched by grep -Fq, as each sandbox knob is.
+// move the seeded settings or trust files, turn off the admin controls
+// experiment, or override the system prompt, the experimental agent, the
+// extension registry or NODE_OPTIONS. The provider wrapper sets each to an
+// empty value, so a .env file cannot set it again. Each is a fixed string
+// matched by grep -Fq, as each sandbox knob is.
 var geminiTrustEnvKnobs = []string{
-	"unset GEMINI_CLI_TRUST_WORKSPACE",
-	"unset GEMINI_CLI_TRUSTED_FOLDERS_PATH",
-	"unset GEMINI_CLI_HOME",
-	"unset GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
-	"unset GEMINI_CLI_INTEGRATION_TEST",
-	"unset VITEST",
-	"unset GEMINI_EXP",
+	`export GEMINI_CLI_TRUST_WORKSPACE=""`,
+	`export GEMINI_CLI_TRUSTED_FOLDERS_PATH=""`,
+	`export GEMINI_CLI_HOME=""`,
+	`export GEMINI_CLI_SYSTEM_SETTINGS_PATH=""`,
+	`export GEMINI_CLI_SYSTEM_DEFAULTS_PATH=""`,
+	`export GEMINI_CLI_INTEGRATION_TEST=""`,
+	`export VITEST=""`,
+	`export GEMINI_EXP=""`,
 	`for env_name in "${!GEMINI_CLI_IDE_@}"; do`,
+	`export GEMINI_CLI_IDE_AUTH_TOKEN=""`,
+	`export GEMINI_CLI_IDE_PID=""`,
+	`export GEMINI_CLI_IDE_SERVER_PORT=""`,
+	`export GEMINI_CLI_IDE_SERVER_STDIO_ARGS=""`,
+	`export GEMINI_CLI_IDE_SERVER_STDIO_COMMAND=""`,
+	`export GEMINI_CLI_IDE_WORKSPACE_PATH=""`,
+	`export GEMINI_SYSTEM_MD=""`,
+	`export GEMINI_WRITE_SYSTEM_MD=""`,
+	`export GEMINI_CLI_EXP_AGENT=""`,
+	`export GEMINI_CLI_EXTENSION_REGISTRY_URI=""`,
+	`export NODE_OPTIONS=""`,
 }
 
-// providerLauncherAuthorityChecks returns the thirty-eight provider-launcher-authority
+// providerLauncherAuthorityChecks returns the fifty provider-launcher-authority
 // invariants in the same order as the former inline block in
 // scripts/verify-invariants.sh (the block between the Copilot / docker-run
 // group `go_verify_citools` call and the pinned-native-Claude-exec probe at the
@@ -2244,7 +2258,7 @@ func providerLauncherAuthorityChecks() []check {
 	return cs
 }
 
-// CheckProviderLauncherAuthority runs the thirty-eight provider-launcher-authority
+// CheckProviderLauncherAuthority runs the fifty provider-launcher-authority
 // invariants against the repo rooted at rootDir, in the shell's original order.
 // It returns nil when every invariant holds (the shell's exit 0), or an error
 // whose message equals the shell's stderr for the first violated invariant (the

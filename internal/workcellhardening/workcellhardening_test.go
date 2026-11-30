@@ -2456,25 +2456,37 @@ workcell_provider_parent_is_launcher() {
   parent_exe="$(readlink "/proc/${PPID}/exe")"
 }
 unset GEMINI_SANDBOX
-unset GEMINI_SANDBOX_IMAGE
-unset GEMINI_SANDBOX_IMAGE_DEFAULT
-unset GEMINI_SANDBOX_PROXY_COMMAND
-unset BUILD_SANDBOX
-unset SANDBOX
-unset SANDBOX_FLAGS
-unset SANDBOX_MOUNTS
-unset SANDBOX_ENV
-unset SANDBOX_PORTS
-unset SANDBOX_SET_UID_GID
-unset SEATBELT_PROFILE
-unset GEMINI_CLI_TRUST_WORKSPACE
-unset GEMINI_CLI_TRUSTED_FOLDERS_PATH
-unset GEMINI_CLI_HOME
-unset GEMINI_CLI_SYSTEM_DEFAULTS_PATH
-unset GEMINI_CLI_INTEGRATION_TEST
-unset VITEST
-unset GEMINI_EXP
+export GEMINI_SANDBOX_IMAGE=""
+export GEMINI_SANDBOX_IMAGE_DEFAULT=""
+export GEMINI_SANDBOX_PROXY_COMMAND=""
+export BUILD_SANDBOX=""
+export SANDBOX=""
+export SANDBOX_FLAGS=""
+export SANDBOX_MOUNTS=""
+export SANDBOX_ENV=""
+export SANDBOX_PORTS=""
+export SANDBOX_SET_UID_GID=""
+export SEATBELT_PROFILE=""
+export GEMINI_CLI_TRUST_WORKSPACE=""
+export GEMINI_CLI_TRUSTED_FOLDERS_PATH=""
+export GEMINI_CLI_HOME=""
+export GEMINI_CLI_SYSTEM_SETTINGS_PATH=""
+export GEMINI_CLI_SYSTEM_DEFAULTS_PATH=""
+export GEMINI_CLI_INTEGRATION_TEST=""
+export VITEST=""
+export GEMINI_EXP=""
 for env_name in "${!GEMINI_CLI_IDE_@}"; do
+export GEMINI_CLI_IDE_AUTH_TOKEN=""
+export GEMINI_CLI_IDE_PID=""
+export GEMINI_CLI_IDE_SERVER_PORT=""
+export GEMINI_CLI_IDE_SERVER_STDIO_ARGS=""
+export GEMINI_CLI_IDE_SERVER_STDIO_COMMAND=""
+export GEMINI_CLI_IDE_WORKSPACE_PATH=""
+export GEMINI_SYSTEM_MD=""
+export GEMINI_WRITE_SYSTEM_MD=""
+export GEMINI_CLI_EXP_AGENT=""
+export GEMINI_CLI_EXTENSION_REGISTRY_URI=""
+export NODE_OPTIONS=""
 unset GH_CONFIG_DIR
 copilot_github_token="$(workcell_load_copilot_github_token)"
 token_file="$(head -n1 "${WORKCELL_RUNTIME_COPILOT_TOKEN_FILE_PATH}")"
@@ -2616,21 +2628,21 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 			// One of the twelve Gemini sandbox scrub checks (resolved variable
 			// needle): the last knob removed proves the interpolated message.
 			name:             "provider wrapper missing gemini sandbox knob",
-			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, "unset SEATBELT_PROFILE", "unset OTHER_PROFILE", 1),
+			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, `export SEATBELT_PROFILE=""`, `export OTHER_PROFILE=""`, 1),
 			workcellLauncher: providerLauncherAuthorityHappyWorkcellLauncher,
 			launcherCommon:   providerLauncherAuthorityHappyLauncherCommon,
 			rustLib:          providerLauncherAuthorityHappyLib,
-			wantErr:          "Expected provider wrapper to scrub Gemini sandbox env knob: unset SEATBELT_PROFILE",
+			wantErr:          `Expected provider wrapper to scrub Gemini sandbox env knob: export SEATBELT_PROFILE=""`,
 		},
 		{
 			// A Gemini trust scrub check: without the clear, the variable acts
 			// as --skip-trust.
 			name:             "provider wrapper missing gemini trust knob",
-			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, "unset GEMINI_CLI_TRUST_WORKSPACE", "unset OTHER_WORKSPACE", 1),
+			providerWrapper:  strings.Replace(providerLauncherAuthorityHappyProviderWrapper, `export GEMINI_CLI_TRUST_WORKSPACE=""`, `export OTHER_WORKSPACE=""`, 1),
 			workcellLauncher: providerLauncherAuthorityHappyWorkcellLauncher,
 			launcherCommon:   providerLauncherAuthorityHappyLauncherCommon,
 			rustLib:          providerLauncherAuthorityHappyLib,
-			wantErr:          "Expected provider wrapper to scrub Gemini trust env knob: unset GEMINI_CLI_TRUST_WORKSPACE",
+			wantErr:          `Expected provider wrapper to scrub Gemini trust env knob: export GEMINI_CLI_TRUST_WORKSPACE=""`,
 		},
 		{
 			// Escaped-exec needle (pinned Claude line, trailing backslash): drop
@@ -2716,11 +2728,11 @@ func TestCheckProviderLauncherAuthority(t *testing.T) {
 }
 
 // TestCheckProviderLauncherAuthorityCount asserts the check list contains
-// exactly thirty-eight invariants, guarding against an accidentally truncated or
+// exactly fifty invariants, guarding against an accidentally truncated or
 // duplicated migration of the shell block.
 func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 	got := len(providerLauncherAuthorityChecks())
-	const want = 38
+	const want = 50
 	if got != want {
 		t.Fatalf("providerLauncherAuthorityChecks() has %d checks, want %d", got, want)
 	}
@@ -2728,7 +2740,7 @@ func TestCheckProviderLauncherAuthorityCount(t *testing.T) {
 
 // TestCheckProviderLauncherAuthorityRealRepo asserts that the real
 // provider-wrapper.sh, workcell-launcher.rs, launcher_common.rs, and lib.rs in
-// this repository satisfy all thirty-eight provider-launcher-authority invariants.
+// this repository satisfy all fifty provider-launcher-authority invariants.
 // This is the key guard against a mis-transcribed needle, a mis-resolved
 // variable needle, or a wrong target file: if any Go pattern is not a byte-exact
 // substring of the actual file (or the wrong file), this test fails with the
