@@ -74,6 +74,7 @@ for (const file of files.filter((name) => exportsAll(exportsOf(name), [...coreNa
     ['headless', core.ApprovalMode.DEFAULT, false],
     ['yolo', core.ApprovalMode.YOLO, true],
     ['plan', core.ApprovalMode.PLAN, true],
+    ['planHeadless', core.ApprovalMode.PLAN, false],
   ]) {
     const config = await core.createPolicyEngineConfig(policySettings, mode, undefined, interactive);
     const engine = new core.PolicyEngine(config);

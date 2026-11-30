@@ -956,11 +956,12 @@ WORKCELL_GO_BIN="${GO_BIN}" \
 # discovery command and auto memory in both settings files.
 # tests/gemini/admin-policy-probe.mjs asks Gemini's own policy engine for its
 # decisions and runs each tool's own prompt check, so a policy that asks
-# without a prompt fails as a gap. With the root-owned admin policy, Gemini
-# must keep the decisions of its own policy files in every mode but yolo. Yolo
-# mode must allow each call, as before. Without the admin policy, the same
-# plants must allow each call in every mode, so the canary still reaches
-# Gemini's policy loader.
+# without a prompt fails as a gap. With the root-owned admin policy, no plant
+# may widen a decision of Gemini's own policy files outside yolo mode. Yolo
+# mode must allow each call, as before. Plan mode without a terminal, which
+# only a yolo run can reach, must still let the run leave plan mode. Without
+# the admin policy, the same plants must allow each call in every mode, so the
+# canary still reaches Gemini's policy loader.
 gemini_policy_canary_script="$(
   cat <<'SCRIPT'
 set -euo pipefail
@@ -1015,7 +1016,8 @@ check admin-policy '.admin == ["Admin: workcell.toml"] and .sandbox == false
   and .modes.autoEdit == each("allow") + {shell: "ask_user", skill: "ask_user", enter: "ask_user", exit: "deny"} + planted
   and .modes.headless == each("deny") + planted
   and .modes.yolo == each("allow")
-  and .modes.plan == each("deny") + {plan: "allow", fetch: "ask_user", skill: "ask_user", enter: "allow", exit: "ask_user"} + planted'
+  and .modes.plan == each("deny") + {plan: "allow", fetch: "ask_user", skill: "ask_user", enter: "allow", exit: "ask_user"} + planted
+  and .modes.planHeadless == each("deny") + {plan: "allow", enter: "allow", exit: "allow"} + planted'
 check control '.admin == ["Admin: planted.toml"] and ([.modes[]] | unique) == [each("allow")]' \
   WORKCELL_POLICY_SYSTEM_DIR="${c}/none"
 SCRIPT
