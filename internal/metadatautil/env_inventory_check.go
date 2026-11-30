@@ -7,15 +7,39 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/omkhar/workcell/internal/adapters"
 	"github.com/omkhar/workcell/internal/rootio"
 )
 
+// EnvInventory is a parsed fixture of the env variables that the pinned
+// Gemini bundle reads.
+type EnvInventory struct {
+	Version string
+	Reasons map[string]string
+	Entries []EnvInventoryEntry
+}
+
+const (
+	envClassPinned    = "pinned"
+	envClassSet       = "set"
+	envInventoryLimit = 1 << 20
+)
+
+// EnvFixturePath is the checked-in inventory of the Gemini bundle.
+func EnvFixturePath(root string) string {
+	return filepath.Join(root, "tests", "fixtures", "env", "gemini.txt")
+}
+
 var (
+	envFixtureStampRE = regexp.MustCompile(`^# gemini-version: ([0-9]+\.[0-9]+\.[0-9]+)$`)
+	envReasonIDRE     = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	// The "*" of a pinned family stands for a word of capitals and digits.
 	envFamilyStarRE = regexp.MustCompile(`^[A-Z0-9]+$`)
 	// The provider wrapper pins a variable with export NAME="..." in
@@ -27,6 +51,182 @@ var (
 
 // CheckEnvInventory below fails until each variable of the env inventory is
 // classified. scripts/check-env-inventory.sh runs it in container smoke.
+
+// ParseEnvInventory parses fixture data read from path.
+func ParseEnvInventory(path string, data []byte) (EnvInventory, error) {
+	inv := EnvInventory{Reasons: map[string]string{}}
+	seen := map[string]bool{}
+	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if m := envFixtureStampRE.FindStringSubmatch(line); m != nil {
+			if inv.Version != "" {
+				return inv, fmt.Errorf("%s:%d: a second stamp", path, i+1)
+			}
+			inv.Version = m[1]
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		switch {
+		case len(fields) == 3 && fields[0] == "reason" && envReasonIDRE.MatchString(fields[1]) && fields[2] != "":
+			if _, ok := inv.Reasons[fields[1]]; ok || fields[1] == envClassPinned || fields[1] == envClassSet || fields[1] == envClassUnclassified {
+				return inv, fmt.Errorf("%s:%d: reason %s is defined twice or reserved", path, i+1, fields[1])
+			}
+			inv.Reasons[fields[1]] = fields[2]
+		case len(fields) == 3 && (fields[0] == "name" || fields[0] == "family") || len(fields) == 4 && fields[0] == "dynamic":
+			entry := EnvInventoryEntry{Kind: fields[0], Key: fields[1], Class: fields[2]}
+			if entry.Kind == "dynamic" {
+				if count, err := strconv.Atoi(fields[3]); err == nil && count > 0 && strconv.Itoa(count) == fields[3] {
+					entry.Count = count
+				}
+			}
+			if seen[entry.Kind+"\t"+entry.Key] || entry.Key == "" || entry.Class == "" || entry.Kind == "dynamic" && entry.Count == 0 {
+				return inv, fmt.Errorf("%s:%d: invalid or repeated entry %q", path, i+1, line)
+			}
+			seen[entry.Kind+"\t"+entry.Key] = true
+			inv.Entries = append(inv.Entries, entry)
+		default:
+			return inv, fmt.Errorf("%s:%d: invalid line %q", path, i+1, line)
+		}
+	}
+	if inv.Version == "" {
+		return inv, fmt.Errorf("%s: want one \"# gemini-version: X.Y.Z\" stamp", path)
+	}
+	if len(inv.Entries) == 0 {
+		return inv, fmt.Errorf("%s: no entries", path)
+	}
+	return inv, nil
+}
+
+// ReadEnvInventory reads the fixture under root without following a symlink.
+func ReadEnvInventory(root string) (EnvInventory, error) {
+	path := EnvFixturePath(root)
+	data, err := rootio.ReadFileNoFollow(path, "env fixture", envInventoryLimit)
+	if err != nil {
+		return EnvInventory{}, err
+	}
+	return ParseEnvInventory(path, data)
+}
+
+// RenderEnvInventory renders inv as fixture text.
+func RenderEnvInventory(inv EnvInventory) []byte {
+	var b strings.Builder
+	b.WriteString("# Environment variables that the PINNED Gemini CLI bundle reads. The stamp must equal the pin.\n")
+	fmt.Fprintf(&b, "# gemini-version: %s\n", inv.Version)
+	b.WriteString("# Regenerate: workcell-citools env-inventory write. A new line is \"unclassified\" until classified.\n")
+	b.WriteString("# Lines are tab-separated. KIND is name, family (\"*\" marks a computed part) or dynamic (a\n")
+	b.WriteString("# use that names no variable, then its count of uses). CLASS is pinned (the provider wrapper\n")
+	b.WriteString("# pins it, so a .env file cannot set it), set (Workcell sets it at the exec) or the id of a\n")
+	b.WriteString("# reason that passes it. A dynamic entry keeps its class only while its count is unchanged.\n")
+	for _, id := range slices.Sorted(maps.Keys(inv.Reasons)) {
+		fmt.Fprintf(&b, "reason\t%s\t%s\n", id, inv.Reasons[id])
+	}
+	entries := slices.Clone(inv.Entries)
+	slices.SortFunc(entries, compareEnvEntries)
+	for _, entry := range entries {
+		fmt.Fprintf(&b, "%s\t%s\t%s", entry.Kind, entry.Key, entry.Class)
+		if entry.Kind == "dynamic" {
+			fmt.Fprintf(&b, "\t%d", entry.Count)
+		}
+		b.WriteString("\n")
+	}
+	return []byte(b.String())
+}
+
+func geminiPin(root string) (string, error) {
+	manifests, err := inventoriedManifests(root)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(manifests, func(m adapters.Manifest) bool { return m.ID == "gemini" })
+	if i < 0 {
+		return "", errors.New("no gemini adapter manifest")
+	}
+	return adapterPin(root, manifests[i])
+}
+
+// RenderEnvInventoryFromBundle renders the fixture for the bundle in dir. It
+// keeps the reasons and the class of each entry that the current fixture
+// already lists, a dynamic entry only at the same count, and stamps the
+// Gemini pin.
+func RenderEnvInventoryFromBundle(root, dir string) ([]byte, error) {
+	entries, err := ReadBundleEnv(dir)
+	if err != nil {
+		return nil, err
+	}
+	pin, err := geminiPin(root)
+	if err != nil {
+		return nil, err
+	}
+	inv := EnvInventory{Version: pin, Reasons: map[string]string{}}
+	current, err := ReadEnvInventory(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	classes := map[string]string{}
+	for _, entry := range current.Entries {
+		classes[fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count)] = entry.Class
+	}
+	for _, entry := range entries {
+		if class, ok := classes[fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count)]; ok {
+			entry.Class = class
+		}
+		inv.Entries = append(inv.Entries, entry)
+	}
+	for id, text := range current.Reasons {
+		if slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class == id }) {
+			inv.Reasons[id] = text
+		}
+	}
+	return RenderEnvInventory(inv), nil
+}
+
+// CompareEnvInventory fails when the fixture lists other entries than the
+// bundle in dir, or its stamp differs from the Gemini pin.
+func CompareEnvInventory(root, dir string) error {
+	want, err := RenderEnvInventoryFromBundle(root, dir)
+	if err != nil {
+		return err
+	}
+	path := EnvFixturePath(root)
+	got, err := rootio.ReadFileNoFollow(path, "env fixture", envInventoryLimit)
+	if err != nil {
+		return err
+	}
+	if string(got) != string(want) {
+		return fmt.Errorf("%s differs from the bundle inventory:\n%s", path, want)
+	}
+	return nil
+}
+
+// WriteEnvInventory renders the fixture for the bundle in dir and replaces it
+// through a no-follow parent, so a symlinked directory cannot redirect it.
+func WriteEnvInventory(root, dir string) error {
+	fixture, err := RenderEnvInventoryFromBundle(root, dir)
+	if err != nil {
+		return err
+	}
+	return writeEnvFixture(root, fixture)
+}
+
+func writeEnvFixture(root string, fixture []byte) error {
+	dir := filepath.Dir(EnvFixturePath(root))
+	grandparent, _, err := rootio.OpenParentDirectoryNoFollow(dir)
+	if err != nil {
+		return err
+	}
+	defer grandparent.Close()
+	if err := rootio.MkdirAllSyncedAt(grandparent, filepath.Base(dir), 0o755); err != nil {
+		return err
+	}
+	parent, path, err := rootio.OpenParentDirectoryNoFollow(EnvFixturePath(root))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return rootio.WriteFileAtomicAtNoFollow(parent, filepath.Base(path), fixture, 0o600, ".env-fixture-")
+}
 
 // GeminiWrapperEnv returns the variables that the provider wrapper pins in
 // sanitize_gemini_sandbox_env, and the variables that it always sets: on the

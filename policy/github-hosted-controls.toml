@@ -104,6 +104,23 @@ allow_admin_bypass = false
 deployment_branches = ["main"]
 deployment_tags = ["v*"]
 
+[bot_merge_rulesets.upstream-refresh-writers]
+# Bot merge holds a bot PR unless the creation and update rules of its head
+# branch come from a ruleset whose ID is in ids. GitHub hides bypass actors from
+# the job token, so the hosted-controls audit checks each pinned ruleset: an
+# active branch ruleset of exactly this include pattern, with creation, update,
+# and deletion rules, no fetch and merge on update, and exactly these bypass
+# actors. ids stays empty until a person creates the ruleset, and bot merge
+# holds every PR of that branch pattern until then.
+include = "refs/heads/codex/upstream-refresh-*"
+ids = []
+bypass_actors = ["RepositoryRole:5", "Integration:5150266"]
+
+[bot_merge_rulesets.dependabot-writers]
+include = "refs/heads/dependabot/**"
+ids = []
+bypass_actors = ["RepositoryRole:5", "Integration:29110", "Integration:5150266"]
+
 [workflow_environment.upstream-refresh]
 # Optional secrets for the upstream-refresh GitHub App credentials. The audit
 # accepts them when present and does not require them. They are the only

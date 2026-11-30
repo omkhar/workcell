@@ -37,6 +37,89 @@ case "$1" in
 esac
 `
 
+const envInventoryFixture = `# gemini-version: 1.2.3
+reason	ui	Changes only how Gemini draws its UI.
+name	HOME	set
+name	LOOP_LOGS_ENDPOINT	pinned
+name	LOOP_TRACES_HEADERS	pinned
+name	PINNED_ONE	pinned
+name	SET_ONE	set
+name	TERM	ui
+family	LOOP_*_ENDPOINT	pinned
+family	LOOP_*_HEADERS	pinned
+dynamic	key	ui	1
+`
+
+func writeEnvInventoryRepo(t *testing.T, fixture string) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, dir := range []string{"adapters/gemini", "runtime/container/providers", "tests/fixtures/env"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWriteText(t, filepath.Join(root, "adapters", "gemini", "adapter.toml"), "schema = 1\nid = \"gemini\"\ntier = \"certified\"\nbinary = \"gemini\"\n\n[install]\nmethod = \"npm\"\npackage = \"@google/gemini-cli\"\nprovenance = \"scripts/verify.sh\"\n")
+	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.2.3"}}`)
+	if fixture != "" {
+		mustWriteText(t, EnvFixturePath(root), fixture)
+	}
+	return root
+}
+
+func TestEnvInventoryWriteKeepsClasses(t *testing.T) {
+	t.Parallel()
+
+	root := writeEnvInventoryRepo(t, envInventoryFixture)
+	bundle := filepath.Join(root, "bundle")
+	if err := os.MkdirAll(filepath.Join(bundle, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.PINNED_ONE; process.env.NEW_ONE; process.env[key]; process.env[key];")
+	mustWriteText(t, filepath.Join(bundle, "nested", "b.mjs"), "process.env.HOME;")
+	mustWriteText(t, filepath.Join(bundle, "notes.txt"), "process.env.IGNORED;")
+	if err := CompareEnvInventory(root, bundle); err == nil {
+		t.Fatal("CompareEnvInventory() = nil, want a difference")
+	}
+	if err := WriteEnvInventory(root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(EnvFixturePath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(got)
+	for _, line := range []string{"# gemini-version: 1.2.3\n", "reason\tui\t", "name\tHOME\tset\n", "name\tNEW_ONE\tunclassified\n", "name\tPINNED_ONE\tpinned\n", "name\tTERM\tui\n", "dynamic\tkey\tunclassified\t2\n"} {
+		if !strings.Contains(body, line) {
+			t.Errorf("written fixture lacks %q:\n%s", line, body)
+		}
+	}
+	if strings.Contains(body, "IGNORED") || strings.Contains(body, "LOOP_") {
+		t.Errorf("written fixture keeps an entry the bundle does not read:\n%s", body)
+	}
+	if err := CompareEnvInventory(root, bundle); err != nil {
+		t.Fatalf("CompareEnvInventory() after write = %v", err)
+	}
+
+	// A symlink in the bundle fails the read instead of being skipped.
+	if err := os.Symlink(filepath.Join(bundle, "a.js"), filepath.Join(bundle, "link.js")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadBundleEnv(bundle); err == nil {
+		t.Fatal("ReadBundleEnv() with a symlink = nil, want an error")
+	}
+	// A symlinked fixture folder cannot redirect the write.
+	outside, dir := t.TempDir(), filepath.Dir(EnvFixturePath(root))
+	if err := os.RemoveAll(dir); err != nil || os.Symlink(outside, dir) != nil {
+		t.Fatal("cannot replace the fixture folder with a symlink")
+	}
+	if err := os.Remove(filepath.Join(bundle, "link.js")); err != nil || WriteEnvInventory(root, bundle) == nil {
+		t.Fatalf("WriteEnvInventory() through a symlinked folder = nil (%v), want an error", err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("wrote %v outside the checkout", entries)
+	}
+}
+
 // writeEnvCheckRepo adds the provider wrapper to an inventory repository.
 func writeEnvCheckRepo(t *testing.T, fixture string) string {
 	t.Helper()
