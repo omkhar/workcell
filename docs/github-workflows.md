@@ -374,7 +374,8 @@ The provider scope guard allows only these changes:
   In `tests/fixtures/env/gemini.txt` it may change the stamp, drop entries and add a name that is pinned, set or a standard name in its own class.
   In `runtime/container/provider-wrapper.sh` it may add `export NAME=""` lines under the marker line of `sanitize_gemini_sandbox_env`.
   In `runtime/container/control-plane-manifest.json` it may change the digest of the wrapper.
-  A new or changed family or dynamic entry, or a new reason, fails the guard in `internal/metadatautil/upstream_refresh_scope_guard.go`, so the PR waits for a person.
+  It may class a new or changed family or dynamic entry `recorded` and add that reason, because the env guard covers it.
+  Any other new entry or reason fails the guard in `internal/metadatautil/upstream_refresh_scope_guard.go`, so the PR waits for a person.
 
 A lockfile change to any other package, for example a new transitive dependency, fails the guard.
 

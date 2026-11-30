@@ -9,7 +9,7 @@
 # only while both are unchanged.
 reason	accessor	A shared accessor that reads the name its caller passes. The callers pass names or families that the inventory lists, or names from the user's own settings.
 reason	agent-reach	Names a program, home or file that Gemini starts or reads, such as an editor, git helper or config folder. The agent can start or write the same itself.
-reason	auth	Picks the account, project, region or model. Workcell stages these in ~/.gemini/.env, and a key in a .env file is one the agent already holds.
+reason	auth	Picks the account, project, region or model. The wrapper sets the Gemini auth names from the mounted auth env file, and the env guard keeps a .env file from setting the others.
 reason	auth-override	Gemini deletes it from its environment when it reads it, so the wrapper unsets it instead of pinning it. It only picks the authentication type.
 reason	debug	Diagnostic output or monitors. It writes to the terminal or stderr, not to a file.
 reason	detect	IDE, cloud or CI detection for display names, telemetry labels and install hints. An IDE connection needs the pinned GEMINI_CLI_IDE_* variables.

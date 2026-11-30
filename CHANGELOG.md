@@ -248,12 +248,13 @@ The fixes are below.
   that the bundle reads by a name, and the variables that Node reads itself.
   Other uses of `process.env` or of an `env` property are dynamic entries. Each
   entry is pinned, set by Workcell or passed for a stated reason, and
-  repository validation checks the classes. A `.env` file can set any variable
-  that is not pinned.
+  repository validation checks the classes. The env guard keeps a `.env` file
+  from setting a variable that the wrapper did not set.
 - The upstream refresh pins each new Gemini env name in the provider wrapper.
   Each dynamic entry carries a count and a fingerprint of the code around its
   uses. A Gemini bump keeps the class of an entry while both stay the same. A
-  new or changed entry waits for a person, with `needs-human-review`.
+  new or changed one is classed `recorded`. A name that the refresh cannot pin
+  waits for a person, with `needs-human-review`.
 
 ### Fixed
 

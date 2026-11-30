@@ -196,7 +196,7 @@ func TestReconcileEnvInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The test wrapper does not set TMPDIR, so it waits too.
-	if want := []string{"name A-B", "name TMPDIR", "dynamic key"}; !slices.Equal(held, want) {
+	if want := []string{"name A-B", "name TMPDIR"}; !slices.Equal(held, want) {
 		t.Errorf("held = %q, want %q", held, want)
 	}
 	wrapper, err := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh"))
@@ -215,14 +215,14 @@ func TestReconcileEnvInventory(t *testing.T) {
 		t.Errorf("wrapper mode = %v (%v), want it kept", info.Mode(), err)
 	}
 	fixture, _ := os.ReadFile(EnvFixturePath(root))
-	for _, line := range []string{"name\tNEW_ONE\tpinned\n", "name\tnew_two\tpinned\n", "name\tPINNED_ONE\tpinned\n", "name\tSET_ONE\tset\n", "name\tLANG\tterminal\n", "name\tPAGER\tagent-reach\n", "name\tUV_THREADPOOL_SIZE\truntime\n", "name\tA-B\tunclassified\n"} {
+	for _, line := range []string{"name\tNEW_ONE\tpinned\n", "name\tnew_two\tpinned\n", "name\tPINNED_ONE\tpinned\n", "name\tSET_ONE\tset\n", "name\tLANG\tterminal\n", "name\tPAGER\tagent-reach\n", "name\tUV_THREADPOOL_SIZE\truntime\n", "name\tA-B\tunclassified\n", "\ndynamic\tkey\trecorded\t", "\nreason\trecorded\t" + envRecordedReason + "\n"} {
 		if !strings.Contains(string(fixture), line) {
 			t.Errorf("fixture lacks %q:\n%s", line, fixture)
 		}
 	}
-	// The check sees each new pin; only the held entries fail it.
+	// The check sees each new pin and the recorded entry; only the held names fail it.
 	err = CheckEnvInventory(root)
-	if err == nil || strings.Contains(err.Error(), "NEW_ONE") || !strings.Contains(err.Error(), "dynamic key is not classified") {
+	if err == nil || strings.Contains(err.Error(), "NEW_ONE") || strings.Contains(err.Error(), "dynamic key") || !strings.Contains(err.Error(), "name A-B is not classified") {
 		t.Errorf("CheckEnvInventory() = %v, want only the held entries", err)
 	}
 	// A second reconcile adds no pin twice.

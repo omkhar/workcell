@@ -31,6 +31,8 @@ const (
 	envClassPinned    = "pinned"
 	envClassSet       = "set"
 	envInventoryLimit = 1 << 20
+	envClassRecorded  = "recorded"
+	envRecordedReason = "A family or dynamic read that the upstream refresh took without a review. The env guard keeps a .env file from setting a name that the wrapper did not set."
 )
 
 // envRuntimeNames are names that the scan cannot find, and each enters the
@@ -370,9 +372,9 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 // does, and classifies each new name without a review. A name that the
 // wrapper pins or sets takes that class, and a standard name its class in
 // envSystemNames. Any other name is denied: the reconcile adds export NAME=""
-// to sanitize_gemini_sandbox_env and classes it pinned. It returns the
-// entries that still need a review: a new or changed family or dynamic entry,
-// or a name that it cannot pin.
+// to sanitize_gemini_sandbox_env and classes it pinned. It records a new or
+// changed family or dynamic entry, which runtime/container/gemini-env-guard.mjs
+// covers, and returns the names that it cannot pin, which need a review.
 func ReconcileEnvInventory(root, dir string) ([]string, error) {
 	inv, err := renderEnvInventory(root, dir)
 	if err != nil {
@@ -390,6 +392,7 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 		class := ""
 		switch system := envSystemNames[entry.Key]; {
 		case entry.Kind != "name":
+			class, inv.Reasons[envClassRecorded] = envClassRecorded, envRecordedReason
 		case pinned[entry.Key]:
 			class = envClassPinned
 		case set[entry.Key]:

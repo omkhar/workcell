@@ -175,8 +175,8 @@ The upstream refresh pins each new name. It adds `export NAME=""` under the
 marker line of `sanitize_gemini_sandbox_env`. It skips names that the wrapper
 already pins or sets. It also skips standard names such as `LANG` or `PATH`,
 because an empty value breaks them. A new or changed family or dynamic entry
-stays unclassified. The scope guard then holds the refresh PR with
-`needs-human-review`.
+is classed `recorded`, because the env guard covers it. A name that the
+refresh cannot pin holds the PR with `needs-human-review`.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

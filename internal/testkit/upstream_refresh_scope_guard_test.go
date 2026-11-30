@@ -132,6 +132,10 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		// needs-human-review, and the env check fails until a person
 		// classifies it. Any other wrapper or manifest change holds it too.
 		{"env reconcile denies a new name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned", "+name\tLANG\tterminal", "+name\tHOME\tset", "-dynamic\tgone[...]\tnot-env\t1\t0123456789ab", "-reason\tgone\tA reason."}, envGuardNewPin), ""},
+		{"env reconcile records a family and its reason", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\trecorded\tba9876543210", "+dynamic\tp[...]\trecorded\t48\t0123456789ab", "+reason\trecorded\tA family or dynamic read that the upstream refresh took without a review. The env guard keeps a .env file from setting a name that the wrapper did not set."}, envGuardNewPin), ""},
+		{"env reconcile holds a recorded family without a fingerprint", inScope + scopeGuardEnvDenyPatch([]string{"+family\tOTEL_*\trecorded"}, envGuardNewPin), "line +family\tOTEL_*\trecorded"},
+		{"env reconcile holds a recorded dynamic entry without a count", inScope + scopeGuardEnvDenyPatch([]string{"+dynamic\tp[...]\trecorded\t0123456789ab"}, envGuardNewPin), "line +dynamic\tp[...]\trecorded"},
+		{"env reconcile holds a reworded recorded reason", inScope + scopeGuardEnvDenyPatch([]string{"+reason\trecorded\tA reason."}, envGuardNewPin), "line +reason"},
 		{"env reconcile holds a new dynamic entry", inScope + scopeGuardEnvDenyPatch([]string{"+dynamic\tp[...]\tunclassified\t48\t0123456789ab"}, envGuardNewPin), "line +dynamic\tp[...]"},
 		{"env reconcile holds a changed family", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\tpinned\tba9876543210"}, envGuardNewPin), "line +family\tOTEL_*"},
 		{"env fixture new reason", inScope + scopeGuardEnvDenyPatch([]string{"+reason\tnew\tA reason."}, envGuardNewPin), "line +reason"},

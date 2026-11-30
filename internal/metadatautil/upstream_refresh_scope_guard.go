@@ -304,13 +304,16 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 
 // scopeGuardEnvEntryLine reports whether a changed line of the env fixture
 // is one that the reconcile writes without a review: a dropped entry or
-// reason, or a new name that the wrapper pins or sets, or a standard name in
-// its own class. A new or changed family or dynamic entry, or a new reason,
-// waits for a review; check fails on it until a person classifies it.
+// reason, a new name that the wrapper pins or sets, a standard name in its own
+// class, or a recorded family or dynamic entry and its reason. Any other new
+// entry or reason waits for a review; check fails on it until it has a class.
 func scopeGuardEnvEntryLine(line string) bool {
 	fields := strings.Split(line[1:], "\t")
 	if line[0] == '-' {
 		return len(fields) >= 3 && slices.Contains([]string{"name", "family", "dynamic", "reason"}, fields[0])
+	}
+	if recorded := fields[0] == "family" && len(fields) == 4 || fields[0] == "dynamic" && len(fields) == 5; recorded || fields[0] == "reason" {
+		return recorded && fields[2] == envClassRecorded || line == "+reason\t"+envClassRecorded+"\t"+envRecordedReason
 	}
 	return len(fields) == 3 && fields[0] == "name" && isEnvName(fields[1]) &&
 		(fields[2] == envClassPinned || fields[2] == envClassSet || fields[2] != "" && fields[2] == envSystemNames[fields[1]])
