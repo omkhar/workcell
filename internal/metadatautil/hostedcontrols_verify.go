@@ -6,6 +6,7 @@ package metadatautil
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -495,7 +496,74 @@ func verifyHostedRulesetControls(inputs hostedControlInputs, reviewMode, ownerTy
 	if err := verifyBranchReviewRuleset(controls.branchReview, inputs.repoMeta, reviewMode, ownerType, requireOwner, repo); err != nil {
 		return err
 	}
+	if err := verifyBotMergeRulesets(inputs.rulesets, inputs.policy, repo); err != nil {
+		return err
+	}
 	return verifyRequiredStatusRuleset(controls.branchStatusChecks, expectedContexts, repo)
+}
+
+// verifyBotMergeRulesets checks each ruleset that bot_merge_rulesets pins. Bot
+// merge trusts a pin and cannot read bypass actors, so any drift fails here.
+func verifyBotMergeRulesets(rulesets []any, policy map[string]any, repo string) error {
+	entries, _ := policy["bot_merge_rulesets"].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		entry, _ := entries[name].(map[string]any)
+		include, _ := entry["include"].(string)
+		ids, idsOK := entry["ids"].([]any)
+		rawActors, _ := entry["bypass_actors"].([]any)
+		var want []string
+		for _, raw := range rawActors {
+			if actor, _ := raw.(string); actor != "" {
+				want = append(want, actor)
+			}
+		}
+		if include == "" || !idsOK || len(want) == 0 || len(want) != len(rawActors) {
+			return fmt.Errorf("bot_merge_rulesets.%s needs an include pattern, an ids array, and bypass_actors strings", name)
+		}
+		for _, id := range ids {
+			if err := verifyBotMergeRuleset(rulesets, id, include, want, repo); err != nil {
+				return fmt.Errorf("bot_merge_rulesets.%s: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func verifyBotMergeRuleset(rulesets []any, id any, include string, want []string, repo string) error {
+	pin, isInt := id.(int)
+	index := slices.IndexFunc(rulesets, func(raw any) bool {
+		entry, _ := raw.(map[string]any)
+		number, _ := entry["id"].(float64)
+		return isInt && pin > 0 && number == float64(pin)
+	})
+	if index < 0 {
+		return fmt.Errorf("pinned ruleset %v is not on %s", id, repo)
+	}
+	ruleset := rulesets[index].(map[string]any)
+	conditions, _ := ruleset["conditions"].(map[string]any)
+	refName, _ := conditions["ref_name"].(map[string]any)
+	includes, _ := refName["include"].([]any)
+	excludes, _ := refName["exclude"].([]any)
+	update := hostedRulesetRule(ruleset, "update")
+	parameters, _ := update["parameters"].(map[string]any)
+	if ruleset["enforcement"] != "active" || ruleset["target"] != "branch" || len(includes) != 1 || includes[0] != include || len(excludes) != 0 ||
+		!hasReleaseTagRules(ruleset) || parameters["update_allows_fetch_and_merge"] == true {
+		return fmt.Errorf("pinned ruleset %d on %s must be an active branch ruleset of %s alone, with creation, update, and deletion rules and no fetch and merge on update", pin, repo, include)
+	}
+	actors, err := hostedBypassActors(ruleset, repo)
+	if err != nil {
+		return err
+	}
+	got := []string{}
+	for _, raw := range actors {
+		actor, _ := raw.(map[string]any)
+		number, _ := actor["actor_id"].(float64)
+		got = append(got, fmt.Sprintf("%v:%d", actor["actor_type"], int64(number)))
+	}
+	if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		return fmt.Errorf("pinned ruleset %d on %s has bypass actors %v, want exactly %v", pin, repo, got, want)
+	}
+	return nil
 }
 
 func activeHostedRulesets(rawRulesets []any) []map[string]any {
