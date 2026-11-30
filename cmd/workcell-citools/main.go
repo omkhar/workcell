@@ -109,7 +109,7 @@ func subcommands() []subcommand {
 		{"verify-goose-release", "DOCKERFILE", 1, 1, cmdVerifyGooseRelease},
 		{"prepare-codex-subcommand-fixture", "VERSION FIXTURE_PATH OUTPUT_PATH", 3, 3, cmdPrepareCodexSubcommandFixture},
 		{"flag-inventory", "plan|check|restamp ROOT | compare|write ROOT ID HELP_FILE... | reconcile ROOT HELP_DIR", 2, -1, cmdFlagInventory},
-		{"env-inventory", "restamp ROOT | compare|write ROOT BUNDLE_DIR", 2, 3, cmdEnvInventory},
+		{"env-inventory", "compare|write ROOT BUNDLE_DIR", 3, 3, cmdEnvInventory},
 		{"refresh-action-inputs", "[--check] ROOT | --verify BASE ROOT", 1, 3, cmdRefreshActionInputs},
 		{"fixture-patch", "ROOT", 1, 1, cmdFixturePatch},
 		{"dependabot-inputs", "MAIN_ROOT", 1, 1, cmdDependabotInputs},
@@ -689,14 +689,12 @@ func cmdFlagInventory(args []string) error {
 func cmdEnvInventory(args []string) error {
 	action, root := args[0], args[1]
 	switch {
-	case action == "restamp" && len(args) == 2:
-		return metadatautil.RestampEnvInventory(root)
 	case action == "compare" && len(args) == 3:
 		return metadatautil.CompareEnvInventory(root, args[2])
 	case action == "write" && len(args) == 3:
 		return metadatautil.WriteEnvInventory(root, args[2])
 	}
-	return &cliexit.ExitCodeError{Code: 2, Message: "usage: workcell-citools env-inventory restamp ROOT | compare|write ROOT BUNDLE_DIR"}
+	return &cliexit.ExitCodeError{Code: 2, Message: "usage: workcell-citools env-inventory compare|write ROOT BUNDLE_DIR"}
 }
 
 func cmdGenerateBuildInputManifest(args []string) error {
