@@ -1349,6 +1349,7 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
+    timeout-minutes: 50
     permissions:
       contents: read
       issues: write
@@ -1365,7 +1366,9 @@ jobs:
         with:
           cosign-release: ${{ steps.pins.outputs.cosign }}
       - run: sudo install -m 0755 "$(command -v cosign)" /usr/local/bin/cosign
-      - if: steps.existing_pr.outputs.provider == ''
+      - id: provider_refresh
+        if: steps.existing_pr.outputs.provider == ''
+        timeout-minutes: 30
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -1661,6 +1664,10 @@ func TestValidateUpstreamRefreshWorkflowRejectsMutations(t *testing.T) {
 		{"flag inventory reconcile takes an argument", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "          ./scripts/ci/upstream-refresh-flag-inventory.sh --skip\n", "run ./scripts/ci/upstream-refresh-flag-inventory.sh once"},
 		{"flag inventory reconcile runs twice", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "run ./scripts/ci/upstream-refresh-flag-inventory.sh once"},
 		{"flag inventory reconcile in the toolchain step", "          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "step for the provider candidate must run only when"},
+		{"flag inventory reconcile before the provider --apply", "          WORKCELL_GITHUB_API_TOKEN_FILE=\"${token_file}\" ./scripts/update-provider-pins.sh --apply", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n          WORKCELL_GITHUB_API_TOKEN_FILE=\"${token_file}\" ./scripts/update-provider-pins.sh --apply", "after the provider --apply"},
+		{"provider step timeout dropped", "        timeout-minutes: 30\n", "", "provider_refresh step must set timeout-minutes: 30"},
+		{"provider step timeout raised to the job's", "        timeout-minutes: 30\n", "        timeout-minutes: 50\n", "provider_refresh step must set timeout-minutes: 30"},
+		{"refresh job timeout lowered", "    timeout-minutes: 50\n", "    timeout-minutes: 20\n", "refresh job must set timeout-minutes: 50"},
 		{"flag inventory reconcile behind false", "          ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "          false && ./scripts/ci/upstream-refresh-flag-inventory.sh\n", "run ./scripts/ci/upstream-refresh-flag-inventory.sh once"},
 		{"toolchain refresh runs twice", "          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "          ./scripts/update-upstream-pins.sh --apply --toolchain-only\n          ./scripts/ci/upstream-refresh-candidate.sh toolchain", "--apply --toolchain-only once"},
 		{"provider updater runs apply and check in one call", "update-provider-pins.sh --apply | tee provider.log\n          WORKCELL_GITHUB_API_TOKEN_FILE=\"${token_file}\" ./scripts/update-provider-pins.sh --check\n", "update-provider-pins.sh --apply --check | tee provider.log\n", "each updater --apply and --check once"},

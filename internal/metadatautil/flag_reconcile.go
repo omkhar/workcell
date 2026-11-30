@@ -18,10 +18,9 @@ import (
 )
 
 const (
-	flagHelpMaxBytes = 4 << 20 // the pinned CLIs print under 100 KiB of help
-	// More new options in one refresh is not a routine release.
-	flagReconcileMaxNew       = 50
-	flagReconcileMaxNameBytes = 64 // keeps long help words out of the manifest
+	flagHelpMaxBytes          = 4 << 20 // the pinned CLIs print under 100 KiB of help
+	flagReconcileMaxNew       = 50      // more new options is not a routine release
+	flagReconcileMaxNameBytes = 64      // keeps long help words out of the manifest
 	providerPolicyGenPath     = "internal/providerpolicy/adapters_gen.go"
 )
 
@@ -45,8 +44,8 @@ type pendingWrite struct {
 // allows an option: a new option that the manifest does not classify goes to
 // [flags] deny, which each certified policy refuses (manifestDenied). An
 // option that left the help leaves [flags] allow. It checks each change
-// before it writes a file, then generates the policy data again and runs
-// CheckFlagInventory. Anything else is an error, and a person classifies.
+// before it writes a file. It runs CheckFlagInventory after the writes, so on
+// that error the tree holds them, and the refresh step fails.
 func ReconcileFlagInventory(root, helpDir string) (string, error) {
 	manifests, err := adapters.LoadManifests(filepath.Join(root, "adapters"))
 	if err != nil {
@@ -61,11 +60,7 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 			continue
 		}
 		fixturePath := FlagFixturePath(root, m.ID)
-		current, err := rootio.ReadFileNoFollow(fixturePath, "flag fixture", 1<<20)
-		if err != nil {
-			return "", err
-		}
-		_, oldFlags, err := parseFlagFixture(fixturePath, m.ID, current)
+		_, oldFlags, err := readFlagFixture(fixturePath, m.ID)
 		if err != nil {
 			return "", err
 		}
@@ -98,9 +93,7 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 				change.unallowed = append(change.unallowed, flag)
 			}
 		}
-		if string(rendered) != string(current) {
-			writes = append(writes, pendingWrite{fixturePath, rendered})
-		}
+		writes = append(writes, pendingWrite{fixturePath, rendered})
 		if len(change.denied)+len(change.unallowed) == 0 {
 			continue
 		}
@@ -125,14 +118,7 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	genPath := filepath.Join(root, providerPolicyGenPath)
-	currentGen, err := rootio.ReadFileNoFollow(genPath, "provider policy data", 1<<20)
-	if err != nil {
-		return "", err
-	}
-	if string(currentGen) != string(gen) {
-		writes = append(writes, pendingWrite{genPath, gen})
-	}
+	writes = append(writes, pendingWrite{filepath.Join(root, providerPolicyGenPath), gen})
 	for _, w := range writes {
 		parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(w.path)
 		if err != nil {
@@ -256,8 +242,9 @@ func checkReconciledVerdicts(before, after []adapters.Manifest, changes []flagCh
 		}
 		for _, flag := range change.denied {
 			forms := [][]string{{flag}, {flag, "x"}, {flag + "=x"}}
-			if len(flag) == 2 {
-				forms = append(forms, []string{flag + "x"})
+			if len(flag) == 2 { // commander and clap read -pZ and -hZ, yargs also -mZ, as two options
+				lead := map[string]string{"claude": "p", "codex": "h", "copilot": "h", "gemini": "m"}[change.id]
+				forms = append(forms, []string{flag + "x"}, []string{"-" + lead + flag[1:]})
 			}
 			for _, argv := range forms {
 				if providerpolicy.Check(change.id, argv, providerpolicy.Session{}, newPolicy) == nil {

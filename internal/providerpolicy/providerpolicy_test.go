@@ -279,7 +279,7 @@ func TestGeminiPolicy(t *testing.T) {
 	const autonomy = "Workcell blocked Gemini autonomy override: use the host workcell --agent-autonomy option instead."
 	runPolicyCases(t, "gemini", Session{}, []policyCase{
 		{nil, ""},
-		{[]string{"-pyes"}, ""},
+		{[]string{"-pyes"}, unsafe + "-pyes"},
 		{[]string{"-dl"}, ""},
 		{[]string{"--", "-yellow"}, ""},
 		{[]string{"-d", "--", "-yellow"}, ""},

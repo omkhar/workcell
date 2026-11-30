@@ -233,13 +233,14 @@ Then it runs `workcell-citools flag-inventory reconcile` (`internal/metadatautil
 
 - It adds each new option that the manifest does not classify to `deny`. It never adds an option to `allow`.
 - It removes each option that left the help from `allow`, and writes the fixture and the policy data again.
-- It fails and writes no file if the policy accepts a new denied option (`internal/metadatautil/flag_reconcile.go`).
-- It also fails if the policy refuses an option that it accepted before.
-- It also fails for a new command or a help layout that the parser cannot read.
-- It also fails for more than 50 new options or an option name longer than 64 bytes.
+- It writes no file if the policy accepts a new denied option or refuses an option that it accepted before (`internal/metadatautil/flag_reconcile.go`).
+- It also writes no file for a new command, a help layout it cannot read, over 50 new options, or a name over 64 bytes.
+- If a write or the final inventory check fails, the step fails, and the provider candidate is not published (`.github/workflows/upstream-refresh.yml`).
 
+The reconcile sees only the options that the help lists.
+It misses each option that the help hides or that a command below a listed subcommand or in `other_commands` takes.
+No person classifies such an option, and the certified policy passes it to the CLI (`internal/providerpolicy/manifestdeny.go`).
 `scripts/ci/upstream-refresh-publish.sh` lists each new or removed option and its class in the PR body and the audit comment.
-A person can move a denied option to `allow` in a later PR.
 
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |

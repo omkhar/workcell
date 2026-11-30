@@ -4,14 +4,10 @@ workcell_entry_root="$(shopt -s nullglob && f="${BASH_SOURCE[0]}" r=scripts/ci/u
   echo "Run ${BASH_SOURCE[0]} from its own place in a Workcell tree that no other user can write, not through a symlink or a copy: it loads helpers from that tree. A filesystem without Unix permissions, such as WSL /mnt/c or exFAT, cannot hold such a tree." >&2
   exit 2
 }
-# Usage: upstream-refresh-flag-inventory.sh
-#
-# Run after scripts/update-provider-pins.sh --apply, which stamps each flag
-# fixture with its new pin. If no certified fixture changed, it stops.
-# Otherwise it builds the runtime image as container smoke does and runs
-# scripts/check-flag-inventory.sh --reconcile on it, which denies each new
-# option that the manifest does not classify and never allows one
-# (internal/metadatautil/flag_reconcile.go).
+# Usage: upstream-refresh-flag-inventory.sh, after update-provider-pins.sh --apply
+# stamps the flag fixtures. If a certified stamp moved, it builds the runtime
+# image as container smoke does and runs check-flag-inventory.sh --reconcile,
+# which denies each new option (internal/metadatautil/flag_reconcile.go).
 set -euo pipefail
 
 ROOT_DIR="${workcell_entry_root}"

@@ -169,10 +169,7 @@ func claude(args []string, s Session, deny []string) error {
 			return refuse("Workcell blocked unsafe Claude override: " + name)
 		default:
 			// commander compares option names exactly.
-			if shown, ok := manifestDenied(deny, arg, exactName); ok {
-				return refuse("Workcell blocked unsafe Claude override: " + shown)
-			}
-			if shown, ok := shortGroupDenied(deny, arg, ClaudeBooleanShorts); ok {
+			if shown, ok := manifestDenied(deny, arg, exactName, ClaudeBooleanShorts); ok {
 				return refuse("Workcell blocked unsafe Claude override: " + shown)
 			}
 		}
@@ -225,10 +222,6 @@ func gemini(args []string, s Session, deny []string) error {
 			// that value.
 		group:
 			for i := 1; i < len(lower); i++ {
-				// yargs compares short options exactly.
-				if slices.Contains(deny, "-"+arg[i:i+1]) {
-					return refuse("Workcell blocked unsafe Gemini override: " + arg)
-				}
 				switch lower[i] {
 				case 'y', 's':
 					return refuse("Workcell blocked unsafe Gemini override: " + arg)
@@ -244,13 +237,16 @@ func gemini(args []string, s Session, deny []string) error {
 			// Compare the yargs key, so each spelling of a denied option
 			// meets it. yargs also reads --no-NAME as NAME set to false, for
 			// every option, so the negation of a denied option is refused too.
-			_, denied := manifestDenied(deny, arg, geminiDenyKey)
+			_, denied := manifestDenied(deny, arg, geminiDenyKey, "")
 			if negated, ok := strings.CutPrefix(lower, "--no-"); ok && !denied {
-				_, denied = manifestDenied(deny, "--"+negated, geminiDenyKey)
+				_, denied = manifestDenied(deny, "--"+negated, geminiDenyKey, "")
 			}
 			if denied {
 				return refuse("Workcell blocked unsafe Gemini override: " + arg)
 			}
+		}
+		if yargsShortGroupDenied(deny, arg) {
+			return refuse("Workcell blocked unsafe Gemini override: " + arg)
 		}
 	}
 	return nil
@@ -356,7 +352,7 @@ func copilot(args []string, s Session, deny []string) error {
 			return refuse("Workcell blocked bundled Copilot short options: " + arg)
 		}
 		// The policy compares long option names in lowercase, as above.
-		if shown, ok := manifestDenied(deny, arg, asciiLower); ok {
+		if shown, ok := manifestDenied(deny, arg, asciiLower, ""); ok {
 			return refuse(unsafe + shown)
 		}
 	}

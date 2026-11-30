@@ -232,10 +232,7 @@ func codex(args []string, s Session, deny []string) error {
 			// The cases above own -p and --profile, which the manifest
 			// denies but the managed profile may use. clap compares option
 			// names exactly.
-			if shown, ok := manifestDenied(deny, arg, exactName); ok {
-				return refuse(unsafe + shown)
-			}
-			if shown, ok := shortGroupDenied(deny, arg, CodexBooleanShorts); ok {
+			if shown, ok := manifestDenied(deny, arg, exactName, CodexBooleanShorts); ok {
 				return refuse(unsafe + shown)
 			}
 		}

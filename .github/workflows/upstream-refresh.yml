@@ -22,9 +22,9 @@ jobs:
     name: Refresh pinned upstreams
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
-    # The provider refresh builds the runtime image to read the help of each
-    # new CLI, as container smoke does.
-    timeout-minutes: 45
+    # The provider step builds the runtime image, as container smoke does. Its
+    # own limit fails only that kind, and the toolchain step still runs.
+    timeout-minutes: 50
     outputs:
       candidate: ${{ steps.candidate.outputs.dir != '' }}
       failed: ${{ steps.candidate.outputs.failed }}
@@ -83,6 +83,7 @@ jobs:
         name: Refresh provider pins
         if: steps.existing_pr.outputs.provider == ''
         continue-on-error: true
+        timeout-minutes: 30
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |

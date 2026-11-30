@@ -114,8 +114,8 @@ func TestFlagInventoryEntriesMatchProviderPolicy(t *testing.T) {
 			}
 		}
 		if yargsProviders[m.ID] {
-			// A value-taking short option owns the rest of its group.
-			probes = append(probes, probe{[]string{"-pyes"}, "0"}, probe{[]string{"-dl"}, "0"},
+			// yargs reads each letter of a group, also after -p, which takes a value.
+			probes = append(probes, probe{[]string{"-pyes"}, "2"}, probe{[]string{"-dl"}, "0"},
 				// Text after -- is prompt text, not options.
 				probe{[]string{"--", "-yellow"}, "0"}, probe{[]string{"--", "-safe"}, "0"}, probe{[]string{"-d", "--", "-yellow"}, "0"},
 				probe{[]string{"-y", "--", "text"}, "2"}, probe{[]string{"---", "-y"}, "2"}) // --- is a positional
