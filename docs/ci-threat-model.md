@@ -105,6 +105,9 @@ It uses that token to create a signed branch commit and a bump PR for each candi
 A later writer push is an accepted risk (see `docs/github-workflows.md`).
 The App has no Workflows permission, so the job does not publish a candidate that changes `.github/workflows/`.
 
+The Dependabot inputs job uses the same App, with `contents: write` only, to commit the action inputs table to a Dependabot action bump.
+It reads the bump branch only as data, and commits on the head it checked (see `docs/github-workflows.md`).
+
 The bot-merge job uses the same App to update a branch or merge a PR, and merges only the head it checked (see `docs/github-workflows.md`).
 
 The Claude mention job uses the `claude-mention` environment.

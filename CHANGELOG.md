@@ -15,6 +15,8 @@ The GitHub Releases page contains old details that are not in this file.
 - `dependabot-follow-up.yml` uploads that table's patch for each Dependabot
   workflow bump with a read-only token, for the daily Dependabot check to push
   (`.github/workflows/dependabot-follow-up.yml`).
+- `dependabot-inputs.yml` commits that table to each Dependabot action bump
+  with the upstream-refresh App (`internal/metadatautil/dependabot_inputs_test.go`).
 - `bot-merge.yml` merges a bot PR that passes its guard and every check, with
   no human review (`internal/metadatautil/bot_merge_test.go`).
 - `--target apple-container` selects the preview-only

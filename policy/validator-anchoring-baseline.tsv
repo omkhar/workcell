@@ -780,3 +780,9 @@ internal/metadatautil	laneIfParser.compare	51b05ee3,b961a694	the check reads the
 internal/metadatautil	laneIfParser.operand	a8a59df2,cc5012e4	the check reads the tokens of a closed tokenizer of a GitHub if expression for literals, names, calls and property access; any token outside that grammar fails the parse, which voids the event subject
 internal/metadatautil	laneIfParser.parse	e40fa2fa	the check splits a GitHub if expression with a closed tokenizer and refuses fromJSON and format; any text the tokenizer does not take fails the parse, which voids the event subject
 internal/metadatautil	laneReachable	208dccaf,77852a45	the check strips one ${{ }} around a GitHub if expression before the closed parser reads it; any text it cannot parse voids the event subject
+internal/metadatautil	DependabotInputs.Run	aa414388	the regexp checks a branch name from the GitHub API against a whole-name pattern; a miss skips the PR
+internal/metadatautil	DependabotInputs.git	cf9ea60e	the prefix drops GIT_ variables from the child environment; it reads variable names, not content
+internal/metadatautil	DependabotInputs.review	d75374a2	the regexp checks the shape of a commit name from the GitHub API; a miss leaves the PR
+internal/metadatautil	DependabotInputs.scope	4456479c,ec8a9165,f09b90b8,fc71f80a	each changed line of a workflow file must match a whole-line pinned uses: pattern and pair by action, or the PR is left
+internal/metadatautil	NewDependabotInputsFromEnv	2aadbe52	the regexp checks the owner/name shape of GITHUB_REPOSITORY
+internal/metadatautil	TestDependabotInputsRun	0343a74e,11d9f8a4,a2ff483a,cba7ed62,e3b9ca28,f48c5763	a test assertion on the output and request bodies that the code under test produces
