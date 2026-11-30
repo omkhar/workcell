@@ -130,6 +130,15 @@ type dependabotInputsPR struct {
 // Run commits the table to each Dependabot action bump that needs it. A PR it
 // leaves is a result, not an error.
 func (d DependabotInputs) Run(ctx context.Context) error {
+	// The scope reads the change from the merge base with this checkout.
+	var ref struct{ Object struct{ SHA string } }
+	if err := d.Read.do(ctx, http.MethodGet, "/repos/"+d.Repo+"/git/ref/heads/main", nil, &ref); err != nil {
+		return err
+	}
+	if local, err := d.git("rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"); err != nil || local != ref.Object.SHA {
+		fmt.Fprintf(d.Out, "main is at %s, not at this checkout; the next run reads the PRs\n", ref.Object.SHA)
+		return err
+	}
 	var prs []dependabotInputsPR
 	if err := d.Read.do(ctx, http.MethodGet, "/repos/"+d.Repo+"/pulls?state=open&base=main&per_page=100", nil, &prs); err != nil {
 		return err

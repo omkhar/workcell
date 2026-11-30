@@ -63,15 +63,16 @@ type diCommitJSON struct {
 func TestDependabotInputsRun(t *testing.T) {
 	bumped := strings.Replace(diWF, diPin, diPin2, 1)
 	for name, tc := range map[string]struct {
-		files          map[string]string // the Dependabot commit; a pin bump by default
-		edit           func(pr map[string]any, commits []diCommitJSON)
-		prs            int
-		refuse, commit bool
-		want           string
+		files                 map[string]string // the Dependabot commit; a pin bump by default
+		edit                  func(pr map[string]any, commits []diCommitJSON)
+		prs                   int
+		refuse, commit, moved bool
+		want                  string
 	}{
 		"commits the table":          {commit: true, want: "committed the action inputs table as 9999"},
 		"leaves an up-to-date table": {files: map[string]string{".github/workflows/ci.yml": strings.Replace(diWF, "v7.0.1", "v7.0.2", 1)}, want: "the table is up to date"},
 		"notes a full page of PRs":   {prs: 100, commit: true, want: "more than one page of open PRs"},
+		"waits when main moved":      {moved: true, want: "not at this checkout"},
 		"leaves a refused commit":    {refuse: true, commit: true, want: "left: GitHub refused the commit: refused"},
 		"skips another user": {edit: func(pr map[string]any, _ []diCommitJSON) {
 			pr["user"] = map[string]any{"login": "dependabot[bot]", "id": 1}
@@ -120,7 +121,9 @@ func TestDependabotInputsRun(t *testing.T) {
 				for len(list) < tc.prs {
 					list = append(list, map[string]any{"number": 8, "user": map[string]any{"login": "x", "id": 1}, "head": pr["head"]})
 				}
-				answer := map[string]any{"GET /repos/o/r/pulls": list, "GET /repos/o/r/pulls/7/commits": commits}[req.Method+" "+req.URL.Path]
+				main := map[bool]string{false: base, true: strings.Repeat("d", 40)}[tc.moved]
+				answer := map[string]any{"GET /repos/o/r/pulls": list, "GET /repos/o/r/pulls/7/commits": commits,
+					"GET /repos/o/r/git/ref/heads/main": map[string]any{"object": map[string]string{"sha": main}}}[req.Method+" "+req.URL.Path]
 				if req.Method+" "+req.URL.Path == "POST /graphql" {
 					graphql += string(body)
 					answer = map[string]any{"data": map[string]any{"createCommitOnBranch": map[string]any{"commit": map[string]string{"oid": "9999"}}}}
