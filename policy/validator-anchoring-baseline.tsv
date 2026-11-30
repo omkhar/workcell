@@ -32,6 +32,8 @@ internal/metadatautil	ControlPlaneParityRows	5c9accb0	the prefix checks a decode
 internal/metadatautil	ExtractClaudeSHA	12673cae,434decf4,52c2bb79	debt: regexp over Dockerfile text; read the parsed RUN case arm
 internal/metadatautil	ExtractCopilotSHA	13056216,264e3788,304ff98c	debt: regexp over Dockerfile text; read the parsed RUN case arm
 internal/metadatautil	ExtractDockerfileArg	828b8b57,e7295a85,fb388a05	debt: regexp over Dockerfile text; read the parsed ARG instruction
+internal/metadatautil	GeminiWrapperEnv	45c87e29,a9a8781c,b12e986c,bcfca7bc,fdbb149a	unreviewed debt: the Gemini exec sits in a case branch that ShellInvocations drops, so its assignments and the pin_runtime_env call are matched as text; the pins read GeminiWrapperPins
+internal/metadatautil	GeminiWrapperPins	4ebf027b,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text; the single exports read ShellInvocations
 internal/metadatautil	HadolintManifestChecksum	40acb559,b65cec14	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	IsSafePullRequestTargetWorkflow	4db683f1,f9acf37a	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	LaneScriptClasses	178e9419,770c80fc,c8623eaf,dbe3a4fb,f929be68	the matches read EveryShellCommand words, the ROOT_DIR or ./ prefix of a program word and a workflow working directory; they parse words, not free text
@@ -46,6 +48,7 @@ internal/metadatautil	ShellInvocations	271020c4,309ab859,d01d658c	the comparison
 internal/metadatautil	TestCheckPinnedInputsRejectsBaseImageOnAnotherRepository	9b6d6e87	test fixture: the anchored pattern locates the one whole ARG line that each case rewrites
 internal/metadatautil	TestEnvInventoryWriteKeepsClassesAndRestamps	416fef6a,cd7a4846,e6e91385	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	TestUpstreamRefreshPublishIfAndRederiveInputModel	3521f178	checks that the one publish input expression of the workflow is the reviewed rederive fallback before the test evaluates it
+internal/metadatautil	checkPinnedEnvFamily	129feb29,52c7fa12,a9172efd	the patterns compare decoded fixture keys and pinned names, not file content
 internal/metadatautil	claudeMentionPin	4a5debeb	test helper: finds the one pinned action reference so each test rewrites the real pin
 internal/metadatautil	TestClaudeMentionWorkflowRejectsChanges	f0b79fb3	test fixture: locates the text each negative row rewrites
 internal/metadatautil	TestClaudeMentionWorkflowShape	0087c4d7,118724b0,45cddd2f,7c7b6223	test reads decoded YAML fields: the gate expression and the claude_args value
@@ -54,6 +57,8 @@ internal/metadatautil	checkSecretsUse	6c1fd84d,a9d8a996,b75c08fe	reads the secre
 internal/metadatautil	compareToolchainVersions	94d21a70,a6fb3cfe	reads the digit runs of a pin value that matchToolchainPin already matched against an anchored format
 internal/metadatautil	countToolchainPrefix	b69b9526	counts whole lines of a git blob that start with a pin key, so a second assignment of the key fails the toolchain guard
 internal/metadatautil	envAssignedValues	6457b74d,c0fd3bbd	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envExportedNames	2dfef71a	the cut splits an export argument that ShellInvocations decoded, not file content
+internal/metadatautil	envFamilyStar	0f4fd849,45e5b267,c510c0a0,f670c9b1,f819eaeb	the patterns compare a decoded fixture key with a pinned name, not file content
 internal/metadatautil	envWindows	bc25fafc	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	evalUpstreamRefreshPublishIf	409b8dd6	splits a job condition that the workflow verifier already pins exactly into its context == literal terms, to evaluate each scenario
 internal/metadatautil	findEnvReceivers	f74ed94a	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review

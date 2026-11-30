@@ -234,9 +234,10 @@ The fixes are below.
   CLI. It fails when the CLI help shows an option or a top-level command that
   the adapter manifest does not classify. The provider pin updater restamps
   the fixtures.
-
-### Fixed
-
+- Container smoke now checks the env inventory of the Gemini CLI bundle. The
+  inventory in `tests/fixtures/env/gemini.txt` lists each environment variable
+  that the bundle reads. Each one is pinned, set by Workcell or passed for a
+  stated reason. A `.env` file can set any variable that is not pinned.
 - `workcell --gc` no longer removes a Workcell cache root that a run starts to
   use as gc runs (#812). Each Go cache writer holds a shared lock on
   `workcell.lock` beside the cache root. Its child processes inherit the

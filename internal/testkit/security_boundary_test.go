@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/omkhar/workcell/internal/metadatautil"
 )
 
 // shortStartupProbeDir gives a fixture a plain path with no space or
@@ -992,7 +994,24 @@ printf 'GEMINI_CLI_IDE_OTHER=%s\n' "${GEMINI_CLI_IDE_OTHER-unset}"
 	for name := range geminiPinnedEnvValues {
 		names = append(names, name)
 	}
+	// Each variable that the env inventory of the Gemini bundle classifies as
+	// pinned is probed too, so the inventory and the wrapper cannot drift.
+	inventory, err := metadatautil.ReadEnvInventory(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromInventory := 0
+	for _, entry := range inventory.Entries {
+		if entry.Kind == "name" && entry.Class == "pinned" {
+			names = append(names, entry.Key)
+			fromInventory++
+		}
+	}
+	if fromInventory == 0 {
+		t.Fatal("the env inventory lists no pinned variable")
+	}
 	slices.Sort(names)
+	names = slices.Compact(names)
 	env := map[string]string{
 		"PROBE_SCRIPT":   filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"),
 		"PROBE_NAMES":    strings.Join(names, " "),

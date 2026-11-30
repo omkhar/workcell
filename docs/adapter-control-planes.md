@@ -155,6 +155,14 @@ host of Gemini's sign-ins. It pins the Bazel test variables, which make Gemini
 trust executables under the working directory. It pins `DEV`, which connects
 the terminal UI to React DevTools.
 
+The list of pinned variables is checked against the bundle. Container smoke
+reads each environment variable of the pinned Gemini bundle into an inventory,
+`tests/fixtures/env/gemini.txt`. Each entry is pinned, set by Workcell, or
+passed for a reason that the fixture states. A new variable fails the check in
+`internal/metadatautil/env_inventory.go` until someone classifies it. The same
+check fails when the wrapper does not export a pinned entry. A computed key
+has no name, so the inventory lists it as dynamic, with a reason.
+
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
 `--is-command` (`internal/providerpolicy/providerpolicy.go`).

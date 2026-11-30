@@ -73,5 +73,18 @@ func TestValidateContainerSmokeFlagInventoryRejectsEvasions(t *testing.T) {
 		}
 	}
 	RequireRejectsAllEvasions(t, string(script), "WORKCELL_GO_BIN=\"${GO_BIN}\" \\\n", "flag inventory", metadatautil.ValidateContainerSmokeFlagInventory)
+	// The env inventory must run exactly once after the build, with no
+	// arguments, as the flag inventory.
+	envCall := "WORKCELL_GO_BIN=\"${GO_BIN}\" \\\n  WORKCELL_IMAGE_TAG=\"${IMAGE_TAG}\" \\\n  WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT=\"${DOCKER_CONTEXT_NAME}\" \\\n  \"${ROOT_DIR}/scripts/check-env-inventory.sh\"\n"
+	for name, src := range map[string]string{
+		"missing":  strings.Replace(string(script), envCall, "", 1),
+		"argument": strings.Replace(string(script), envCall, strings.Replace(envCall, ".sh\"\n", ".sh\" --write\n", 1), 1),
+		"twice":    strings.Replace(string(script), envCall, envCall+envCall, 1),
+	} {
+		err := metadatautil.ValidateContainerSmokeFlagInventory(src)
+		if err == nil || err.Error() != "Expected the smoke lane to run the env inventory once against the built image tag after the image build" {
+			t.Errorf("%s env inventory call: validator = %v, want the env inventory error", name, err)
+		}
+	}
 	RequireRejectsAllEvasions(t, string(script), "SOURCE_DATE_EPOCH=\"${BUILD_SOURCE_DATE_EPOCH}\" buildx_cmd build \\\n", "flag inventory", metadatautil.ValidateContainerSmokeFlagInventory)
 }

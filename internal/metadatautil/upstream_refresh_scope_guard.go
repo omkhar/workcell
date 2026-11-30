@@ -29,11 +29,11 @@ const (
 	scopeGuardLockfilePath    = "runtime/container/providers/package-lock.json"
 )
 
-// scopeGuardFlagFixtureRE matches a flag inventory fixture. A provider bump
-// may change only its one "# <id>-version:" stamp line, as the pin updater's
-// restamp does; the container-smoke check proves the flags.
+// scopeGuardFlagFixtureRE matches a flag or env inventory fixture. A provider
+// bump may change only its one "# <id>-version:" stamp line, as the pin
+// updater's restamp does; the container-smoke checks prove the entries.
 var (
-	scopeGuardFlagFixtureRE   = regexp.MustCompile(`^tests/fixtures/flags/([a-z][a-z0-9-]*)\.txt$`)
+	scopeGuardFlagFixtureRE   = regexp.MustCompile(`^tests/fixtures/(?:flags|env)/([a-z][a-z0-9-]*)\.txt$`)
 	scopeGuardFlagStampLineRE = regexp.MustCompile(`^[-+]# ([a-z][a-z0-9-]*)-version: [0-9]+\.[0-9]+\.[0-9]+$`)
 )
 
@@ -53,7 +53,7 @@ var (
 	scopeGuardCodexStampLineRE = regexp.MustCompile(`^[-+](# codex-version: |#.*openai/codex tag rust-v)[0-9]+\.[0-9]+\.[0-9]+(\D|$)`)
 	scopeGuardSemverRE         = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
 	scopeGuardPathRE           = regexp.MustCompile(
-		`^(runtime/container/providers/package(-lock)?\.json|tests/fixtures/codex-subcommands\.txt|tests/fixtures/flags/[a-z][a-z0-9-]*\.txt)$`)
+		`^(runtime/container/providers/package(-lock)?\.json|tests/fixtures/codex-subcommands\.txt|tests/fixtures/(?:flags|env)/[a-z][a-z0-9-]*\.txt)$`)
 	scopeGuardHeaderOnlyRE = regexp.MustCompile(
 		`^(old mode|new mode|deleted file mode|rename |copy |similarity |dissimilarity )`)
 	// The lockfile may change only the Gemini CLI entry (version, resolved,
@@ -277,7 +277,7 @@ func CheckUpstreamRefreshScope(patchPath string) error {
 }
 
 // scopeGuardFlagStampOf reports whether line is the version stamp of the flag
-// fixture at path, and no other line.
+// or env fixture at path, and no other line.
 func scopeGuardFlagStampOf(path, line string) bool {
 	m := scopeGuardFlagStampLineRE.FindStringSubmatch(line)
 	return m != nil && scopeGuardFlagFixtureRE.FindStringSubmatch(path)[1] == m[1]
