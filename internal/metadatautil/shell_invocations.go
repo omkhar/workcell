@@ -1377,6 +1377,7 @@ func ShellInvocations(script, commandName string) []Invocation {
 func shellWords(line string, stack []byte) (
 	words []word, heredocs []heredoc, open byte, rest []byte, continues bool, comment string,
 ) {
+	shellWordsScanned.Add(uint64(len(line)))
 	var text, syntax strings.Builder
 	// emit writes one byte of the word, and _ for it in syntax when it is quoted.
 	emit := func(character byte, literal bool) {

@@ -1450,13 +1450,15 @@ func TestLaneScriptsReadsCaseBranches(t *testing.T) {
 	}
 }
 
-// TestLaneScriptsWorkGrowsLinearly times LaneScripts on lanes of each shape
-// at two sizes, the second four times the first, and fails when the larger
-// takes more than eight times as long, so a reader that is quadratic or worse
-// on a shape fails, whether it reads the text or fails closed on it. Each size
-// is timed three times and the fastest kept, and the first size grows until it
-// takes long enough to time. A shape fails only when three attempts in a row
-// exceed the ratio.
+// TestLaneScriptsWorkGrowsLinearly counts the work LaneScripts does on lanes
+// of each shape at two sizes, the second four times the first, and fails when
+// the larger does more than eight times the work, so a reader that is
+// quadratic or worse on a shape fails, whether it reads the text or fails
+// closed on it. The work is counted, not timed (see RequireLinearShellWork),
+// so the outcome is the same on a fast machine and a slow, loaded one. The
+// sizes sit past the read bound, which a chain of evals reaches in quadratic
+// work (TestEveryShellCommandStaysWithinItsReadBound) and past which the work
+// is linear.
 func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 	shapes := map[string]func(n int) (lane, library string){
 		"command eval":       func(n int) (string, string) { return strings.Repeat("command eval ", n) + "true\n", "" },
@@ -1502,33 +1504,19 @@ func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 			return "source \"${ROOT_DIR}/scripts/lib/l.sh\"\n", "f() {\n" + locals.String() + guards.String() + strings.Repeat(fmt.Sprintf("  eval \"exec ${v%d}<&-\"\n", n-1), n) + "}\n"
 		},
 	}
+	// The scope stack laneNesting.read copies for each command, and laneInherited
+	// for each event, is as deep as the commands are nested, so a lane that nests
+	// n commands allocates bytes quadratic in n, though it tokenizes and
+	// allocates objects linearly.
+	quadraticBytes := map[string]string{"then eval": "laneNesting.read and laneInherited copy a scope stack as deep as the nesting for each command"}
 	for name, shape := range shapes {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			measure := func(n int) time.Duration {
+			metadatautil.RequireLinearShellWork(t, "LaneScripts()", 1024, func(n int) func() {
 				lane, library := shape(n)
 				writeLaneTree(t, root, map[string]string{"scripts/validate-repo.sh": "#!/bin/bash\n" + laneRoot + "\n" + lane, "scripts/lib/l.sh": library, "scripts/ci/job-x.sh": "true\n", ".github/workflows/w.yml": "name: w\n"})
-				best := time.Duration(1 << 62)
-				for range 3 {
-					start := time.Now()
-					_, _ = metadatautil.LaneScripts(root)
-					best = min(best, time.Since(start))
-				}
-				return best
-			}
-			n := 64
-			for ; measure(n) < 20*time.Millisecond && len(func() string { lane, library := shape(4 * n); return lane + library }()) < 1<<19; n *= 2 {
-			}
-			// A busy machine can slow one size more than the other, so a
-			// shape fails only when three attempts in a row exceed the ratio.
-			for range 3 {
-				small, large := measure(n), measure(4*n)
-				if large <= 8*small {
-					return
-				}
-				t.Logf("LaneScripts() took %v at %d and %v at %d", small, n, large, 4*n)
-			}
-			t.Fatalf("LaneScripts() took more than eight times as long for four times the text in three attempts")
+				return func() { _, _ = metadatautil.LaneScripts(root) }
+			}, quadraticBytes[name])
 		})
 	}
 }
