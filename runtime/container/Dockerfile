@@ -1,13 +1,13 @@
 # Node.js LTS base image (v24 trixie-slim). Pin includes digest for reproducibility.
 # To update: fetch new digest with `docker pull node:24-trixie-slim` and update both
 # the tag and @sha256: digest. Then re-run verify-reproducible-build.sh.
-ARG NODE_BASE_IMAGE=node:24-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0
+ARG NODE_BASE_IMAGE=node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 
 # Unix epoch timestamp for reproducible build artifact normalization.
 # Set to 0 to use epoch; set to a specific date for release builds.
 ARG SOURCE_DATE_EPOCH=0
 
-ARG RUST_TOOLCHAIN_IMAGE=rust:1.100.0-slim-trixie@sha256:6f14b2b4b278ec0d50aa1d69541c304ce0f95e0f6268487aa9924af1c2e9aebe
+ARG RUST_TOOLCHAIN_IMAGE=rust:1.100.0-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2
 
 FROM ${RUST_TOOLCHAIN_IMAGE} AS rust-toolchain
 
@@ -299,9 +299,9 @@ RUN install-provider-packages.sh /opt/workcell/providers-uncertified \
 # second RUN is one set -eu command list, so the pinned-input check reads the
 # commands it runs. scripts/verify-upstream-goose-release.sh checks these pins
 # against the GitHub release digests.
-ARG GOOSE_VERSION=1.59.2
-ARG GOOSE_SHA256_ARM64=d5d2b4b999c6664a15684d0972e84afd6a1b7cb8ca9e72b49bf335d0e8e08b93
-ARG GOOSE_SHA256_AMD64=73c40735b207e583cc827b087df07680fbd97d56d42a2940ffe692f9e077f6c8
+ARG GOOSE_VERSION=1.61.1
+ARG GOOSE_SHA256_ARM64=fdfe76b53d8aae72753328fe83fef6431b7b1e5847f18e796c989758f7883355
+ARG GOOSE_SHA256_AMD64=d7e11ce10a3b0ff51ae4d5aacd9e5dd9f874f9cafddee651374b20ed310c7c00
 RUN case "${TARGETARCH}" in \
     arm64) echo aarch64-unknown-linux-musl ;; \
     amd64) echo x86_64-unknown-linux-musl ;; \
@@ -330,19 +330,19 @@ FROM runtime-base AS runtime-builder
 # from the public release bucket, verify the per-platform checksums in the
 # corresponding manifest.json, update CLAUDE_VERSION, and refresh the
 # CLAUDE_SHA256 values below.
-ARG CLAUDE_VERSION=2.1.325
+ARG CLAUDE_VERSION=2.1.332
 # OpenAI Codex CLI version and SHA256 checksums for each architecture.
 # Workcell follows the stable npm channel and matching non-prerelease Rust
 # release after the cool-off in policy/provider-bumps.toml. The runtime
 # consumes the signed, statically linked musl Linux CLI and code-mode host.
 # To update manually, verify all four GitHub release asset digests. Then
 # refresh both checksum values for arm64 and amd64 below.
-ARG CODEX_VERSION=0.169.0
+ARG CODEX_VERSION=0.172.0
 # GitHub Copilot CLI native binary version and SHA256 checksums for each Linux
 # architecture. Workcell pins the non-prerelease GitHub release asset and keeps
 # token auth explicit through copilot_github_token instead of host GitHub CLI
 # state.
-ARG COPILOT_VERSION=1.0.112
+ARG COPILOT_VERSION=1.0.116
 ARG CODEX_RELEASE_URL=
 ARG CODEX_CODE_MODE_HOST_RELEASE_URL=
 ARG COPILOT_RELEASE_URL=
@@ -419,11 +419,11 @@ RUN TARGET_ARCH="${TARGETARCH:-}" \
   && case "${TARGET_ARCH}" in \
     arm64) \
       CLAUDE_PLATFORM="linux-arm64"; \
-      CLAUDE_SHA256="7b6e484b1989a5a14a4b354709ccc8672518a3ec5b9ccd7981fc6254327fde67"; \
+      CLAUDE_SHA256="50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0"; \
       ;; \
     amd64) \
       CLAUDE_PLATFORM="linux-x64"; \
-      CLAUDE_SHA256="0dc4f4a9a165fc60746d7ae8489712e5fc352f1e7ad4eb22e7141bd0812eb0cf"; \
+      CLAUDE_SHA256="a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"; \
       ;; \
     *) \
       echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; \
@@ -455,13 +455,13 @@ RUN TARGET_ARCH="${TARGETARCH:-}" \
   && case "${TARGET_ARCH}" in \
     arm64) \
       CODEX_ARCH="aarch64-unknown-linux-musl"; \
-      CODEX_SHA256="97b97d87eea075c5cb7709c7f6156a451622a7667953ecda40e0276637196f3f"; \
-      CODEX_CODE_MODE_HOST_SHA256="059397e4d5beda7a7acc7441a6a56457d0f79e1001d129976ac0d26b0e6ee04c"; \
+      CODEX_SHA256="0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e"; \
+      CODEX_CODE_MODE_HOST_SHA256="b6637ebaa353ea3a934d40e3751289a9a39ed81cf96fe3fa3afea11e3840dc68"; \
       ;; \
     amd64) \
       CODEX_ARCH="x86_64-unknown-linux-musl"; \
-      CODEX_SHA256="9af4d751fce183faedea629437d5252dbf458eeb04130cf4f97be844621ea985"; \
-      CODEX_CODE_MODE_HOST_SHA256="cbed6a8d25e8268792b757767fbc76d4c62e84bcf8ee4a63f97547f0de3aaceb"; \
+      CODEX_SHA256="a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392"; \
+      CODEX_CODE_MODE_HOST_SHA256="20b0a4bcf332415a5997914c943d04af6c3627af0c379fdbf65400550e352bb4"; \
       ;; \
     *) \
       echo "Unsupported TARGETARCH: ${TARGET_ARCH}" >&2; \
@@ -523,11 +523,11 @@ RUN TARGET_ARCH="${TARGETARCH:-}" \
   && case "${TARGET_ARCH}" in \
     arm64) \
       COPILOT_PLATFORM="linux-arm64"; \
-      COPILOT_SHA256="491d18303505935675dc20987ef0c5f3ae899f81e66c53d567ad97a8b03e504e"; \
+      COPILOT_SHA256="ba3207afd858a93b63c5ccd83c53f43fdb20fc00fd43260a532fb14b5f8d0776"; \
       ;; \
     amd64) \
       COPILOT_PLATFORM="linux-x64"; \
-      COPILOT_SHA256="dfe7e59acf04f0b7f59b024ea9db101a9246503e9bf7152eb668fbb2a469b151"; \
+      COPILOT_SHA256="ffea833980a9767a18aff7fd8459085a044266c26ca6a9edafe59cdcff718c79"; \
       ;; \
     *) \
       echo "Unsupported TARGETARCH: ${TARGET_ARCH}" >&2; \

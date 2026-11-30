@@ -46,6 +46,7 @@ type laneCases struct {
 	events  []string          // the events laneReachable finds may reach a step
 	reads   *regexp.Regexp    // an expansion of a variable whose value names the event name
 	run     string            // a step's text
+	bare    map[string]bool   // each name laneCaseNamed has scanned run for, and whether run names it other than to expand it
 	own     *laneOwnCase      // a lane script's, shared by its libraries
 	top     bool              // the body is the lane script's own text
 }
@@ -116,7 +117,7 @@ func (cases *laneCases) read(each command, nesting *laneNesting) (scopes []int, 
 		if at+2 < len(body) && body[at+2].text == "in" {
 			c.subject = body[at+1].text
 		}
-		value := laneCaseNamed(c.subject, cases.env, cases.run)
+		value := laneCaseNamed(c.subject, cases.env, cases.run, cases.bare)
 		c.named, c.event = value != "", value == "event_name"
 		if c.own = cases.top && function == 0 && laneOwnSubject.MatchString(c.subject); c.own && cases.own != nil {
 			cases.own.cases++
@@ -364,18 +365,30 @@ func laneOneWord(each word) bool {
 // when it is one expansion of a variable whose value no lane can fix: env,
 // as laneSubjects gives it, holds it, bash sets no variable by its name, and
 // the step's text names it only to expand it. A step sources no file, which
-// this reader refuses. Otherwise it returns the empty string.
-func laneCaseNamed(subject string, env map[string]string, run string) string {
+// this reader refuses. Otherwise it returns the empty string. It scans the
+// step's text once for each name, keeping what it finds in bare, and for no
+// more than laneBodyNameLimit of them.
+func laneCaseNamed(subject string, env map[string]string, run string, bare map[string]bool) string {
 	match := laneCaseVariable.FindStringSubmatch(subject)
 	if match == nil {
 		return ""
 	}
 	name := match[1] + match[2]
-	if laneBashNames.MatchString(name) {
+	if laneBashNames.MatchString(name) || env[name] == "" {
 		return ""
 	}
-	read := regexp.MustCompile(`\$(?:` + name + `\b|\{` + name + `\})`)
-	if regexp.MustCompile(`\b` + name + `\b`).MatchString(read.ReplaceAllString(run, " ")) {
+	named, read := bare[name]
+	if !read {
+		if len(bare) >= laneBodyNameLimit {
+			return ""
+		}
+		read := regexp.MustCompile(`\$(?:` + name + `\b|\{` + name + `\})`)
+		named = regexp.MustCompile(`\b` + name + `\b`).MatchString(read.ReplaceAllString(run, " "))
+		if bare != nil {
+			bare[name] = named
+		}
+	}
+	if named {
 		return ""
 	}
 	return env[name]
@@ -459,7 +472,7 @@ func (cases *laneCases) heading(state *laneEventIf, words []word, first bool) {
 	}
 	t := texts(words)
 	if len(t) != 5 || !(t[0] == "[[" && t[4] == "]]" || t[0] == "[" && t[4] == "]") || !slices.Contains([]string{"=", "==", "!="}, t[2]) ||
-		laneCaseNamed(t[1], cases.env, cases.run) != "event_name" || !laneLiteralPiece(t[3]) {
+		laneCaseNamed(t[1], cases.env, cases.run, cases.bare) != "event_name" || !laneLiteralPiece(t[3]) {
 		state.opaque = true
 		return
 	}

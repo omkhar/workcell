@@ -8,29 +8,79 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
 
 // laneStepContext is what a step's job knows when the step starts: the
 // workflow's and the job's env, whether an earlier step names GITHUB_ENV, and
-// each name an earlier step writes to it as githubEnvWrite reads it.
+// each name an earlier step writes to it as githubEnvWrite reads it: the
+// first writes of written, as many as writes counts.
 type laneStepContext struct {
 	document  workflowDocument
 	job       workflowJob
 	envWrites bool
-	written   []string
+	written   *laneEnvNames
+	writes    int
+}
+
+// laneEnvNames holds the names the steps of one job write to GITHUB_ENV, each
+// folded by laneFold, at the place of its first write, for every context of
+// the job, so a step reads them without copying them. count is how many writes
+// the latest context holds; a context that holds fewer reads only the names
+// written before its own count, and extends a copy of them.
+type laneEnvNames struct {
+	first map[string]int
+	count int
 }
 
 // next returns the context of the step after step.
 func (context laneStepContext) next(step workflowStep) laneStepContext {
 	context.envWrites = context.envWrites || strings.Contains(step.Run, "GITHUB_ENV")
+	if context.written == nil || context.written.count != context.writes {
+		names := &laneEnvNames{first: map[string]int{}, count: context.writes}
+		if context.written != nil {
+			for name, at := range context.written.first {
+				if at < context.writes {
+					names.first[name] = at
+				}
+			}
+		}
+		context.written = names
+	}
 	for _, line := range strings.Split(step.Run, "\n") {
 		if write := githubEnvWrite.FindStringSubmatch(line); write != nil {
-			context.written = append(slices.Clip(context.written), write[1])
+			if _, seen := context.written.first[laneFold(write[1])]; !seen {
+				context.written.first[laneFold(write[1])] = context.written.count
+			}
+			context.written.count++
 		}
 	}
+	context.writes = context.written.count
 	return context
+}
+
+// envWritten reports whether an earlier step writes name to GITHUB_ENV, in
+// any case.
+func (context laneStepContext) envWritten(name string) bool {
+	if context.written == nil {
+		return false
+	}
+	at, seen := context.written.first[laneFold(name)]
+	return seen && at < context.writes
+}
+
+// laneFold returns a name with each character replaced by the least one
+// strings.EqualFold matches it to, so two names EqualFold matches fold alike.
+func laneFold(name string) string {
+	return strings.Map(func(each rune) rune {
+		least := each
+		for other := unicode.SimpleFold(each); other != each; other = unicode.SimpleFold(other) {
+			least = min(least, other)
+		}
+		return least
+	}, name)
 }
 
 // laneUnwires reports a step from which on a later step's bash may not be the
@@ -63,12 +113,13 @@ func laneUnwires(context laneStepContext, step workflowStep) (now, later bool) {
 	scanned, _, complete := laneScan(body)
 	later = !complete || laneRunnerCommand.MatchString(step.Run) || laneToolBin.MatchString(laneUnquoted(body))
 	moved := false // a relative path after a cd may name any directory
+	names := laneTargetNames{context: context, step: step, body: body, plain: map[string]bool{}, set: map[string]string{}}
 	for _, each := range scanned {
 		words := laneUnredirectedWords(each.args)
 		command := laneCommand(laneLeading(texts(words)))
 		moved = moved || slices.Contains([]string{"cd", "pushd", "popd"}, firstOf(command))
 		for _, target := range laneWriteTargets(each.args, words[len(words)-len(command):]) {
-			spelled, script := laneSpelledTarget(context, step, body, target, moved)
+			spelled, script := laneSpelledTarget(names, target, moved)
 			now = now || script || !spelled
 		}
 	}
@@ -136,15 +187,18 @@ func laneToolLines(context laneStepContext, step workflowStep) string {
 // step's body names it only to expand it, as $NAME and ${NAME} do, so it
 // holds the value the runner gave it.
 func laneEnvPlain(context laneStepContext, step workflowStep, name string) bool {
-	keys := slices.Clone(context.written)
+	if context.envWritten(name) {
+		return false
+	}
 	for _, env := range []map[string]string{context.document.Env, context.job.Env, step.Env} {
 		for key := range env {
-			keys = append(keys, key)
+			if strings.EqualFold(key, name) {
+				return false
+			}
 		}
 	}
 	plain := regexp.MustCompile(`\$(?:` + name + `\b|\{` + name + `\})`)
-	return !slices.ContainsFunc(keys, func(key string) bool { return strings.EqualFold(key, name) }) &&
-		!strings.Contains(plain.ReplaceAllString(step.Run, ""), name)
+	return !strings.Contains(plain.ReplaceAllString(step.Run, ""), name)
 }
 
 // laneWriteTargets returns the words a command writes to: the target of each
@@ -261,13 +315,57 @@ func laneOptionValue(words []word, short, long string) *word {
 	return nil
 }
 
+// laneBodyNameLimit bounds the variables a reader scans a whole step body
+// for, once each: those whose writes laneSetOnce reads, and those a case
+// subject expands that laneCaseNamed reads. A write to a variable past it is
+// one this reader cannot spell, and a case on one past it is one it does not
+// follow. The most any step in this repository names is 1.
+const laneBodyNameLimit = 64
+
+// laneTargetNames reads the variables the writes of one step's body name, each
+// once, since each read scans the whole body: plain holds laneEnvPlain of a
+// name, and set the value laneSetOnce finds a name set to where laneEnvPlain
+// holds of it in the rest of the body, or "".
+type laneTargetNames struct {
+	context laneStepContext
+	step    workflowStep
+	body    string
+	plain   map[string]bool
+	set     map[string]string
+}
+
+// envPlain returns laneEnvPlain of name in the step.
+func (names laneTargetNames) envPlain(name string) bool {
+	plain, read := names.plain[name]
+	if !read {
+		plain = laneEnvPlain(names.context, names.step, name)
+		names.plain[name] = plain
+	}
+	return plain
+}
+
+// setOnce returns the value laneSetOnce finds the body sets name to, where
+// laneEnvPlain holds of name in the rest of the body, or "".
+func (names laneTargetNames) setOnce(name string) string {
+	value, read := names.set[name]
+	if !read && len(names.set) < laneBodyNameLimit {
+		unset, found := laneSetOnce(names.body, name)
+		if found != "" && laneEnvPlain(names.context, workflowStep{Run: unset, Env: names.step.Env}, name) {
+			value = found
+		}
+		names.set[name] = value
+	}
+	return value
+}
+
 // laneSpelledTarget reports whether a write's target is a path this reader
 // spells, and whether that path is in the repository's scripts directory: a
 // literal path, relative only where the body has not changed directory; a
 // file the runner names, as GITHUB_OUTPUT does, that laneEnvPlain reads
 // plain; ${RUNNER_TEMP} and a laneTempPath other than bin; or a variable that
-// laneSetOnce reads, with an optional laneTempPath after it.
-func laneSpelledTarget(context laneStepContext, step workflowStep, body string, target word, moved bool) (spelled, script bool) {
+// laneSetOnce reads, with an optional laneTempPath after it. names reads the
+// variables of the step's body.
+func laneSpelledTarget(names laneTargetNames, target word, moved bool) (spelled, script bool) {
 	text := strings.TrimSuffix(target.text, ")") // the ) that closes a subshell, as in ( printf x >"${f}" )
 	if !strings.ContainsAny(target.raw, "$`") && !strings.ContainsAny(target.syntax, "*?[]{}~") {
 		return laneLiteralTarget(text, moved)
@@ -279,12 +377,12 @@ func laneSpelledTarget(context laneStepContext, step workflowStep, body string, 
 	name, rest := match[1]+match[2], match[3]
 	switch {
 	case slices.Contains([]string{"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_STATE"}, name):
-		return rest == "" && laneEnvPlain(context, step, name), false
+		return rest == "" && names.envPlain(name), false
 	case name == "RUNNER_TEMP":
-		return rest != "" && !strings.HasPrefix(rest+"/", "/bin/") && laneEnvPlain(context, step, name), false
+		return rest != "" && !strings.HasPrefix(rest+"/", "/bin/") && names.envPlain(name), false
 	}
-	unset, value := laneSetOnce(body, name)
-	if value == "" || !laneEnvPlain(context, workflowStep{Run: unset, Env: step.Env}, name) {
+	value := names.setOnce(name)
+	if value == "" {
 		return false, false
 	}
 	if strings.HasPrefix(value, "$") {

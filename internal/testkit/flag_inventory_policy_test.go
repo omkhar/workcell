@@ -95,8 +95,9 @@ func TestFlagInventoryEntriesMatchProviderPolicy(t *testing.T) {
 			if len(flag) == 2 {
 				forms = append(forms, []string{flag + flagInventoryProbeValue})
 				if yargsProviders[m.ID] {
-					// yargs reads -d<letter> as -d plus the short option.
-					forms = append(forms, []string{"-d" + flag[1:]})
+					// yargs reads -d<letter> as -d plus the short option,
+					// and -m<letter> too, although -m takes a value.
+					forms = append(forms, []string{"-d" + flag[1:]}, []string{"-m" + flag[1:]})
 				}
 			} else {
 				// Every parser takes the attached value form of a long option.
@@ -114,8 +115,8 @@ func TestFlagInventoryEntriesMatchProviderPolicy(t *testing.T) {
 			}
 		}
 		if yargsProviders[m.ID] {
-			// A value-taking short option owns the rest of its group.
-			probes = append(probes, probe{[]string{"-pyes"}, "0"}, probe{[]string{"-dl"}, "0"},
+			// yargs reads each letter of a group, also after -p, which takes a value.
+			probes = append(probes, probe{[]string{"-pyes"}, "2"}, probe{[]string{"-dl"}, "0"},
 				// Text after -- is prompt text, not options.
 				probe{[]string{"--", "-yellow"}, "0"}, probe{[]string{"--", "-safe"}, "0"}, probe{[]string{"-d", "--", "-yellow"}, "0"},
 				probe{[]string{"-y", "--", "text"}, "2"}, probe{[]string{"---", "-y"}, "2"}) // --- is a positional
@@ -167,5 +168,52 @@ func TestFlagInventoryPolicyHarnessNegativeControl(t *testing.T) {
 	})
 	if got := fmt.Sprint(codes); got != "[0 2 2 2]" {
 		t.Fatalf("copilot probe exit codes = %s, want [0 2 2 2]", got)
+	}
+}
+
+// TestShortGroupScanCoversEachAllowedShortOption keeps the boolean short
+// option sets of the commander and clap policies in step with the manifest
+// allow lists. The policies scan a bundled group (-pZ) while each option takes
+// no value, so a boolean option missing from the set would let -pZ pass.
+func TestShortGroupScanCoversEachAllowedShortOption(t *testing.T) {
+	t.Parallel()
+	manifests, err := adapters.LoadManifests(filepath.Join(repoRoot(t), "adapters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// commander: -d, -r and -w take an optional value, -n a value. clap: -c,
+	// -i, -m and -o take a value.
+	sets := map[string][2]string{"claude": {providerpolicy.ClaudeBooleanShorts, "dnrw"}, "codex": {providerpolicy.CodexBooleanShorts, "cimo"}}
+	for _, m := range manifests {
+		set, ok := sets[m.ID]
+		if !ok {
+			continue
+		}
+		delete(sets, m.ID)
+		var allowed []string
+		var probes [][]string
+		for _, flag := range m.Flags.Allow {
+			if len(flag) == 2 && flag[1] != '-' {
+				allowed = append(allowed, flag[1:])
+			}
+		}
+		for _, flag := range m.Flags.Deny {
+			for _, b := range set[0] {
+				if len(flag) == 2 && flag[1] != '-' {
+					probes = append(probes, []string{"-" + string(b) + flag[1:]})
+				}
+			}
+		}
+		if known := strings.Split(set[0]+set[1], ""); !slices.Equal(slices.Sorted(slices.Values(allowed)), slices.Sorted(slices.Values(known))) {
+			t.Errorf("%s: allowed short options %v, want the reviewed sets %q; classify each new short option in both places", m.ID, allowed, set)
+		}
+		for j, got := range policyExitCodes(t, m.ID, probes) {
+			if got != "2" {
+				t.Errorf("%s: policy of %s exited %s, want 2", m.ID, probes[j], got)
+			}
+		}
+	}
+	if len(sets) > 0 {
+		t.Fatalf("no manifest for %v", sets)
 	}
 }

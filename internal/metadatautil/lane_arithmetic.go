@@ -311,40 +311,98 @@ func arithmeticReason(expression string, numbers func(string) bool) string {
 }
 
 // laneNumbers returns the variables a lane assigns only numbers, as
-// arithmeticReason accepts them, and never reads before it assigns them.
-func laneNumbers(writes map[string][]laneWrite, inherited map[string]bool) map[string]bool {
-	numbers := map[string]bool{}
-	for changed := true; changed; {
-		changed = false
-		for name, each := range writes {
-			if numbers[name] || inherited[name] || !slices.ContainsFunc(each, func(write laneWrite) bool { return !write.shaped }) ||
-				slices.ContainsFunc(each, func(write laneWrite) bool { return !laneNumberWrite(write, numbers) }) {
-				continue
+// arithmeticReason accepts them, and never reads before it assigns them: each
+// key of writes that inherited does not hold, some of whose writes are not
+// shaped and each of whose writes laneNumberWrite reads as a number, with the
+// writes shared holds under the name extended gives the key, if any. It
+// reads each list of writes once and marks a key a number once each name its
+// writes expand is one, the least such marking, as a fixpoint over every key
+// would find.
+func laneNumbers(writes, shared map[string][]laneWrite, extended map[string]string, inherited map[string]bool) map[string]bool {
+	type group struct { // one list of writes
+		pending  int      // its writes that are numbers once the name each expands is
+		never    bool     // a write of it is no number
+		unshaped bool     // a write of it is not shaped
+		keys     []string // the keys whose writes it holds
+	}
+	groups, waiting := map[string]*group{}, map[string][]*group{} // each list by its key, or by a shared name after a NUL, and the lists with a write that expands each name
+	open := func(id string, each []laneWrite) *group {
+		list, seen := groups[id]
+		if !seen {
+			list = &group{}
+			for _, write := range each {
+				name, number := laneNumberWrite(write)
+				list.never, list.unshaped = list.never || !number, list.unshaped || !write.shaped
+				if number && name != "" {
+					list.pending++
+					waiting[name] = append(waiting[name], list)
+				}
 			}
-			numbers[name], changed = true, true
+			groups[id] = list
+		}
+		return list
+	}
+	needs := map[string]int{} // for each key, its lists not yet all numbers
+	for key, each := range writes {
+		lists := []*group{open(key, each)}
+		if name, extends := extended[key]; extends {
+			lists = append(lists, open("\x00"+name, shared[name]))
+		}
+		if inherited[key] || !slices.ContainsFunc(lists, func(list *group) bool { return list.unshaped }) {
+			continue
+		}
+		for _, list := range lists {
+			list.keys = append(list.keys, key)
+		}
+		needs[key] = len(lists)
+	}
+	numbers, ready := map[string]bool{}, []string{}
+	finish := func(list *group) { // a list each write of which is a number
+		for _, key := range list.keys {
+			if needs[key]--; needs[key] == 0 {
+				ready = append(ready, key)
+			}
+		}
+	}
+	for _, list := range groups {
+		if !list.never && list.pending == 0 {
+			finish(list)
+		}
+	}
+	for len(ready) > 0 {
+		key := ready[len(ready)-1]
+		ready, numbers[key] = ready[:len(ready)-1], true
+		for _, list := range waiting[key] {
+			if list.pending--; list.pending == 0 && !list.never {
+				finish(list)
+			}
 		}
 	}
 	return numbers
 }
 
-// laneNumberWrite reports whether a write assigns a number: a literal one, or
-// none, an array of them, a number let computes, a single arithmetic expansion, a special
-// parameter or a length that holds one, or an expansion of a variable in
-// numbers.
-func laneNumberWrite(write laneWrite, numbers map[string]bool) bool {
+// laneNumberWrite reports whether a write may assign a number: a literal one,
+// or none, an array of them, a number let computes, a single arithmetic
+// expansion, a special parameter or a length that holds one, or an expansion
+// of a named variable, which it returns, which assigns a number when that
+// variable holds one.
+func laneNumberWrite(write laneWrite) (name string, number bool) {
 	value := write.value
 	switch {
 	case write.integer, write.literal && laneNumberLiteral.MatchString(value):
-		return true
+		return "", true
 	case laneNumberArray.MatchString(value):
-		return true
+		return "", true
 	case strings.HasPrefix(value, "$(("):
-		return laneClosing(value, 1, '(', ')') == len(value)-1
+		return "", laneClosing(value, 1, '(', ')') == len(value)-1
 	case strings.HasPrefix(value, "$["):
-		return laneClosing(value, 1, '[', ']') == len(value)-1
+		return "", laneClosing(value, 1, '[', ']') == len(value)-1
 	}
 	match := laneNumberExpansion.FindStringSubmatch(value)
-	return match != nil && (match[1] == "" || numbers[match[1]])
+	if match == nil {
+		return "", false
+	}
+	return match[1], true
 }
 
 // laneNumberArray is an array of numbers, PIPESTATUS's included,
@@ -556,6 +614,16 @@ func (nesting *laneNesting) function(scopes []int) int {
 	}
 	return 0
 }
+
+// laneNestingLimit bounds how deep the reader follows nested groups,
+// subshells, compound commands and function bodies. Each command keeps a copy
+// of the scopes it runs in, so a lane nested n deep would cost memory
+// quadratic in n; past the limit the reader stops and fails closed. The
+// deepest script in this repository nests 6.
+const laneNestingLimit = 64
+
+// deep reports whether the nesting is past laneNestingLimit.
+func (nesting *laneNesting) deep() bool { return len(nesting.scopes) > laneNestingLimit }
 
 // laneNestingClosers maps each closer to the opener it closes.
 var laneNestingClosers = map[string]string{"}": "{", ")": "(", "fi": "if", "done": "do", "esac": "case"}

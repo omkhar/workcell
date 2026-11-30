@@ -2021,25 +2021,194 @@ func CheckCopilotDockerRun(rootDir string) error {
 
 // geminiSandboxEnvKnobs lists the twelve Gemini sandbox env variables that the
 // shell's `for gemini_sandbox_env in ...` loop asserted the provider wrapper
-// scrubs.  Order matches the shell verbatim so the generated checks reproduce
+// scrubs; the wrapper now sets all but GEMINI_SANDBOX to an empty value.  Order matches the shell verbatim so the generated checks reproduce
 // the shell's first-failure stderr exactly.  Each knob is a fixed
 // single-quoted shell literal, matched by `grep -Fq`.
 var geminiSandboxEnvKnobs = []string{
 	"unset GEMINI_SANDBOX",
-	"unset GEMINI_SANDBOX_IMAGE",
-	"unset GEMINI_SANDBOX_IMAGE_DEFAULT",
-	"unset GEMINI_SANDBOX_PROXY_COMMAND",
-	"unset BUILD_SANDBOX",
-	"unset SANDBOX",
-	"unset SANDBOX_FLAGS",
-	"unset SANDBOX_MOUNTS",
-	"unset SANDBOX_ENV",
-	"unset SANDBOX_PORTS",
-	"unset SANDBOX_SET_UID_GID",
-	"unset SEATBELT_PROFILE",
+	`export GEMINI_SANDBOX_IMAGE=""`,
+	`export GEMINI_SANDBOX_IMAGE_DEFAULT=""`,
+	`export GEMINI_SANDBOX_PROXY_COMMAND=""`,
+	`export BUILD_SANDBOX=""`,
+	`export SANDBOX=""`,
+	`export SANDBOX_FLAGS=""`,
+	`export SANDBOX_MOUNTS=""`,
+	`export SANDBOX_ENV=""`,
+	`export SANDBOX_PORTS=""`,
+	`export SANDBOX_SET_UID_GID=""`,
+	`export SEATBELT_PROFILE=""`,
 }
 
-// providerLauncherAuthorityChecks returns the thirty provider-launcher-authority
+// geminiTrustEnvKnobs lists the Gemini env variables that widen folder trust,
+// move the seeded settings or trust files, turn off the admin controls
+// experiment, or override the system prompt, the experimental agent, the
+// extension registry, NODE_OPTIONS, telemetry, OpenTelemetry, the prompt
+// sections, log files, authentication or TLS settings. The provider wrapper sets each to an
+// empty value, so a .env file cannot set it again. Each is a fixed string
+// matched by grep -Fq, as each sandbox knob is.
+var geminiTrustEnvKnobs = []string{
+	`export GEMINI_CLI_TRUST_WORKSPACE=""`,
+	`export GEMINI_CLI_TRUSTED_FOLDERS_PATH=""`,
+	`export GEMINI_CLI_HOME=""`,
+	`export GEMINI_CLI_SYSTEM_SETTINGS_PATH=""`,
+	`export GEMINI_CLI_SYSTEM_DEFAULTS_PATH=""`,
+	`export GEMINI_CLI_INTEGRATION_TEST=""`,
+	`export VITEST=""`,
+	`export GEMINI_EXP=""`,
+	`for env_name in "${!GEMINI_CLI_IDE_@}"; do`,
+	`export GEMINI_CLI_IDE_AUTH_TOKEN=""`,
+	`export GEMINI_CLI_IDE_PID=""`,
+	`export GEMINI_CLI_IDE_SERVER_PORT=""`,
+	`export GEMINI_CLI_IDE_SERVER_STDIO_ARGS=""`,
+	`export GEMINI_CLI_IDE_SERVER_STDIO_COMMAND=""`,
+	`export GEMINI_CLI_IDE_WORKSPACE_PATH=""`,
+	`export GEMINI_SYSTEM_MD=""`,
+	`export GEMINI_WRITE_SYSTEM_MD=""`,
+	`export GEMINI_CLI_EXP_AGENT=""`,
+	`export GEMINI_CLI_EXTENSION_REGISTRY_URI=""`,
+	`export NODE_OPTIONS=""`,
+	`export GEMINI_TELEMETRY_ENABLED=""`,
+	`export GEMINI_TELEMETRY_TRACES_ENABLED=""`,
+	`export GEMINI_TELEMETRY_TARGET="local"`,
+	`export GEMINI_TELEMETRY_OTLP_ENDPOINT=""`,
+	`export GEMINI_TELEMETRY_OTLP_PROTOCOL="grpc"`,
+	`export GEMINI_TELEMETRY_OTLP_HEADERS=""`,
+	`export GEMINI_TELEMETRY_LOG_PROMPTS=""`,
+	`export GEMINI_TELEMETRY_OUTFILE=""`,
+	`export GEMINI_TELEMETRY_USE_COLLECTOR=""`,
+	`export GEMINI_TELEMETRY_USE_CLI_AUTH=""`,
+	`for env_name in "${!OTEL_@}"; do`,
+	`export "${env_name}="`,
+	`export GEMINI_PROMPT_AGENTCONTEXTS=""`,
+	`export GEMINI_PROMPT_AGENTSKILLS=""`,
+	`export GEMINI_PROMPT_COREMANDATES=""`,
+	`export GEMINI_PROMPT_FINALREMINDER=""`,
+	`export GEMINI_PROMPT_GIT=""`,
+	`export GEMINI_PROMPT_HOOKCONTEXT=""`,
+	`export GEMINI_PROMPT_INTERACTIVEYOLOMODE=""`,
+	`export GEMINI_PROMPT_OPERATIONALGUIDELINES=""`,
+	`export GEMINI_PROMPT_PLANNINGWORKFLOW=""`,
+	`export GEMINI_PROMPT_PREAMBLE=""`,
+	`export GEMINI_PROMPT_PRIMARYWORKFLOWS=""`,
+	`export GEMINI_PROMPT_SANDBOX=""`,
+	`export GEMINI_CLI_ACTIVITY_LOG_TARGET=""`,
+	`export GEMINI_DEBUG_LOG_FILE=""`,
+	`export GEMINI_CONTEXT_TRACE_DIR=""`,
+	`export GEMINI_CLI_CUSTOM_HEADERS=""`,
+	`export GEMINI_DEFAULT_AUTH_TYPE=""`,
+	`export GEMINI_API_KEY_AUTH_MECHANISM=""`,
+	`export GEMINI_CLI_USE_COMPUTE_ADC=""`,
+	`export GEMINI_FORCE_FILE_STORAGE=""`,
+	`export GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=""`,
+	`export GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=""`,
+	`export GOOGLE_API_CERTIFICATE_CONFIG=""`,
+	`export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=""`,
+	`export NODE_TLS_REJECT_UNAUTHORIZED=""`,
+	`export GITHUB_TOKEN=""`,
+	`export OAUTH_CALLBACK_HOST=""`,
+	`export OAUTH_CALLBACK_PORT=""`,
+	`export GOOGLE_CLOUD_WORKSTATIONS=""`,
+	`export WEB_HOST=""`,
+	`export TEST_SRCDIR=""`,
+	`export TEST_WORKSPACE=""`,
+	`export BAZEL_TEST=""`,
+	`export RUNFILES_DIR=""`,
+	`export DEV=""`,
+	`export CLOUD_SHELL=""`,
+	`export EDITOR_IN_CLOUD_SHELL=""`,
+	`export GCE_METADATA_HOST=""`,
+	`export GCE_METADATA_IP=""`,
+	`export METADATA_SERVER_DETECTION=""`,
+}
+
+// geminiOtelEnvPins lists the OpenTelemetry variables that the Gemini bundle
+// reads. The provider wrapper exports each as an empty value in one
+// `for env_name in ...; do export "${env_name}="` loop. Each name must sit on a
+// line of that loop's word list, which holds only OTEL_ names and ends in a
+// line continuation or "; do", so a comment, an unset or another command that
+// names it does not count. A name holds only capitals, digits and "_", so it
+// goes into the check's regex as is.
+var geminiOtelEnvPins = []string{
+	"OTEL_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT",
+	"OTEL_BLRP_EXPORT_TIMEOUT",
+	"OTEL_BLRP_MAX_EXPORT_BATCH_SIZE",
+	"OTEL_BLRP_MAX_QUEUE_SIZE",
+	"OTEL_BLRP_SCHEDULE_DELAY",
+	"OTEL_BSP_EXPORT_TIMEOUT",
+	"OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
+	"OTEL_BSP_MAX_QUEUE_SIZE",
+	"OTEL_BSP_SCHEDULE_DELAY",
+	"OTEL_CONFIG_FILE",
+	"OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_EXPORTER_OTLP_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_HEADERS",
+	"OTEL_EXPORTER_OTLP_INSECURE",
+	"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_LOGS_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_LOGS_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_LOGS_HEADERS",
+	"OTEL_EXPORTER_OTLP_LOGS_INSECURE",
+	"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_LOGS_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_METRICS_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_METRICS_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION",
+	"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_METRICS_HEADERS",
+	"OTEL_EXPORTER_OTLP_METRICS_INSECURE",
+	"OTEL_EXPORTER_OTLP_METRICS_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE",
+	"OTEL_EXPORTER_OTLP_METRICS_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_TRACES_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+	"OTEL_EXPORTER_OTLP_TRACES_INSECURE",
+	"OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT",
+	"OTEL_EXPORTER_PROMETHEUS_HOST",
+	"OTEL_EXPORTER_PROMETHEUS_PORT",
+	"OTEL_EXPORTER_ZIPKIN_ENDPOINT",
+	"OTEL_LINK_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT",
+	"OTEL_LOGS_EXPORTER",
+	"OTEL_LOG_LEVEL",
+	"OTEL_METRICS_EXEMPLAR_FILTER",
+	"OTEL_METRICS_EXPORTER",
+	"OTEL_METRIC_EXPORT_INTERVAL",
+	"OTEL_METRIC_EXPORT_TIMEOUT",
+	"OTEL_NODE_EXPERIMENTAL_SDK_METRICS",
+	"OTEL_NODE_RESOURCE_DETECTORS",
+	"OTEL_PROPAGATORS",
+	"OTEL_RESOURCE_ATTRIBUTES",
+	"OTEL_SDK_DISABLED",
+	"OTEL_SERVICE_NAME",
+	"OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_SPAN_ATTRIBUTE_PER_EVENT_COUNT_LIMIT",
+	"OTEL_SPAN_ATTRIBUTE_PER_LINK_COUNT_LIMIT",
+	"OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT",
+	"OTEL_SPAN_EVENT_COUNT_LIMIT",
+	"OTEL_SPAN_LINK_COUNT_LIMIT",
+	"OTEL_TRACES_EXPORTER",
+	"OTEL_TRACES_SAMPLER",
+	"OTEL_TRACES_SAMPLER_ARG",
+}
+
+// providerLauncherAuthorityChecks returns the one hundred seventy-nine provider-launcher-authority
 // invariants in the same order as the former inline block in
 // scripts/verify-invariants.sh (the block between the Copilot / docker-run
 // group `go_verify_citools` call and the pinned-native-Claude-exec probe at the
@@ -2147,6 +2316,22 @@ func providerLauncherAuthorityChecks() []check {
 			targetFile: providerWrapperRelPath,
 		})
 	}
+	for _, knob := range geminiTrustEnvKnobs {
+		cs = append(cs, check{
+			kind:       kindPresent,
+			pattern:    knob,
+			message:    "Expected provider wrapper to scrub Gemini trust env knob: " + knob,
+			targetFile: providerWrapperRelPath,
+		})
+	}
+	for _, name := range geminiOtelEnvPins {
+		cs = append(cs, check{
+			kind:       kindRegexPresent,
+			regex:      `^[ \t]+(?:OTEL_[A-Z0-9_]+[ \t]+)*` + name + `(?:[ \t]+OTEL_[A-Z0-9_]+)*(?: \\|; do)$`,
+			message:    "Expected provider wrapper to pin Gemini OpenTelemetry env knob in its export loop: " + name,
+			targetFile: providerWrapperRelPath,
+		})
+	}
 	cs = append(cs,
 		// Pinned native Claude exec line (trailing backslash preserved).
 		check{
@@ -2221,7 +2406,7 @@ func providerLauncherAuthorityChecks() []check {
 	return cs
 }
 
-// CheckProviderLauncherAuthority runs the thirty provider-launcher-authority
+// CheckProviderLauncherAuthority runs the one hundred seventy-nine provider-launcher-authority
 // invariants against the repo rooted at rootDir, in the shell's original order.
 // It returns nil when every invariant holds (the shell's exit 0), or an error
 // whose message equals the shell's stderr for the first violated invariant (the

@@ -26,7 +26,8 @@ var CodexGUISubcommands = []string{"app", "app-server"}
 // CodexDeniedSubcommands is every known control-plane, daemon, marketplace,
 // sandbox-escape and self-update subcommand, refused on every UI.
 // cloud-tasks is the alias of cloud. responses-api-proxy and stdio-to-uds are
-// hidden daemon and bridge subcommands. agents, queue and migrate-rollouts
+// hidden daemon and bridge subcommands. Codex 0.171.0 removed stdio-to-uds.
+// The name stays denied, so an older pinned binary cannot run it. agents, queue and migrate-rollouts
 // reach the shared app-server, change an existing session, or rewrite session
 // history. debug reaches the app-server test client and mutates local memory.
 // git-credential (hidden) prints the Codex login to Git's credential-helper
@@ -41,10 +42,13 @@ var CodexDeniedSubcommands = []string{
 // --yolo is the hidden alias of --dangerously-bypass-approvals-and-sandbox.
 // --approve-for-me and --not-so-yolo pick auto review. --trust persists project
 // trust, MCP commands outside the sandbox included.
+// --codex-run-as-sandbox-launcher is a hidden first argument of Codex 0.172.0
+// that starts the shared sandbox launcher before clap parses the command line.
+// It is in neither --help nor the subcommand enum.
 var codexUnsafeOptions = []string{
 	"--yolo", "--approve-for-me", "--not-so-yolo", "--trust", "--ignore-rules", "--search", "--add-dir",
 	"--remote", "--remote-auth-token-env", "--full-auto", "-a", "--ask-for-approval", "-s",
-	"--sandbox", "--enable", "--disable",
+	"--sandbox", "--enable", "--disable", "--codex-run-as-sandbox-launcher",
 }
 
 // codexUnsafeAttached die in their --name=value form, with the name in the
@@ -54,6 +58,11 @@ var codexUnsafeAttached = []string{
 	"--search", "--ignore-rules",
 }
 
+// CodexBooleanShorts are the allowed short options of the pinned Codex CLI
+// that take no value, so clap reads the next letter of a bundled group as one
+// more option. -c, -i, -m and -o take a value.
+const CodexBooleanShorts = "hV"
+
 const codexMalformedKey = "__workcell_malformed__"
 
 // Codex is the reviewed Codex CLI argument policy. Value-taking global
@@ -61,7 +70,10 @@ const codexMalformedKey = "__workcell_malformed__"
 // is never read as the command (`--model gpt-5 plugin`). Keep the
 // value-taking set in lockstep with codex_first_subcommand in
 // runtime/container/provider-wrapper.sh.
-func Codex(args []string, s Session) error {
+func Codex(args []string, s Session) error { return codex(args, s, Adapters["codex"].Deny) }
+
+// codex is Codex with deny, the manifest deny list (see manifestDenied).
+func codex(args []string, s Session, deny []string) error {
 	if s.allowsBreakglass() {
 		return nil
 	}
@@ -215,6 +227,13 @@ func Codex(args []string, s Session) error {
 			v := shortValue(arg)
 			if err := config(v, v); err != nil {
 				return err
+			}
+		default:
+			// The cases above own -p and --profile, which the manifest
+			// denies but the managed profile may use. clap compares option
+			// names exactly.
+			if shown, ok := manifestDenied(deny, arg, exactName, CodexBooleanShorts); ok {
+				return refuse(unsafe + shown)
 			}
 		}
 	}

@@ -8,15 +8,15 @@
 # toolchain candidate directory, and either one can be absent. Each candidate
 # is published alone from base_sha, so one cannot block or change the other.
 # SCOPE_GUARD_RESULT is the guard result for the provider candidate. Only a
-# provider candidate with a "passed" result gets auto-merge. Every other PR
-# gets the needs-human-review label. The refresh job creates that label.
+# provider candidate without a "passed" result gets the needs-human-review
+# label, which the refresh job creates. Other PRs wait for bot merge.
 # TOOLCHAIN_GUARD_VERDICT is passed:<base sha>:<tree oid> when the toolchain
 # scope guard passed. TOOLCHAIN_REDERIVE_VERDICT is rederived:<base sha>:<tree
 # oid> when a separate job ran the toolchain updater from the base again and
 # got the same tree. The guard checks that each changed line is a pin line; the
 # re-derivation checks that the pins are the ones upstream publishes. The App
 # publishes the toolchain candidate only when both passed, and only when both
-# name the candidate's base and tree. A toolchain PR never gets auto-merge. A
+# name the candidate's base and tree. No PR gets auto-merge. A
 # candidate that changes .github/workflows/ is not published, because the App
 # has no Workflows permission. A person publishes a held candidate from a host.
 # AUDIT_FILE receives the tracking-issue audit text.
@@ -195,6 +195,41 @@ if [[ "${kind}" == toolchain ]]; then
   awk '/^diff --git /{header=1; next} header && /^\+\+\+ b\//{print substr($0, 7); next} /^@@/{header=0; next} !header && /^[-+]/{print}' "${work}/pin-diff" >"${work}/pins"
   [[ -s "${work}/pins" ]] || die "the toolchain candidate changes no pin line"
 fi
+# A provider PR lists each CLI option that its flag fixtures add or drop, with
+# the class that the staged manifest gives a new one. Only option lines are read.
+: >"${work}/flags"
+if [[ "${kind}" == provider ]]; then
+  git diff --cached --no-renames --no-color --no-ext-diff -U0 -- tests/fixtures/flags/ >"${work}/flag-diff" || die "git diff of the flag fixtures failed"
+  awk '
+    /^diff --git / { id = ""; next }
+    /^\+\+\+ b\/tests\/fixtures\/flags\/[a-z][a-z0-9-]*\.txt$/ { id = substr($0, 28); sub(/\.txt$/, "", id); next }
+    /^(\+\+\+|---) / { next }
+    id != "" && length($0) <= 65 && /^[-+](-[A-Za-z0-9][A-Za-z0-9]?|--[A-Za-z0-9][A-Za-z0-9-]*)$/ && n++ < 400 { print id, substr($0, 1, 1), substr($0, 2) }
+  ' "${work}/flag-diff" >"${work}/flag-changes"
+  while read -r id sign flag; do
+    class="gone from the help"
+    if [[ "${sign}" == + ]]; then
+      git show ":adapters/${id}/adapter.toml" >"${work}/manifest" || die "cannot read the staged ${id} manifest"
+      class="$(awk -v flag="${flag}" '
+        /^\[/ { table = $0; list = ""; next }
+        table == "[flags]" && /^(allow|deny) = \[$/ { list = $1; next }
+        list != "" && /^\]$/ { list = ""; next }
+        list != "" { for (i = 1; i <= NF; i++) { word = $i; gsub(/[",]/, "", word); if (word == flag) { print "new, " list; exit } } }
+      ' "${work}/manifest")"
+    fi
+    echo "- \`${flag}\` (${id}): ${class:-new, not in the manifest}" >>"${work}/flags"
+  done <"${work}/flag-changes"
+fi
+flags_section=""
+if [[ -s "${work}/flags" ]]; then
+  flags_section="## CLI options
+
+The refresh denies each new option that the manifest did not classify. A person can allow one later in its \`adapters/<id>/adapter.toml\`.
+
+$(cat "${work}/flags")
+
+"
+fi
 pins_section=""
 if [[ -s "${work}/pins" ]]; then
   pins_section="## Pins
@@ -285,7 +320,7 @@ cat >"${body_file}" <<EOF
 - candidate: ${kind}
 - scope guard: ${scope_result}
 ${rederive_line}
-${pins_section}## Diffstat
+${pins_section}${flags_section}## Diffstat
 
 \`\`\`
 $(cat "${work}/diffstat")
@@ -297,20 +332,16 @@ if [[ "${resume}" == 0 ]]; then
   pr_url="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "${branch}" --title "${title}" --body-file "${body_file}")" || fail "gh pr create failed"
 fi
 
-# Only a provider candidate that passed its guard gets auto-merge. A toolchain
-# PR always waits for a person, even when its guard passed.
-if [[ "${kind}" == provider && "${scope_result}" == passed ]]; then
-  # Enable auto-merge only for the commit that passed the scope guard and tree check.
-  # The head match applies at arming time only; a later writer push is an accepted risk.
-  gh pr merge --repo "${GITHUB_REPOSITORY}" --auto --merge --match-head-commit "${commit_oid}" "${pr_url}"
-  merge_line="auto-merge enabled (scope guard passed)"
+# A PR whose guard passed has no label: bot-merge.yml checks it again and
+# merges it. A toolchain candidate gets here only when its guard and its
+# re-derivation passed.
+if [[ "${kind}" == toolchain ]]; then
+  merge_line="left for bot merge (toolchain scope guard and re-derivation passed on this tree)"
+elif [[ "${scope_result}" == passed ]]; then
+  merge_line="left for bot merge (scope guard passed)"
 else
   gh pr edit "${pr_url}" --repo "${GITHUB_REPOSITORY}" --add-label needs-human-review >/dev/null
-  if [[ "${kind}" == toolchain ]]; then
-    merge_line="labeled needs-human-review, no auto-merge (toolchain scope guard passed on this tree)"
-  else
-    merge_line="labeled needs-human-review (scope guard did not pass)"
-  fi
+  merge_line="labeled needs-human-review (scope guard did not pass)"
 fi
 
 cooloff_hours="$(awk -F= '/^cooloff_hours[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' policy/provider-bumps.toml)"
@@ -329,6 +360,10 @@ cooloff_hours="$(awk -F= '/^cooloff_hours[[:space:]]*=/ {gsub(/[[:space:]]/, "",
   if [[ "${kind}" == provider ]]; then
     echo "- versions:"
     grep -E '^\+ARG (CLAUDE|CODEX|COPILOT|GEMINI)_[A-Z0-9_]*VERSION=' "${patch}" | sed -e 's/^+ARG /  - /' || true
+    if [[ -s "${work}/flags" ]]; then
+      echo "- CLI options:"
+      sed -e 's/^/  /' "${work}/flags"
+    fi
   else
     echo "- pins, each old line then its new line:"
     echo

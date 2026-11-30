@@ -68,6 +68,11 @@ func TestCodexPolicy(t *testing.T) {
 		{[]string{"--yolo"}, codexUnsafe + "--yolo"},
 		{[]string{"--yolo=true"}, codexUnsafe + "--yolo=true"},
 		{[]string{"--trust"}, codexUnsafe + "--trust"},
+		{[]string{"--codex-run-as-sandbox-launcher"}, codexUnsafe + "--codex-run-as-sandbox-launcher"},
+		{[]string{"--model", "gpt-5", "--codex-run-as-sandbox-launcher"}, codexUnsafe + "--codex-run-as-sandbox-launcher"},
+		// Codex 0.172.0 lets exec take --remote and --remote-auth-token-env.
+		{[]string{"exec", "--remote", "wss://example.invalid", "hi"}, codexUnsafe + "--remote"},
+		{[]string{"exec", "--remote-auth-token-env", "TOKEN", "hi"}, codexUnsafe + "--remote-auth-token-env"},
 		{[]string{"exec", "--trust=1", "hi"}, codexUnsafe + "--trust=1"},
 		{[]string{"--dangerously-bypass-approvals-and-sandbox"}, codexUnsafe + "--dangerously-bypass-approvals-and-sandbox"},
 		{[]string{"--dangerously-bypass-hook-trust=1"}, codexUnsafe + "--dangerously-bypass-hook-trust=1"},
@@ -274,7 +279,7 @@ func TestGeminiPolicy(t *testing.T) {
 	const autonomy = "Workcell blocked Gemini autonomy override: use the host workcell --agent-autonomy option instead."
 	runPolicyCases(t, "gemini", Session{}, []policyCase{
 		{nil, ""},
-		{[]string{"-pyes"}, ""},
+		{[]string{"-pyes"}, unsafe + "-pyes"},
 		{[]string{"-dl"}, ""},
 		{[]string{"--", "-yellow"}, ""},
 		{[]string{"-d", "--", "-yellow"}, ""},
@@ -283,6 +288,59 @@ func TestGeminiPolicy(t *testing.T) {
 		{[]string{"---", "-y"}, unsafe + "-y"},
 		{[]string{"-dy"}, unsafe + "-dy"},
 		{[]string{"-DS"}, unsafe + "-DS"},
+		// yargs-parser 21 reads each letter of a group up to a character
+		// that is not a word character, also after -m, which takes a value.
+		{[]string{"-m=yolo"}, ""},
+		{[]string{"-m.ys"}, ""},
+		{[]string{"-d.y"}, ""}, // yargs reads the dotted key debug.y
+		{[]string{"-dm", "gemini-pro"}, ""},
+		{[]string{"-my"}, unsafe + "-my"},
+		{[]string{"-ms"}, unsafe + "-ms"},
+		{[]string{"-py", "hi"}, unsafe + "-py"},
+		{[]string{"-mflash"}, unsafe + "-mflash"},
+		{[]string{"-oy"}, unsafe + "-oy"},
+		{[]string{"-ey"}, unsafe + "-ey"},
+		{[]string{"-iy"}, unsafe + "-iy"},
+		{[]string{"-wy"}, unsafe + "-wy"},
+		{[]string{"-ry"}, unsafe + "-ry"},
+		{[]string{"-=y"}, unsafe + "-=y"},
+		// yargs reads \u00e9 as a letter and stops only before the next
+		// character that is not a word character: -\u00e9isp sets sandbox. It
+		// stops before \u00e9 in -d\u00e9y, where the scan reads on and refuses.
+		{[]string{"-\u00e9isp"}, unsafe + "-\u00e9isp"},
+		{[]string{"-d\u00e9y"}, unsafe + "-d\u00e9y"},
+		// yargs reads a long one-letter name as its short alias, --NAME.SUB as
+		// NAME, and drops each _ of a dashed name.
+		{[]string{"--y"}, unsafe + "-y"},
+		{[]string{"--s"}, unsafe + "-s"},
+		{[]string{"--y=true"}, unsafe + "-y"},
+		{[]string{"--y.x"}, unsafe + "-y"},
+		{[]string{"--Y"}, unsafe + "-Y"},
+		{[]string{"--no-y.x"}, unsafe + "-y"},
+		{[]string{"--d", "--m=flash"}, ""},
+		{[]string{"--yolo.x"}, unsafe + "--yolo="},
+		{[]string{"--no-sandbox.enabled"}, unsafe + "--sandbox="},
+		{[]string{"--approval-mode.x", "yolo"}, autonomy},
+		{[]string{"--yolo_-"}, unsafe + "--yolo-"},
+		{[]string{"--model.x=gemini"}, ""},
+		{[]string{"--no-policy"}, unsafe + "--no-policy"},
+		{[]string{"--skip-trust"}, unsafe + "--skip-trust"},
+		{[]string{"--skipTrust=true"}, unsafe + "--skipTrust=true"},
+		// Options that the Gemini help hides.
+		{[]string{"--fake-responses", "f.json"}, unsafe + "--fake-responses"},
+		{[]string{"--fakeResponsesNonStrict=f.json"}, unsafe + "--fakeResponsesNonStrict=f.json"},
+		{[]string{"-d", "--record-responses=/tmp/r"}, unsafe + "--record-responses=/tmp/r"},
+		{[]string{"--record_responses", "r"}, unsafe + "--recordresponses"},
+		{[]string{"--isCommand"}, unsafe + "--isCommand"},
+		{[]string{"--is-command"}, unsafe + "--is-command"},
+		// yargs gives a -- after -r or -w, which take a value with no nargs,
+		// to that option and reads on. After --resume, -- ends the options.
+		{[]string{"-r", "--", "-y"}, unsafe + "-y"},
+		{[]string{"-dw", "--", "--yolo"}, unsafe + "--yolo"},
+		{[]string{"-w", "--", "x", "--approval-mode", "yolo"}, autonomy},
+		{[]string{"-r", "x", "--", "-y"}, ""},
+		{[]string{"-r", "--", "--", "-y"}, ""},
+		{[]string{"--resume", "--", "--yolo"}, ""},
 		{[]string{"--YOLO"}, unsafe + "--YOLO"},
 		{[]string{"--allowedTools=x"}, unsafe + "--allowedTools=x"},
 		{[]string{"--include-directories", "/"}, unsafe + "--include-directories"},
