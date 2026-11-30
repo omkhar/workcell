@@ -32,6 +32,15 @@ const (
 	envInventoryLimit = 1 << 20
 )
 
+// envRuntimeNames are names that the scan cannot find, and each enters the
+// fixture as a name entry. Node or libuv reads most of them. The bundle
+// reads the two GOOGLE_ names through a module export that it also sets to
+// undefined, so the scan lists that read as a dynamic key.
+var envRuntimeNames = []string{
+	"GOOGLE_API_CERTIFICATE_CONFIG", "GOOGLE_SDK_NODE_LOGGING", "HOME", "NODE_DEBUG", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
+	"NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED", "TEMP", "TMP", "TMPDIR", "TZ", "UV_THREADPOOL_SIZE",
+}
+
 // EnvFixturePath is the checked-in inventory of the Gemini bundle.
 func EnvFixturePath(root string) string {
 	return filepath.Join(root, "tests", "fixtures", "env", "gemini.txt")
@@ -146,10 +155,12 @@ func geminiPin(root string) (string, error) {
 	return adapterPin(root, manifests[i])
 }
 
-// RenderEnvInventoryFromBundle renders the fixture for the bundle in dir. It
-// keeps the reasons and the class of each entry that the current fixture
-// already lists, a dynamic entry only at the same count, and stamps the
-// Gemini pin.
+// RenderEnvInventoryFromBundle renders the fixture for the bundle in dir and
+// the runtime names, and stamps the Gemini pin. It keeps the reasons and the
+// class of each entry that the current fixture already lists, a dynamic entry
+// only at the same count. When the pin differs from the current stamp, only
+// name entries keep their class, because a family or dynamic key can hide a
+// new read of the same shape.
 func RenderEnvInventoryFromBundle(root, dir string) ([]byte, error) {
 	entries, err := ReadBundleEnv(dir)
 	if err != nil {
@@ -164,9 +175,17 @@ func RenderEnvInventoryFromBundle(root, dir string) ([]byte, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	for _, name := range envRuntimeNames {
+		if !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key == name }) {
+			entries = append(entries, EnvInventoryEntry{Kind: "name", Key: name, Class: envClassUnclassified})
+		}
+	}
+	bumped := current.Version != "" && current.Version != pin
 	classes := map[string]string{}
 	for _, entry := range current.Entries {
-		classes[fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count)] = entry.Class
+		if !bumped || entry.Kind == "name" {
+			classes[fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count)] = entry.Class
+		}
 	}
 	for _, entry := range entries {
 		if class, ok := classes[fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count)]; ok {
@@ -174,8 +193,10 @@ func RenderEnvInventoryFromBundle(root, dir string) ([]byte, error) {
 		}
 		inv.Entries = append(inv.Entries, entry)
 	}
+	// After a Gemini bump, the reasons stay for the review of the reset
+	// entries. Otherwise a reason that no entry uses is dropped.
 	for id, text := range current.Reasons {
-		if slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class == id }) {
+		if bumped || slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class == id }) {
 			inv.Reasons[id] = text
 		}
 	}
@@ -311,8 +332,9 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 	}
 }
 
-// RestampEnvInventory sets the fixture stamp to the Gemini pin and leaves its
-// entries unchanged. Container smoke then proves the entries.
+// RestampEnvInventory sets the fixture stamp to the Gemini pin. On a change,
+// it resets each family and dynamic entry to unclassified, so the check fails
+// until a review classifies them again. Container smoke proves the entries.
 func RestampEnvInventory(root string) error {
 	inv, err := ReadEnvInventory(root)
 	if err != nil {
@@ -326,6 +348,11 @@ func RestampEnvInventory(root string) error {
 		return nil
 	}
 	inv.Version = pin
+	for i, entry := range inv.Entries {
+		if entry.Kind != "name" {
+			inv.Entries[i].Class = envClassUnclassified
+		}
+	}
 	return writeEnvFixture(root, RenderEnvInventory(inv))
 }
 

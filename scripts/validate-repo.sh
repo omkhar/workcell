@@ -750,6 +750,10 @@ fi
 # Check C: Credential pattern scan in tests/ and docs/examples/
 run_citools scan-credential-patterns "${ROOT_DIR}"
 
+# The Gemini env inventory must be classified, stamped with the Gemini pin and
+# in step with the provider wrapper. Container smoke compares it to the bundle.
+run_citools env-inventory check "${ROOT_DIR}"
+
 if branding_scan; then
   echo "Found stale pre-rename branding." >&2
   exit 1

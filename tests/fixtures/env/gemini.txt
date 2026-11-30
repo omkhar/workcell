@@ -14,10 +14,12 @@ reason	detect	IDE, cloud or CI detection for display names, telemetry labels and
 reason	egress	An endpoint or proxy. The egress controls decide where a request can go.
 reason	env-copy	Copies or filters the whole environment, for a child process, a git or hook environment, or a .env load.
 reason	grpc-ciphers	Names the gRPC TLS ciphers. An empty value would break TLS, and Node offers no cipher that turns encryption off.
+reason	module-name	A key held in a module export that the bundle also sets to undefined, so the scan does not resolve it. CERTIFICATE_CONFIGURATION_ENV_VARIABLE holds GOOGLE_API_CERTIFICATE_CONFIG and env.nodeEnables holds GOOGLE_SDK_NODE_LOGGING; the inventory lists both names.
 reason	narrowing	Each value only turns a feature off or makes Gemini stricter, such as headless mode, no browser or restricted mode.
+reason	node-start	Node reads it only when a process starts, so a .env file cannot change the running Gemini. A child process inherits it, and the agent can start the same process with any value itself.
 reason	not-env	Text that only looks like an env read: rows of ps output in an array named process, an execa subprocess stream, or PowerShell or R text in a string.
 reason	npm-config	npm settings that the bundled npm config reader takes from the environment. The agent can write the same settings to ~/.npmrc.
-reason	object-env	The env field of another object, not process.env itself: the env set for a child process, shell, hook, MCP server, browser or git call, the config that carries it, or an unrelated field such as React devtools' server name. It does not change Gemini's own environment.
+reason	object-env	The env field of another object, not process.env itself: the env set for a child process, shell, hook, MCP server, browser or git call, an extension's own settings file, the config that carries it, or an unrelated field such as React devtools' server name. It does not change Gemini's own environment.
 reason	other-os	A Windows, WSL, macOS or Android path or check. Workcell runs Gemini on Linux.
 reason	path-key	Looks up PATH under its platform spelling.
 reason	prefix-scan	Reads every name with a library prefix: npm_config_, debug_, puppeteer_, or a library's own settings object.
@@ -233,7 +235,10 @@ name	MONOSPACE_ENV	detect
 name	NODE_DEBUG	debug
 name	NODE_DISABLE_COLORS	terminal
 name	NODE_ENV	runtime
+name	NODE_EXTRA_CA_CERTS	node-start
 name	NODE_OPTIONS	pinned
+name	NODE_PATH	node-start
+name	NODE_TLS_REJECT_UNAUTHORIZED	pinned
 name	NO_BROWSER	narrowing
 name	NO_COLOR	terminal
 name	NO_PROXY	egress
@@ -369,9 +374,11 @@ name	TMPDIR	set
 name	TMUX	terminal
 name	TRAVIS	detect
 name	TURBOPACK	runtime
+name	TZ	terminal
 name	UNDICI_NO_WASM_SIMD	runtime
 name	USER	terminal
 name	USERPROFILE	other-os
+name	UV_THREADPOOL_SIZE	runtime
 name	VBOX_INSTALL_PATH	other-os
 name	VBOX_MSI_INSTALL_PATH	other-os
 name	VIRTUAL_ENV	agent-reach
@@ -474,7 +481,9 @@ dynamic	debugEntry.env	object-env	3
 dynamic	entry.env	object-env	1
 dynamic	envName	env-copy	4
 dynamic	envVar	accessor	14
+dynamic	exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE	module-name	8
 dynamic	exports.env	prefix-scan	60
+dynamic	exports.env.nodeEnables	module-name	24
 dynamic	f.prototype.env	object-env	4
 dynamic	getPathKey({ env })	path-key	1
 dynamic	getPathKey({ env: env })	path-key	5
@@ -516,6 +525,8 @@ dynamic	r.env	object-env	4
 dynamic	req.env	object-env	16
 dynamic	sandboxedCommand.env	object-env	4
 dynamic	server.env	object-env	4
+dynamic	setting.envVar	object-env	20
+dynamic	settingToUpdate.envVar	object-env	8
 dynamic	shellExecutionConfig.env	object-env	4
 dynamic	signalSpecificEnvVar	accessor	4
 dynamic	subprocess[...]	not-env	8
@@ -530,7 +541,9 @@ dynamic	varName	accessor	12
 dynamic	variableName	accessor	8
 dynamic	x	accessor	8
 dynamic	{env} = getSpawnConfig	object-env	1
-dynamic	{env} = options	object-env	4
+dynamic	{env} = options	object-env	8
 dynamic	{env} = prepared	object-env	16
 dynamic	{env} = process	whole-env	20
+dynamic	{env} = {	object-env	4
+dynamic	{env} parameter	object-env	12
 dynamic	| process.env ;	whole-env	24

@@ -17,6 +17,10 @@ The GitHub Releases page contains old details that are not in this file.
   (`.github/workflows/dependabot-follow-up.yml`).
 - `dependabot-inputs.yml` commits that table to each Dependabot action bump
   with the upstream-refresh App (`internal/metadatautil/dependabot_inputs_test.go`).
+- The hosted-controls audit checks each ruleset that `bot_merge_rulesets`
+  pins for bot branches (`policy/github-hosted-controls.toml`).
+  Bot merge trusts a pin only after that audit passed on the head of `main`
+  (`internal/metadatautil/hostedcontrols_audit_gate.go`).
 - `--target apple-container` selects the preview-only
   `local_vm/apple-container/per-session-vm` target. On Apple Silicon macOS 27
   or later, `--dry-run` prints a reviewed plan and `--doctor` prints
@@ -239,9 +243,15 @@ The fixes are below.
   the fixtures.
 - Container smoke now checks the env inventory of the Gemini CLI bundle. The
   inventory in `tests/fixtures/env/gemini.txt` lists each environment variable
-  that the bundle reads by a name. Each other use of `process.env` or of an
-  `env` property is a dynamic entry with its count. Each entry is pinned, set by Workcell or passed for a stated
-  reason. A `.env` file can set any variable that is not pinned.
+  that the bundle reads by a name, and the variables that Node reads itself.
+  Each other use of `process.env` or of an `env` property is a dynamic entry
+  with its count. Each entry is pinned, set by Workcell or passed for a stated
+  reason, and repository validation checks the classes. A Gemini bump resets
+  each family and dynamic entry for review. A `.env` file can set any variable
+  that is not pinned.
+
+### Fixed
+
 - `workcell --gc` no longer removes a Workcell cache root that a run starts to
   use as gc runs (#812). Each Go cache writer holds a shared lock on
   `workcell.lock` beside the cache root. Its child processes inherit the

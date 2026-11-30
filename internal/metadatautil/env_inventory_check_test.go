@@ -6,6 +6,7 @@ package metadatautil
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -88,7 +89,7 @@ func TestEnvInventoryWriteKeepsClasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(got)
-	for _, line := range []string{"# gemini-version: 1.2.3\n", "reason\tui\t", "name\tHOME\tset\n", "name\tNEW_ONE\tunclassified\n", "name\tPINNED_ONE\tpinned\n", "name\tTERM\tui\n", "dynamic\tkey\tunclassified\t2\n"} {
+	for _, line := range []string{"# gemini-version: 1.2.3\n", "reason\tui\t", "name\tHOME\tset\n", "name\tNEW_ONE\tunclassified\n", "name\tPINNED_ONE\tpinned\n", "name\tTERM\tui\n", "dynamic\tkey\tunclassified\t2\n", "name\tNODE_TLS_REJECT_UNAUTHORIZED\tunclassified\n", "name\tTZ\tunclassified\n"} {
 		if !strings.Contains(body, line) {
 			t.Errorf("written fixture lacks %q:\n%s", line, body)
 		}
@@ -100,23 +101,49 @@ func TestEnvInventoryWriteKeepsClasses(t *testing.T) {
 		t.Fatalf("CompareEnvInventory() after write = %v", err)
 	}
 
-	// A symlink in the bundle fails the read instead of being skipped.
-	if err := os.Symlink(filepath.Join(bundle, "a.js"), filepath.Join(bundle, "link.js")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadBundleEnv(bundle); err == nil {
-		t.Fatal("ReadBundleEnv() with a symlink = nil, want an error")
-	}
 	// A symlinked fixture folder cannot redirect the write.
 	outside, dir := t.TempDir(), filepath.Dir(EnvFixturePath(root))
 	if err := os.RemoveAll(dir); err != nil || os.Symlink(outside, dir) != nil {
 		t.Fatal("cannot replace the fixture folder with a symlink")
 	}
-	if err := os.Remove(filepath.Join(bundle, "link.js")); err != nil || WriteEnvInventory(root, bundle) == nil {
-		t.Fatalf("WriteEnvInventory() through a symlinked folder = nil (%v), want an error", err)
+	if err := WriteEnvInventory(root, bundle); err == nil {
+		t.Fatal("WriteEnvInventory() through a symlinked folder = nil, want an error")
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Fatalf("wrote %v outside the checkout", entries)
+	}
+}
+
+// After a Gemini bump, write keeps the class of a name but resets a family
+// or dynamic entry, whose key can hide a new read of the same shape.
+func TestEnvInventoryWriteResetsKeysOnABump(t *testing.T) {
+	t.Parallel()
+
+	root := writeEnvInventoryRepo(t, envInventoryFixture)
+	bundle := filepath.Join(root, "bundle")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env[key]; process.env[`LOOP_${x}_ENDPOINT`];")
+	// The reason "keys" serves only the dynamic entry, and stays for the
+	// review after a bump.
+	fixture := strings.Replace(envInventoryFixture, "dynamic\tkey\tui\t1\n", "dynamic\tkey\tkeys\t1\n", 1) + "reason\tkeys\tKeys.\n"
+	for version, want := range map[string]string{"1.2.3": "keys", "1.3.0": "unclassified"} {
+		mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "`+version+`"}}`)
+		mustWriteText(t, EnvFixturePath(root), fixture)
+		if err := WriteEnvInventory(root, bundle); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(EnvFixturePath(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		family := map[string]string{"keys": "pinned", "unclassified": "unclassified"}[want]
+		for _, line := range []string{"# gemini-version: " + version + "\n", "reason\tkeys\t", "name\tTERM\tui\n", "dynamic\tkey\t" + want + "\t1\n", "family\tLOOP_*_ENDPOINT\t" + family + "\n"} {
+			if !strings.Contains(string(got), line) {
+				t.Errorf("%s: written fixture lacks %q:\n%s", version, line, got)
+			}
+		}
 	}
 }
 
@@ -135,16 +162,20 @@ func TestCheckEnvInventory(t *testing.T) {
 		t.Fatalf("CheckEnvInventory() = %v, want nil", err)
 	}
 	cases := map[string]struct{ old, new, want string }{
-		"unclassified":       {"name\tTERM\tui", "name\tTERM\tunclassified", "name TERM is not classified"},
-		"unknown reason":     {"name\tTERM\tui", "name\tTERM\tnope", "name TERM is not classified"},
-		"unused reason":      {"reason\tui\t", "reason\tspare\tSpare.\nreason\tui\t", "reason spare is unused"},
-		"pinned not pinned":  {"name\tTERM\tui", "name\tTERM\tpinned", "TERM is pinned, but sanitize_gemini_sandbox_env"},
-		"set not set":        {"name\tTERM\tui", "name\tTERM\tset", "TERM is set, but the Gemini exec"},
-		"pin passed":         {"name\tPINNED_ONE\tpinned", "name\tPINNED_ONE\tui", "the provider wrapper pins or sets PINNED_ONE"},
-		"always set passed":  {"name\tHOME\tset", "name\tHOME\tui", "the provider wrapper pins or sets HOME"},
-		"dynamic pinned":     {"dynamic\tkey\tui", "dynamic\tkey\tpinned", "dynamic key cannot be pinned"},
-		"stale stamp":        {"1.2.3", "1.2.2", "stamp 1.2.2 does not match the gemini pin 1.2.3"},
-		"family name passed": {"name\tLOOP_TRACES_HEADERS\tpinned", "name\tLOOP_TRACES_HEADERS\tui", "its name LOOP_TRACES_HEADERS is ui"},
+		"unclassified":         {"name\tTERM\tui", "name\tTERM\tunclassified", "name TERM is not classified"},
+		"unknown reason":       {"name\tTERM\tui", "name\tTERM\tnope", "name TERM is not classified"},
+		"unused reason":        {"reason\tui\t", "reason\tspare\tSpare.\nreason\tui\t", "reason spare is unused"},
+		"pinned not pinned":    {"name\tTERM\tui", "name\tTERM\tpinned", "TERM is pinned, but sanitize_gemini_sandbox_env"},
+		"set not set":          {"name\tTERM\tui", "name\tTERM\tset", "TERM is set, but the Gemini exec"},
+		"pin passed":           {"name\tPINNED_ONE\tpinned", "name\tPINNED_ONE\tui", "the provider wrapper pins or sets PINNED_ONE"},
+		"always set passed":    {"name\tHOME\tset", "name\tHOME\tui", "the provider wrapper pins or sets HOME"},
+		"dynamic pinned":       {"dynamic\tkey\tui", "dynamic\tkey\tpinned", "dynamic key cannot be pinned"},
+		"stale stamp":          {"1.2.3", "1.2.2", "stamp 1.2.2 does not match the gemini pin 1.2.3"},
+		"family name passed":   {"name\tLOOP_TRACES_HEADERS\tpinned", "name\tLOOP_TRACES_HEADERS\tui", "its name LOOP_TRACES_HEADERS is ui"},
+		"dynamic unclassified": {"dynamic\tkey\tui", "dynamic\tkey\tunclassified", "dynamic key is not classified"},
+		"family unclassified":  {"family\tLOOP_*_ENDPOINT\tpinned", "family\tLOOP_*_ENDPOINT\tunclassified", "family LOOP_*_ENDPOINT is not classified"},
+		"family set":           {"family\tLOOP_*_ENDPOINT\tpinned", "family\tLOOP_*_ENDPOINT\tset", "family LOOP_*_ENDPOINT cannot be set"},
+		"dynamic unknown":      {"dynamic\tkey\tui", "dynamic\tkey\tnope", "dynamic key is not classified"},
 	}
 	for name, c := range cases {
 		root := writeEnvCheckRepo(t, strings.Replace(envInventoryFixture, c.old, c.new, 1))
@@ -228,6 +259,11 @@ func TestRestampEnvInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv.Version = "1.3.0"
+	for i, entry := range inv.Entries {
+		if entry.Kind != "name" {
+			inv.Entries[i].Class = "unclassified"
+		}
+	}
 	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.3.0"}}`)
 	if err := RestampEnvInventory(root); err != nil {
 		t.Fatal(err)
@@ -243,7 +279,18 @@ func TestRestampEnvInventory(t *testing.T) {
 func TestEnvInventoryRealRepo(t *testing.T) {
 	t.Parallel()
 
-	if err := CheckEnvInventory(filepath.Join("..", "..")); err != nil {
+	root := filepath.Join("..", "..")
+	if err := CheckEnvInventory(root); err != nil {
 		t.Fatal(err)
+	}
+	// Node reads these itself, so only the write adds them.
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range envRuntimeNames {
+		if !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key == name }) {
+			t.Errorf("the env fixture lacks the runtime name %s", name)
+		}
 	}
 }

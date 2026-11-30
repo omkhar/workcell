@@ -46,6 +46,7 @@ internal/metadatautil	ShellFailOpenFindings	06134532,0ddcfb6a,1084ab9c,3889c75c,
 internal/metadatautil	ShellInvocations	271020c4,309ab859,d01d658c	the comparisons find the entry guard's fixed assignment line and any use of workcell_entry_root other than its plain expansion, which the reader keeps no words for
 internal/metadatautil	TestCheckPinnedInputsRejectsBaseImageOnAnotherRepository	9b6d6e87	test fixture: the anchored pattern locates the one whole ARG line that each case rewrites
 internal/metadatautil	TestEnvInventoryWriteKeepsClasses	658ef26c,bbf60aaa,f6026108	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	TestEnvInventoryWriteResetsKeysOnABump	d0e0c349	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	TestUpstreamRefreshPublishIfAndRederiveInputModel	3521f178	checks that the one publish input expression of the workflow is the reviewed rederive fallback before the test evaluates it
 internal/metadatautil	TestParseBundleEnv	a4485f7b	test fixture: reads the "!" marker that the table itself writes on an absent entry
 internal/metadatautil	checkPinnedEnvFamily	129feb29,52c7fa12,a9172efd	the patterns compare decoded fixture keys and pinned names, not file content

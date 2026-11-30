@@ -158,14 +158,14 @@ the terminal UI to React DevTools. It pins `CLOUD_SHELL` and
 server variables that ADC reads.
 
 The list of pinned variables is checked against the bundle. Container smoke
-reads each environment variable of the pinned Gemini bundle into an inventory,
-`tests/fixtures/env/gemini.txt`. Each entry is pinned, set by Workcell, or
-passed for a reason that the fixture states. The checks in
+reads each environment variable of the pinned Gemini bundle, and those that
+Node reads itself, into `tests/fixtures/env/gemini.txt`. Each entry is pinned,
+set by Workcell, or passed for a reason that the fixture states. The checks in
 `internal/metadatautil/env_inventory.go` and `env_inventory_check.go` fail on a
-new variable or a changed dynamic count until someone classifies it. They also
-fail when the wrapper does not export a pinned entry. Dynamic entries list
-computed keys, uses of `process.env` that read no name, and other `env`
-properties, each with a reason and a count.
+new variable, a changed dynamic count or a pinned entry that the wrapper does
+not export. A Gemini bump resets each family and dynamic entry to unclassified
+for a new review. Dynamic entries list computed keys, uses of `process.env`
+that read no name, and other `env` properties, each with a reason and a count.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
