@@ -263,9 +263,11 @@ argument again. Do not start another review round to settle them.
     `policy/reviewer-identities.toml`
 - Exception: upstream-refresh bump PRs. The upstream-refresh workflow may
   publish these PRs from CI through the upstream-refresh GitHub App, with
-  commits signed by GitHub (web-flow) instead of the maintainer key. A
-  provider PR auto-merges after the 48 h cool-off when scope-guard and all
-  required checks pass. A toolchain PR needs human review. All other PRs keep
+  commits signed by GitHub (web-flow) instead of the maintainer key. The
+  bot-merge workflow merges a refresh or Dependabot PR with no human review
+  when its scope guard and every required check pass, no review asks for
+  changes, and no thread is open. A PR labeled `needs-human-review`, or one
+  that changes `.github/workflows/`, needs human review. All other PRs keep
   the host-side publication and maintainer signing rules.
 - Actionable comments must be addressed or explicitly dispositioned before
   merge.

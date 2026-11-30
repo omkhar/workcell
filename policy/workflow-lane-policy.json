@@ -6,6 +6,11 @@
       "local_mode": "none",
       "github_only_reason": "optional exec-guard microbenchmark lane; it builds the cdylib and times the LD_PRELOAD shim's guarded-launch overhead (classification plus child library loading) on Linux, which the macOS host baseline cannot mirror, so the reviewed numbers come from this scheduled/on-demand GitHub lane"
     },
+    "bot-merge.yml/merge": {
+      "authority": "github-only",
+      "local_mode": "none",
+      "github_only_reason": "the job reads GitHub check runs, reviews, and PR state, and merges PRs and commits the action inputs table with the GitHub App token from the upstream-refresh environment"
+    },
     "ci-insights.yml/cost-report": {
       "authority": "github-only",
       "local_mode": "none",

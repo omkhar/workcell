@@ -56,6 +56,7 @@ For an approved large adapter PR, use both required options:
 | `bench.yml` | Measures exec-guard performance on a schedule or manual run. |
 | `ci-insights.yml` | Writes weekly flake and cost reports. See [CI reliability](ci-efficiency-and-reliability.md). |
 | `claude-mention.yml` | Answers an `@claude` mention by the repository owner. See [Claude mention](#claude-mention). |
+| `bot-merge.yml` | Merges bot PRs that pass every check, and commits the action inputs table of a Dependabot bump. See [Bot merge](#bot-merge). |
 | `ci.yml` | Runs repository validation, smoke tests, reproducibility, install checks, PR-shape checks, and required hostile-environment reruns. |
 | `codeql.yml` | Scans the shipped Go, Rust, and JavaScript code. |
 | `dependabot-follow-up.yml` | Makes the action inputs patch that a Dependabot bump needs. See [Dependabot follow-up](#dependabot-follow-up). |
@@ -209,8 +210,8 @@ The workflow makes two candidates. Each candidate starts from the same `main` co
 
 | Candidate | Updater | Contents | Result |
 | --- | --- | --- | --- |
-| `provider` | `update-provider-pins.sh --apply` | Provider pins only | Scope guard, then auto-merge after approval |
-| `toolchain` | `update-upstream-pins.sh --apply --toolchain-only` | All other pins | Toolchain scope guard and re-derivation, then human review |
+| `provider` | `update-provider-pins.sh --apply` | Provider pins only | Scope guard, then [bot merge](#bot-merge) |
+| `toolchain` | `update-upstream-pins.sh --apply --toolchain-only` | All other pins | Toolchain scope guard and re-derivation, then [bot merge](#bot-merge) |
 
 The `provider` candidate contains only these changes:
 
@@ -229,7 +230,7 @@ Both candidates can change `runtime/container/Dockerfile`, but they do not chang
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |
 | `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read` | Builds the candidates and updates the tracking issue. |
-| `scope-guard` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-scope-guard.sh` on the `provider` patch, and with `--toolchain` on the `toolchain` patch, each as a non-blocking step: its result decides whether the PR may auto-merge, and its failure does not fail the job. |
+| `scope-guard` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-scope-guard.sh` on the `provider` patch, and with `--toolchain` on the `toolchain` patch, each as a non-blocking step: its result decides whether the PR waits for a person, and its failure does not fail the job. |
 | `rederive` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-rederive.sh` on the `toolchain` candidate as a non-blocking step: its failure holds the toolchain candidate and does not fail the job. |
 | `publish` | `upstream-refresh` | GitHub App token | Opens the PRs with `scripts/ci/upstream-refresh-publish.sh`. |
 | `report` | none | none | Fails the run when a kind failed. |
@@ -355,13 +356,12 @@ The provider scope guard allows only these changes:
 
 A lockfile change to any other package, for example a new transitive dependency, fails the guard.
 
-If the guard passes, `publish` runs `gh pr merge --auto --merge --match-head-commit` on the signed `provider` commit.
+If the guard passes, `publish` leaves the PR for [bot merge](#bot-merge), which runs the guard again, and arms no auto-merge.
 Every provider waits for `cooloff_hours = 48` in [`policy/provider-bumps.toml`](../policy/provider-bumps.toml) before a bump is eligible.
-The required checks and a person's approval still gate the merge.
 
 The `refresh` job creates the `needs-human-review` label, because the App token cannot create labels.
-If the guard fails, `publish` adds the `needs-human-review` label and does not enable auto-merge.
-A `toolchain` PR always gets the `needs-human-review` label, and `publish` never enables auto-merge on it.
+If the guard fails, `publish` adds the `needs-human-review` label (`scripts/ci/upstream-refresh-publish.sh`), and bot merge does not merge the PR.
+`publish` opens a `toolchain` PR only when its guard and its re-derivation passed, so the PR has no label.
 Its PR body and the audit comment list each pin line it changes, the old line and then the new line.
 
 The toolchain scope guard applies the patch to the base commit in a private index.
@@ -399,16 +399,13 @@ So a change of the digest alone, and any other value, publishes only when the re
 `publish` posts an audit comment on the tracking issue.
 The comment lists each PR, its commit, the merge decision, the cool-off policy, and the bumped versions.
 
-### Accepted risk: writer push after auto-merge
+### Accepted risk: writer push before bot merge
 
-A repository writer can push to the bump branch after `publish` arms auto-merge.
-A `pull_request` job cannot stop a writer who can rewrite that job.
-The base-trusted fix is `pull_request_target`.
-That fix would widen a repository security contract.
+Bot merge merges only the head it checked, but a repository writer can push to the bump branch before the check.
+GitHub verifies a commit's signature, not its author, so the writer can name the bot as the author.
+The scope guard of the PR's kind still limits what that commit can change.
 
 The repository has one writer, so the owner accepted this risk.
-The `--match-head-commit` flag checks the head only when `publish` arms auto-merge.
-The flag does not pin the head after that point.
 Revisit this risk when a second maintainer gets write access.
 
 ### Upstream refresh administrator steps
@@ -421,8 +418,7 @@ Revisit this risk when a second maintainer gets write access.
    `WORKCELL_UPSTREAM_REFRESH_APP_CLIENT_ID` and `WORKCELL_UPSTREAM_REFRESH_APP_PRIVATE_KEY`.
 3. Set `upstream_refresh_app_id` under `[branch_review]` in `policy/github-hosted-controls.toml` to the App ID.
 
-The App is not on the review bypass list of the `main` ruleset.
-So a `provider` PR with auto-merge armed merges only after a person approves it.
+Bot merge also needs the ruleset changes in [Bot merge administrator steps](#bot-merge-administrator-steps).
 The hosted-controls audit permits these two secrets and no others in this environment.
 On the review ruleset, the audit allows at most one bypass actor, and only this App.
 
@@ -563,6 +559,7 @@ Its row must match the `action.yml` at that commit, which `--verify` fetches aga
 ### Daily Dependabot check
 
 The daily Dependabot check applies the patch with no new credential.
+It is the fallback when [bot merge](#bot-merge) cannot commit the patch.
 
 Run these steps for each open Dependabot PR whose `Validate repository` check is red.
 Every command runs from a clean checkout of `origin/main` at `MAIN`.
@@ -646,6 +643,44 @@ After a commit that Dependabot did not write, Dependabot stops rebasing the bran
 To rebase it, comment `@dependabot recreate`, and the check applies the next patch.
 
 The job does not push: a `GITHUB_TOKEN` push starts no CI, and an App token needs a ruleset bypass.
+
+## Bot merge
+
+`bot-merge.yml` runs `workcell-citools bot-merge` from `main` every 20 minutes, in the `upstream-refresh` environment (`internal/metadatautil/bot_merge.go`).
+It writes only with the App token, and reads the bot branches only as data.
+Any doubt holds a PR, and the run summary lists each bot PR and its result.
+
+It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refresh[bot]` (user 336560412) only when all of these hold:
+
+- The PR is open, ready, and based on `main`, with no `needs-human-review` label.
+- Its branch is in this repository, and the branch name matches its bot.
+- Each commit has a verified signature. The bot wrote it, or it is an App commit of the action inputs table, or it merges in `main`.
+- The change from the merge base passes the provider or toolchain scope guard, or the Dependabot line rules.
+- No latest review requests changes, and no review thread is open.
+- No latest check run or commit status failed or still runs, and each required check passed in a GitHub Actions run (app 15368).
+
+A PR behind `main` gets a branch update, and CI runs again.
+GitHub turns down an App update that brings in a workflow change from `main`, so that PR waits for a rebase.
+Otherwise the job reads the PR again, and merges the head it checked with the merge method.
+It merges one PR a run, and a PR that GitHub turns down waits for the next run.
+
+The App has no Workflows permission and must not get one.
+So a PR that changes `.github/workflows/` waits for a person.
+For a Dependabot action bump, the job first runs the [Dependabot follow-up](#dependabot-follow-up) commands from `main`, in a worktree of the head.
+It commits a changed table alone with `createCommitOnBranch` and `expectedHeadOid`, so GitHub signs it on the checked head.
+
+### Bot merge administrator steps
+
+An administrator makes these ruleset changes; this repository does not make them:
+
+1. On `main-review` (14248109), add the bypass actor `Integration` 5150266 with `bypass_mode` `pull_request`.
+   The App can then merge a PR with no approval, but it still cannot push to `main`.
+   The bypass skips the whole pull request rule, so the job checks review threads and requested changes itself.
+   The status-check ruleset keeps no Integration bypass, and the hosted-controls audit allows only this actor here.
+2. Exclude `refs/heads/dependabot/**` from `branch-writers` (26765625).
+   Add a ruleset on `refs/heads/dependabot/**` with the same rules and three bypass actors.
+   They are administrators, Dependabot (`Integration` 29110), and the App (`Integration` 5150266, `always`).
+   The App can then update Dependabot branches and commit the table to them.
 
 ## Validator identity
 
