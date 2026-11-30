@@ -220,24 +220,25 @@ func laneLiteralOptions(args []string, valued string) string {
 // laneReading is what the reader learns from every command a lane and its
 // libraries may run before it reads any call.
 type laneReading struct {
-	read       map[string]bool        // the libraries the lane sources
-	functions  map[string]bool        // the functions the lane and its libraries define
-	writes     map[string][]laneWrite // each variable's writes
-	split      map[string]bool        // each word text seen, true when some use of it leaves an expansion, a glob or a brace group unquoted
-	computed   map[string]string      // each name word an expansion computes, with a command that assigns through it
-	inherited  map[string]bool        // each variable a command may read before the lane assigns it
-	pinned     bool                   // ROOT_DIR is the repository root
-	local      map[string][]laneWrite // the writes to each function's local, by laneLocalKey
-	global     map[string][]laneWrite // each variable's writes outside a function that declares it local
-	evals      []laneEval             // each eval whose operands expand
-	spelled    map[string]bool        // the operands of each eval every run of which expands only numbers
-	programs   map[string][]int       // for each word that is one expansion of a variable and each function's name, the bodies of that name that declare the variable local where the word stands
-	open       map[string]bool        // each such word and name where the word stands somewhere its variable is no local of the body
-	programmed map[string][]laneWrite // the writes programWrites returns for each such word and name, once read
-	caller     string                 // the function whose body holds the call being read
-	lapsed     map[string]bool        // the operands of each eval unproven where a guard of a name it expands lapsed
-	unsetBy    []string               // each variable an unset reads the names it removes from
-	bared      []string               // the prefixes of the names such an unset may remove, past the names it lists
+	read       map[string]bool            // the libraries the lane sources
+	functions  map[string]bool            // the functions the lane and its libraries define
+	writes     map[string][]laneWrite     // each variable's writes
+	split      map[string]bool            // each word text seen, true when some use of it leaves an expansion, a glob or a brace group unquoted
+	computed   map[string]string          // each name word an expansion computes, with a command that assigns through it
+	inherited  map[string]bool            // each variable a command may read before the lane assigns it
+	pinned     bool                       // ROOT_DIR is the repository root
+	local      map[string][]laneWrite     // the writes to each function's local, by laneLocalKey
+	global     map[string][]laneWrite     // each variable's writes outside a function that declares it local
+	evals      []laneEval                 // each eval whose operands expand
+	spelled    map[string]bool            // the operands of each eval every run of which expands only numbers
+	programs   map[string][]int           // for each word that is one expansion of a variable and each function's name, the bodies of that name that declare the variable local where the word stands
+	open       map[string]bool            // each such word and name where the word stands somewhere its variable is no local of the body
+	programmed map[string][]laneWrite     // the writes programWrites returns for each such word and name, once read
+	listed     map[string]laneProgramList // what programList reads of each list programParts returns, once read
+	caller     string                     // the function whose body holds the call being read
+	lapsed     map[string]bool            // the operands of each eval unproven where a guard of a name it expands lapsed
+	unsetBy    []string                   // each variable an unset reads the names it removes from
+	bared      map[string]bool            // the prefixes of the names such an unset may remove, past the names it lists
 }
 
 // laneEval is an eval whose operands expand: its operands, the names they
@@ -261,7 +262,7 @@ func laneReadable(body string, libraries []laneLibrary, pinned bool, site laneSi
 	bodies := []string{body}
 	reading := laneReading{read: map[string]bool{}, functions: map[string]bool{}, writes: map[string][]laneWrite{}, split: map[string]bool{}, computed: map[string]string{}, pinned: pinned,
 		local: map[string][]laneWrite{}, global: map[string][]laneWrite{}, spelled: map[string]bool{}, programs: map[string][]int{}, open: map[string]bool{},
-		programmed: map[string][]laneWrite{}, lapsed: map[string]bool{}}
+		programmed: map[string][]laneWrite{}, listed: map[string]laneProgramList{}, lapsed: map[string]bool{}}
 	for _, library := range libraries {
 		bodies, reading.read[library.path] = append(bodies, library.text), true
 	}
@@ -342,10 +343,10 @@ func laneReadable(body string, libraries []laneLibrary, pinned bool, site laneSi
 		nesting := laneNesting{next: &numbered}
 		locals := map[int]map[string]int{} // the names each function body declares local, in order
 		var guards []laneGuard             // the guards in force
-		var lapsed []laneGuard             // the guards past laneGuardLimit, which no longer count
+		var lapsed []laneGuard             // the newest laneGuardLimit guards past laneGuardLimit, which no longer count and name the reason an eval fails
 		var pending *laneGuard             // a test for digits the next command may make a guard
 		heading := map[int]bool{}          // the if scopes whose condition the reader is in, which runs whenever the if does
-		cases := laneCases{env: site.env, events: site.events, run: body, own: own, top: at == 0,
+		cases := laneCases{env: site.env, events: site.events, run: body, own: own, top: at == 0, bare: map[string]bool{},
 			reads: regexp.MustCompile(`\$\{?(?:` + strings.Join(append(slices.Clone(site.reads), "GITHUB_EVENT_NAME"), "|") + `)\b`)}
 		eventIfs := map[int]*laneEventIf{} // each if scope's branches on the event name
 		ifDepths := map[int]*laneEventIf{} // the if open at each depth of scopes
@@ -353,6 +354,9 @@ func laneReadable(body string, libraries []laneLibrary, pinned bool, site laneSi
 			args := each.args
 			held := len(nesting.scopes) // the scopes open before the command
 			scopes, lost, run, parsed := cases.read(each, &nesting)
+			if nesting.deep() {
+				return false, fmt.Errorf("lane wiring is unreadable: a %s nests groups, compound commands or function bodies more than %d deep", where, laneNestingLimit)
+			}
 			function := nesting.function(scopes)
 			outside := func(guard laneGuard) bool { return !slices.Contains(scopes, guard.scope) || guard.function != function }
 			guards, lapsed = slices.DeleteFunc(guards, outside), slices.DeleteFunc(lapsed, outside)
@@ -574,7 +578,7 @@ func laneReadable(body string, libraries []laneLibrary, pinned bool, site laneSi
 				len(scopes) > 0 && scopes[len(scopes)-1] == pending.scope && function == pending.function &&
 				(exit == "continue" && nesting.kinds[pending.scope] == "do" || exit == "return" && pending.scope == function) {
 				if len(guards) == laneGuardLimit {
-					lapsed, guards = append(lapsed, guards[0]), guards[1:] // the oldest guard lapses, which only fails closed
+					lapsed, guards = append(lapsed[max(len(lapsed)-laneGuardLimit+1, 0):], guards[0]), guards[1:] // the oldest guard lapses, which only fails closed
 				}
 				guards = append(guards, *pending)
 			}
@@ -705,8 +709,9 @@ func laneReadable(body string, libraries []laneLibrary, pinned bool, site laneSi
 	if at := slices.IndexFunc(ends.tops["0"], func(top laneTop) bool { return top.possible && !top.reruns && ends.possibly(top.command) }); at >= 0 {
 		*cut = ends.tops["0"][at].index
 	}
+	read := map[string]bool{} // a body an earlier action read masks nothing, or that action would have
 	for _, action := range exitActions {
-		if laneMasks(action, bodied, map[string]bool{}) {
+		if laneMasks(action, bodied, read) {
 			return false, fmt.Errorf("lane wiring is unreadable: a lane sets an EXIT trap whose action may replace the status the lane ends with, as an exit 0, a later bare exit or an exec does, which may turn a failure before a later command into success")
 		}
 	}
@@ -716,27 +721,46 @@ func laneReadable(body string, libraries []laneLibrary, pinned bool, site laneSi
 // unsetsListed reads each unset "${name}": a literal name name holds is a
 // write that removes that variable, and a listing ${!P@} may remove any name
 // that starts with P, as may any other value, which laneNamedReason refuses.
+// Each write is read once, by the first unset of its variable that follows
+// it, and each removal is recorded once: every reader of the writes and of
+// bared asks only whether one exists.
 func (reading *laneReading) unsetsListed() {
+	read, removed := map[string]int{}, map[string]bool{}
+	if reading.bared == nil {
+		reading.bared = map[string]bool{}
+	}
 	for _, variable := range reading.unsetBy {
-		for _, write := range slices.Clone(reading.writes[variable]) {
+		writes := reading.writes[variable][read[variable]:]
+		read[variable] = len(reading.writes[variable])
+		for _, write := range writes {
 			listing := laneNamesExpansion.FindStringSubmatch(write.value)
 			switch {
 			case write.literal && write.value == "": // unset of nothing
 			case write.literal && laneVariableName.MatchString(write.value):
+				if removed[write.value] {
+					continue
+				}
+				removed[write.value] = true
 				bared := laneWrite{name: write.value, unset: true}
 				reading.writes[bared.name], reading.global[bared.name] = append(reading.writes[bared.name], bared), append(reading.global[bared.name], bared)
 			case listing != nil:
-				reading.bared = append(reading.bared, listing[1])
+				reading.bared[listing[1]] = true
 			default:
-				reading.bared = append(reading.bared, "")
+				reading.bared[""] = true
 			}
 		}
 	}
 }
 
-// bares reports whether an unset may remove a variable by a name it reads.
+// bares reports whether an unset may remove a variable by a name it reads:
+// whether bared holds a prefix of the name.
 func (reading laneReading) bares(name string) bool {
-	return slices.ContainsFunc(reading.bared, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+	for end := range len(name) + 1 {
+		if reading.bared[name[:end]] {
+			return true
+		}
+	}
+	return false
 }
 
 // numbers returns, for where a command runs, whether a variable holds a
@@ -744,12 +768,12 @@ func (reading laneReading) bares(name string) bool {
 // writes and every write outside a function that declares it local, and a
 // guarded local when no such write exists, so no call can change it.
 func (reading laneReading) numbers() func(*laneContext) func(string) bool {
-	writes, inherited := maps.Clone(reading.writes), maps.Clone(reading.inherited)
+	writes, inherited, extended := maps.Clone(reading.writes), maps.Clone(reading.inherited), map[string]string{}
 	for key, each := range reading.local {
 		name, _, _ := strings.Cut(key, "@")
-		writes[key], inherited[key] = append(slices.Clone(each), reading.global[name]...), reading.inherited[name]
+		writes[key], inherited[key], extended[key] = each, reading.inherited[name], name
 	}
-	numbers := laneNumbers(writes, inherited)
+	numbers := laneNumbers(writes, reading.global, extended, inherited)
 	return func(context *laneContext) func(string) bool {
 		return func(name string) bool {
 			switch {
@@ -818,13 +842,29 @@ func laneBodyRuns(body string) (stable, forwards bool) {
 // it, under a name every write to which is a local of that same parameter, so
 // no function the outer one calls rebinds it through bash's dynamic scope.
 func (reading laneReading) outputs(calls []laneCall, stable map[string]bool) (map[string][]int, error) {
-	parameters := map[string]map[string]int{} // function, local name, positional index
+	parameters := map[string]map[string]int{}  // function, local name, positional index
+	values := map[string]map[string]bool{}     // for each name, the values its parameter writes hold, read once
+	unparameter := map[string]bool{}           // names with a write that is no parameter
+	differs := func(name, value string) bool { // some write of name is no parameter or holds another value
+		held, read := values[name]
+		if !read {
+			held = map[string]bool{}
+			for _, other := range reading.writes[name] {
+				if !other.parameter {
+					unparameter[name] = true
+				} else {
+					held[other.value] = true
+				}
+			}
+			values[name] = held
+		}
+		return unparameter[name] || len(held) > 1 || len(held) == 1 && !held[value]
+	}
 	for _, call := range calls {
 		writes, _ := laneWrites(call.words)
 		for _, write := range writes {
 			match := laneParameter.FindStringSubmatch(write.name + "=" + write.value)
-			if match == nil || call.function == "" || !stable[call.function] || firstOf(laneCommand(call.words)) != "local" ||
-				slices.ContainsFunc(reading.writes[write.name], func(other laneWrite) bool { return !other.parameter || other.value != write.value }) {
+			if match == nil || call.function == "" || !stable[call.function] || firstOf(laneCommand(call.words)) != "local" || differs(write.name, write.value) {
 				continue
 			}
 			if parameters[call.function] == nil {
@@ -838,7 +878,9 @@ func (reading laneReading) outputs(calls []laneCall, stable map[string]bool) (ma
 		_, computed := laneWrites(call.words)
 		for _, name := range computed {
 			if match := laneComputedName.FindStringSubmatch(name); match != nil && parameters[call.function][match[1]] > 0 {
-				outputs[call.function] = append(outputs[call.function], parameters[call.function][match[1]])
+				if at := parameters[call.function][match[1]]; !slices.Contains(outputs[call.function], at) { // at most ten, one per positional parameter
+					outputs[call.function] = append(outputs[call.function], at)
+				}
 				accepted[name] = true
 			}
 		}
@@ -964,16 +1006,22 @@ func (reading laneReading) expandedReason(name string) string {
 	if variable == nil || variable[1]+variable[2] == "_" {
 		return "runs a command whose name this reader cannot spell"
 	}
-	writes := reading.programWrites(name, variable[1]+variable[2])
-	if reading.bares(variable[1] + variable[2]) {
-		writes = append(slices.Clone(writes), laneWrite{unset: true})
+	if !laneProgramWord(variable[3], reading.functions) { // the default
+		return fmt.Sprintf("may run %q, which is not a program this reader can name", variable[3])
 	}
-	for _, write := range append([]laneWrite{{value: variable[3], literal: true}}, writes...) {
-		if !write.literal || !laneProgramWord(write.value, reading.functions) {
-			return fmt.Sprintf("may run %q, which is not a program this reader can name", write.value)
+	ids, parts := reading.programParts(name, variable[1]+variable[2])
+	unshaped := false
+	for at, part := range parts {
+		list := reading.programList(ids[at], part)
+		if list.failed {
+			return fmt.Sprintf("may run %q, which is not a program this reader can name", list.value)
 		}
+		unshaped = unshaped || list.unshaped
 	}
-	if !slices.ContainsFunc(writes, func(write laneWrite) bool { return !write.shaped }) {
+	if reading.bares(variable[1] + variable[2]) {
+		return fmt.Sprintf("may run %q, which is not a program this reader can name", "") // an unset leaves it empty
+	}
+	if !unshaped {
 		return fmt.Sprintf("runs %s, a variable the lane never assigns, which may hold any program it inherits", variable[1]+variable[2])
 	}
 	if reading.inherited[variable[1]+variable[2]] {
@@ -989,19 +1037,52 @@ func (reading laneReading) expandedReason(name string) string {
 // that declares it local. Otherwise it is every write to the variable.
 func (reading laneReading) programWrites(word, name string) []laneWrite {
 	key := word + "\x00" + reading.caller
-	bodies, local := reading.programs[key]
-	if !local || reading.open[key] {
-		return reading.writes[name]
-	}
 	if writes, read := reading.programmed[key]; read {
 		return writes
 	}
-	writes := slices.Clone(reading.global[name])
-	for _, body := range slices.Compact(slices.Sorted(slices.Values(bodies))) {
-		writes = append(writes, reading.local[laneLocalKey(name, body)]...)
-	}
+	_, parts := reading.programParts(word, name)
+	writes := slices.Concat(parts...)
 	reading.programmed[key] = writes
 	return writes
+}
+
+// programParts returns the writes programWrites returns as the lists that
+// hold them, in order, without copying them, each with an id that names it.
+func (reading laneReading) programParts(word, name string) (ids []string, parts [][]laneWrite) {
+	key := word + "\x00" + reading.caller
+	bodies, local := reading.programs[key]
+	if !local || reading.open[key] {
+		return []string{"writes\x00" + name}, [][]laneWrite{reading.writes[name]}
+	}
+	ids, parts = []string{"global\x00" + name}, [][]laneWrite{reading.global[name]}
+	for _, body := range slices.Compact(slices.Sorted(slices.Values(bodies))) {
+		local := laneLocalKey(name, body)
+		ids, parts = append(ids, "local\x00"+local), append(parts, reading.local[local])
+	}
+	return ids, parts
+}
+
+// laneProgramList is what programList reads of one list of writes: the value
+// of its first write that is not a literal program name, if failed, and
+// whether some write of it is not shaped.
+type laneProgramList struct {
+	value            string
+	failed, unshaped bool
+}
+
+// programList reads a list of writes programParts returns, once for each id.
+func (reading laneReading) programList(id string, writes []laneWrite) laneProgramList {
+	list, read := reading.listed[id]
+	if !read {
+		for _, write := range writes {
+			if !list.failed && (!write.literal || !laneProgramWord(write.value, reading.functions)) {
+				list.value, list.failed = write.value, true
+			}
+			list.unshaped = list.unshaped || !write.shaped
+		}
+		reading.listed[id] = list
+	}
+	return list
 }
 
 // laneRootStart is a word that starts with an expansion of ROOT_DIR.
@@ -1569,6 +1650,11 @@ type laneEnds struct {
 	defined   map[string]int  // the definitions of each function name the reader parses, after it joins continued lines
 }
 
+// laneRerunLimit bounds the execs in functions that rerunning reads, each of
+// which scans every body and every command of the lane's own body. One past
+// it reads as an exec that ends the shell. This repository has one.
+const laneRerunLimit = 64
+
 // rerunning marks each lane script's exec that reruns the script, which
 // mayEnd and the cut then read as no end: the shell runs the script again
 // from its first line, with the same $0, arguments and directory, so each
@@ -1610,34 +1696,36 @@ func (ends *laneEnds) rerunning(reading laneReading, bodies []string, rooted boo
 		return
 	}
 	settled := func(tops []laneTop) bool {
-		return !slices.ContainsFunc(tops, func(top laneTop) bool { return !top.child && !ends.settled(top.command, map[string]bool{}) })
+		seen := map[string]bool{} // a library an earlier command sourced is settled, or that command was not
+		return !slices.ContainsFunc(tops, func(top laneTop) bool { return !top.child && !ends.settled(top.command, seen) })
 	}
+	read := 0 // the execs in functions read so far
 	for _, key := range ends.order {
 		for index, top := range ends.tops[key] {
 			name, function := strings.CutPrefix(key, "function ")
-			caller := map[bool]string{true: name}[function]
-			if top.program == "" || !reading.bashProgram(top.program, caller) || !reading.scriptVariable(top.script, top.program, caller, bodies, rooted) {
-				continue
+			if !function || top.program == "" {
+				continue // an exec in the lane's body has no return to guard it
 			}
-			if function {
-				var calls []int
-				for at, call := range ends.tops["0"] {
-					if call.command[0] == name {
-						calls = append(calls, at)
-					}
-				}
-				spelled, joined := 0, 0 // the mentions as the text spells them, and with each \ newline joined as bash joins it
-				for _, text := range bodies {
-					spelled, joined = spelled+laneMentions(text, name), joined+laneMentions(strings.ReplaceAll(text, "\\\n", ""), name)
-				}
-				ends.tops[key][index].reruns = len(calls) > 0 && ends.defined[name] == 1 && spelled == ends.defined[name]+len(calls) && joined == spelled &&
-					slices.ContainsFunc(ends.tops[key][:index], func(top laneTop) bool { return top.guard }) &&
-					settled(slices.Delete(slices.Clone(ends.tops[key]), index, index+1)) &&
-					!slices.ContainsFunc(calls, func(at int) bool {
-						call := ends.tops["0"][at]
-						return !call.forward || !call.level || !settled(ends.tops["0"][:at])
-					})
+			if read++; read > laneRerunLimit || !reading.bashProgram(top.program, name) || !reading.scriptVariable(top.script, top.program, name, bodies, rooted) {
+				continue // past the limit, as an exec that ends the shell
 			}
+			var calls []int
+			for at, call := range ends.tops["0"] {
+				if call.command[0] == name {
+					calls = append(calls, at)
+				}
+			}
+			spelled, joined := 0, 0 // the mentions as the text spells them, and with each \ newline joined as bash joins it
+			for _, text := range bodies {
+				spelled, joined = spelled+laneMentions(text, name), joined+laneMentions(strings.ReplaceAll(text, "\\\n", ""), name)
+			}
+			ends.tops[key][index].reruns = len(calls) > 0 && ends.defined[name] == 1 && spelled == ends.defined[name]+len(calls) && joined == spelled &&
+				slices.ContainsFunc(ends.tops[key][:index], func(top laneTop) bool { return top.guard }) &&
+				settled(slices.Delete(slices.Clone(ends.tops[key]), index, index+1)) &&
+				!slices.ContainsFunc(calls, func(at int) bool {
+					call := ends.tops["0"][at]
+					return !call.forward || !call.level || !settled(ends.tops["0"][:at])
+				})
 		}
 	}
 }
@@ -1781,6 +1869,7 @@ func (reading laneReading) bashProgram(program, caller string) bool {
 // laneMentions counts the places a text spells a name as a word of its own,
 // with no name character on either side.
 func laneMentions(text, name string) int {
+	shellScanned.Add(uint64(len(text)))
 	count := 0
 	inName := func(at int) bool {
 		return at >= 0 && at < len(text) && (strings.ContainsRune("_-:.", rune(text[at])) || text[at] >= '0' && text[at] <= '9' ||
