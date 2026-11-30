@@ -198,6 +198,9 @@ The fixes are below.
   existing one with a group or other permission bit to `0700`. It refuses one
   that the user does not own, one with an extended ACL, or a symlink, and never
   changes a symlink target (#945).
+- The Gemini policy now reads each letter of a short option group as
+  yargs-parser 21 does, also after an option that takes a value. So `-my` and
+  `-pyes` no longer turn on `--yolo` (`internal/providerpolicy/providerpolicy.go`).
 
 ### Added
 

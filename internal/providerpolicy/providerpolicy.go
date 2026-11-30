@@ -203,16 +203,18 @@ func Gemini(args []string, s Session) error {
 		case geminiUnsafeKey(key):
 			return refuse("Workcell blocked unsafe Gemini override: " + arg)
 		case len(key) >= 2 && key[0] == '-' && key[1] != '-':
-			// yargs reads -dy as -d and -y. Scan the short group up to the
-			// first option that takes a value; the rest of the group is
-			// that value.
-		group:
+			// yargs-parser 21 reads each letter of a group as an option,
+			// also after one that takes a value: -dy and -my both set
+			// yolo. It stops only before a character that is not a word
+			// character (-m=x, -m.x): the rest is the value. It also stops
+			// at a numeric rest (-m5), and a non-ASCII byte never stops
+			// it; the scan reads on, which only refuses more.
 			for i := 1; i < len(lower); i++ {
-				switch lower[i] {
-				case 'y', 's':
+				if lower[i] == 'y' || lower[i] == 's' {
 					return refuse("Workcell blocked unsafe Gemini override: " + arg)
-				case 'm', 'p', 'i', 'w', 'e', 'r', 'o':
-					break group
+				}
+				if i+1 < len(arg) && arg[i+1] < 0x80 && !isWordByte(arg[i+1]) {
+					break
 				}
 			}
 		case key == "--approvalmode":

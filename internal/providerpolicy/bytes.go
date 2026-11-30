@@ -39,3 +39,8 @@ func hasUnsafeByte(s string) bool {
 	}
 	return false
 }
+
+// isWordByte reports whether c matches the JavaScript regular expression \w.
+func isWordByte(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}

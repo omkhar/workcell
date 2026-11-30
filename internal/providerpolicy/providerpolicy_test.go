@@ -279,7 +279,7 @@ func TestGeminiPolicy(t *testing.T) {
 	const autonomy = "Workcell blocked Gemini autonomy override: use the host workcell --agent-autonomy option instead."
 	runPolicyCases(t, "gemini", Session{}, []policyCase{
 		{nil, ""},
-		{[]string{"-pyes"}, ""},
+		{[]string{"-pyes"}, unsafe + "-pyes"},
 		{[]string{"-dl"}, ""},
 		{[]string{"--", "-yellow"}, ""},
 		{[]string{"-d", "--", "-yellow"}, ""},
@@ -288,6 +288,23 @@ func TestGeminiPolicy(t *testing.T) {
 		{[]string{"---", "-y"}, unsafe + "-y"},
 		{[]string{"-dy"}, unsafe + "-dy"},
 		{[]string{"-DS"}, unsafe + "-DS"},
+		// yargs-parser 21 reads each letter of a group up to a character
+		// that is not a word character, also after -m, which takes a value.
+		{[]string{"-m=yolo"}, ""},
+		{[]string{"-m.ys"}, ""},
+		{[]string{"-d.y"}, ""}, // yargs reads the dotted key debug.y
+		{[]string{"-dm", "gemini-pro"}, ""},
+		{[]string{"-my"}, unsafe + "-my"},
+		{[]string{"-ms"}, unsafe + "-ms"},
+		{[]string{"-py", "hi"}, unsafe + "-py"},
+		{[]string{"-mflash"}, unsafe + "-mflash"},
+		{[]string{"-oy"}, unsafe + "-oy"},
+		{[]string{"-ey"}, unsafe + "-ey"},
+		{[]string{"-iy"}, unsafe + "-iy"},
+		{[]string{"-wy"}, unsafe + "-wy"},
+		{[]string{"-ry"}, unsafe + "-ry"},
+		{[]string{"-=y"}, unsafe + "-=y"},
+		{[]string{"-\u00e9isp"}, unsafe + "-\u00e9isp"},
 		{[]string{"--YOLO"}, unsafe + "--YOLO"},
 		{[]string{"--allowedTools=x"}, unsafe + "--allowedTools=x"},
 		{[]string{"--include-directories", "/"}, unsafe + "--include-directories"},
