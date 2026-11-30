@@ -253,10 +253,10 @@ func gemini(args []string, s Session, deny []string) error {
 }
 
 // geminiKey folds a long option to the key that yargs sets: ASCII lowercase,
-// with no dash after the leading --.
+// with no - or _ after the leading -- (camel-case expansion drops both).
 func geminiKey(option string) string {
 	lower := asciiLower(option)
-	return "--" + strings.ReplaceAll(strings.TrimPrefix(lower, "--"), "-", "")
+	return "--" + strings.NewReplacer("-", "", "_", "").Replace(strings.TrimPrefix(lower, "--"))
 }
 
 // geminiDotName drops the part of the name of a folded key from its first dot.

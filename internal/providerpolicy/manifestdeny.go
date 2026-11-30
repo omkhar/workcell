@@ -15,10 +15,10 @@ import (
 // refuse it with no hand edit (see metadatautil.ReconcileFlagInventory).
 //
 // fold maps a long option name to the spelling that the provider parser
-// compares. A one-dash argument is a group of short options (see
-// shortGroupDenied), or a two-letter short option with its attached value.
-// shown is the text that the refusal names: the option name without its
-// attached value.
+// compares; a one-letter name also meets its short entry (yargs reads --Z as
+// -Z). A one-dash argument is a group of short options (see shortGroupDenied),
+// or a two-letter short option with its attached value. shown is the text
+// that the refusal names: the option name without its attached value.
 func manifestDenied(deny []string, arg string, fold func(string) string, shorts string) (shown string, denied bool) {
 	if len(arg) < 2 || arg[0] != '-' {
 		return "", false
@@ -27,7 +27,7 @@ func manifestDenied(deny []string, arg string, fold func(string) string, shorts 
 		name := beforeEqual(arg)
 		folded := fold(name)
 		for _, entry := range deny {
-			if strings.HasPrefix(entry, "--") && fold(entry) == folded {
+			if strings.HasPrefix(entry, "--") && fold(entry) == folded || len(folded) == 3 && strings.EqualFold(entry, folded[1:]) {
 				if strings.Contains(arg, "=") {
 					return name, true
 				}
@@ -72,7 +72,7 @@ func shortGroupDenied(deny []string, arg, boolShorts string) (shown string, deni
 // yargs-parser 21 reads in a one-dash argument: each letter, also after one
 // that takes a value (-mZ sets Z), up to a letter that an ASCII byte outside
 // the JavaScript \w class follows. That letter takes the rest as its value
-// (-m=Z). A non-ASCII byte does not stop the scan, which only refuses more.
+// (-m=Z). yargs also stops before a non-ASCII character; the scan reads on.
 func yargsShortGroupDenied(deny []string, arg string) bool {
 	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
 		return false

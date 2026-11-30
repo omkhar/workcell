@@ -52,9 +52,9 @@ func TestCertifiedPoliciesRefuseGeneratedDenyEntries(t *testing.T) {
 			{[]string{"-dZ"}, true}, {[]string{"-mZ"}, true}, {[]string{"-pZ", "hi"}, true}, {[]string{"-=Z"}, true}, {[]string{"-m=Z"}, false}, {[]string{"-m.Z"}, false}, {[]string{"--", "--zz-new-option"}, false},
 			// yargs reads --no-NAME as NAME=false.
 			{[]string{"--no-zz-new-option"}, true}, {[]string{"--No-ZzNewOption=1"}, true}, {[]string{"--nozz-new-option"}, false},
-			// yargs reads --NAME.SUB as the key NAME (dot notation).
-			{[]string{"--zz-new-option.sub"}, true}, {[]string{"--zzNewOption.sub=1"}, true}, {[]string{"--no-zz-new-option.sub"}, true},
-			{[]string{"--zz-new-options.sub"}, false}, {[]string{"--model=zz-new-option.sub"}, false},
+			// yargs reads --NAME.SUB as NAME, --Z as -Z, and drops each _ of a dashed name.
+			{[]string{"--zz-new-option.sub"}, true}, {[]string{"--zzNewOption.sub=1"}, true}, {[]string{"--no-zz-new-option.sub"}, true}, {[]string{"--Z"}, true}, {[]string{"--Z.x"}, true},
+			{[]string{"--zz-new-options.sub"}, false}, {[]string{"--model=zz-new-option.sub"}, false}, {[]string{"--no-Z.x"}, true}, {[]string{"--zz-new-option_"}, true},
 		},
 	}
 	for id, extra := range cases {
