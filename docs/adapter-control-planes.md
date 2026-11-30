@@ -116,7 +116,9 @@ boundary and does not cover non-Bash Claude tools.
 
 Workcell seeds Gemini's trusted-folders state for `/workspace` on the managed
 path so masked ephemeral sessions do not force a restart-based trust prompt.
-`breakglass` restores Gemini's own folder-trust flow.
+`breakglass` restores Gemini's own folder-trust flow. The managed policy refuses
+`--skip-trust`, which would trust any other folder for the session
+(`internal/providerpolicy/providerpolicy.go`).
 
 ### Provider trust and permissions
 

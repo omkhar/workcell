@@ -304,7 +304,36 @@ func TestGeminiPolicy(t *testing.T) {
 		{[]string{"-wy"}, unsafe + "-wy"},
 		{[]string{"-ry"}, unsafe + "-ry"},
 		{[]string{"-=y"}, unsafe + "-=y"},
+		// yargs reads \u00e9 as a letter and stops only before the next
+		// character that is not a word character: -\u00e9isp sets sandbox. It
+		// stops before \u00e9 in -d\u00e9y, where the scan reads on and refuses.
 		{[]string{"-\u00e9isp"}, unsafe + "-\u00e9isp"},
+		{[]string{"-d\u00e9y"}, unsafe + "-d\u00e9y"},
+		// yargs reads a long one-letter name as its short alias, --NAME.SUB as
+		// NAME, and drops each _ of a dashed name.
+		{[]string{"--y"}, unsafe + "-y"},
+		{[]string{"--s"}, unsafe + "-s"},
+		{[]string{"--y=true"}, unsafe + "-y"},
+		{[]string{"--y.x"}, unsafe + "-y"},
+		{[]string{"--Y"}, unsafe + "-Y"},
+		{[]string{"--no-y.x"}, unsafe + "-y"},
+		{[]string{"--d", "--m=flash"}, ""},
+		{[]string{"--yolo.x"}, unsafe + "--yolo="},
+		{[]string{"--no-sandbox.enabled"}, unsafe + "--sandbox="},
+		{[]string{"--approval-mode.x", "yolo"}, autonomy},
+		{[]string{"--yolo_-"}, unsafe + "--yolo-"},
+		{[]string{"--model.x=gemini"}, ""},
+		{[]string{"--no-policy"}, unsafe + "--no-policy"},
+		{[]string{"--skip-trust"}, unsafe + "--skip-trust"},
+		{[]string{"--skipTrust=true"}, unsafe + "--skipTrust=true"},
+		// yargs gives a -- after -r or -w, which take a value with no nargs,
+		// to that option and reads on. After --resume, -- ends the options.
+		{[]string{"-r", "--", "-y"}, unsafe + "-y"},
+		{[]string{"-dw", "--", "--yolo"}, unsafe + "--yolo"},
+		{[]string{"-w", "--", "x", "--approval-mode", "yolo"}, autonomy},
+		{[]string{"-r", "x", "--", "-y"}, ""},
+		{[]string{"-r", "--", "--", "-y"}, ""},
+		{[]string{"--resume", "--", "--yolo"}, ""},
 		{[]string{"--YOLO"}, unsafe + "--YOLO"},
 		{[]string{"--allowedTools=x"}, unsafe + "--allowedTools=x"},
 		{[]string{"--include-directories", "/"}, unsafe + "--include-directories"},

@@ -198,9 +198,19 @@ The fixes are below.
   existing one with a group or other permission bit to `0700`. It refuses one
   that the user does not own, one with an extended ACL, or a symlink, and never
   changes a symlink target (#945).
-- The Gemini policy now reads each letter of a short option group as
-  yargs-parser 21 does, also after an option that takes a value. So `-my` and
-  `-pyes` no longer turn on `--yolo` (`internal/providerpolicy/providerpolicy.go`).
+- The Gemini policy now reads arguments as yargs-parser 21 does
+  (`internal/providerpolicy/providerpolicy.go`). It reads each letter of a short
+  option group, also after a value option, so `-my` and `-pyes` no longer turn
+  on `--yolo`. It reads `--y` as `-y`, `--yolo.x` as `--yolo`, and `--yolo_-`
+  as `--yolo`. A `--` right after `-r` or `-w` no longer ends the check,
+  because yargs takes it as that option's value.
+- The Gemini policy now refuses `--skip-trust`, as Claude refuses
+  `--trust-workspace` (`internal/providerpolicy/providerpolicy.go`,
+  `adapters/gemini/adapter.toml`). Workcell already trusts
+  `/workspace`, and the option would trust any other folder for the session.
+  The policy also refuses `--no-policy` and the other negated unsafe list
+  options, which yargs reads as the path `false`
+  (`internal/providerpolicy/providerpolicy.go`).
 
 ### Added
 
