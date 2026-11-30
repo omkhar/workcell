@@ -40,6 +40,13 @@ func TestHandlerUsageErrorExitsWithItsCode(t *testing.T) {
 	}
 }
 
+func TestEnvInventoryUsageErrorExitsWithItsCode(t *testing.T) {
+	code, stderr := runCitools(t, "env-inventory", "compare", t.TempDir())
+	if code != 2 || !strings.Contains(stderr, "usage:") {
+		t.Fatalf("env-inventory compare without a bundle directory: exit %d, stderr %q; want 2 and usage text", code, stderr)
+	}
+}
+
 func TestNoArgsExitsWithUsageCode(t *testing.T) {
 	assertCitoolsUsageExit(t)
 }
