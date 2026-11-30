@@ -15,9 +15,8 @@ The GitHub Releases page contains old details that are not in this file.
 - `dependabot-follow-up.yml` uploads that table's patch for each Dependabot
   workflow bump with a read-only token, for the daily Dependabot check to push
   (`.github/workflows/dependabot-follow-up.yml`).
-- `bot-merge.yml` merges an upstream-refresh or Dependabot PR that passes its
-  guard and every check, with no human review
-  (`internal/metadatautil/bot_merge_test.go`).
+- `bot-merge.yml` merges a bot PR that passes its guard and every check, with
+  no human review (`internal/metadatautil/bot_merge_test.go`).
 - `--target apple-container` selects the preview-only
   `local_vm/apple-container/per-session-vm` target. On Apple Silicon macOS 27
   or later, `--dry-run` prints a reviewed plan and `--doctor` prints

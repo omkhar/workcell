@@ -249,13 +249,14 @@ func TestUpstreamRefreshSplitDryRun(t *testing.T) {
 			gh, auditText := string(logData), string(auditData)
 			for _, want := range []string{
 				"--head codex/upstream-refresh-provider-42 --title Refresh pinned upstreams (provider)",
+				"pr merge --repo o/r --auto --merge --match-head-commit",
 			} {
 				if !strings.Contains(gh, want) {
 					t.Fatalf("gh calls = %q, want %q", gh, want)
 				}
 			}
-			if strings.Contains(gh, "pr merge") || strings.Contains(gh, "--add-label") {
-				t.Fatalf("gh calls = %q, want no auto-merge and no label on PRs that passed", gh)
+			if strings.Count(gh, "pr merge") != 1 {
+				t.Fatalf("gh calls = %q, want auto-merge for the provider PR only", gh)
 			}
 			bodies, _ := os.ReadFile(ghLog + ".bodies")
 			if strings.Count(string(bodies), "scope guard: passed\n") != 1 || strings.Contains(string(bodies), "scope guard: not-run") {
@@ -273,10 +274,11 @@ func TestUpstreamRefreshSplitDryRun(t *testing.T) {
 					}
 				}
 			} else {
-				// The guard passed, so the App publishes the toolchain PR for
-				// bot merge: no label, no auto-merge, with its pin lines listed.
+				// The guard passed, so the App publishes the toolchain PR for a
+				// person: labeled, no auto-merge, with its pin lines listed.
 				for _, want := range []string{
 					"--head codex/upstream-refresh-toolchain-42 --title Refresh pinned upstreams (toolchain)",
+					"--add-label needs-human-review",
 				} {
 					if !strings.Contains(gh, want) {
 						t.Fatalf("gh calls = %q, want %q", gh, want)
@@ -295,7 +297,7 @@ func TestUpstreamRefreshSplitDryRun(t *testing.T) {
 				if strings.Contains(auditText, "--candidate toolchain") {
 					t.Fatalf("audit = %q, must not ask a person to publish the toolchain PR from a host", auditText)
 				}
-				if want := "left for bot merge (toolchain scope guard and re-derivation passed on this tree)"; !strings.Contains(auditText, want) {
+				if want := "labeled needs-human-review, no auto-merge (toolchain scope guard passed on this tree)"; !strings.Contains(auditText, want) {
 					t.Fatalf("audit = %q, want %q", auditText, want)
 				}
 			}

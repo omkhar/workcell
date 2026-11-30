@@ -5,6 +5,7 @@ package metadatautil
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,12 +28,14 @@ import (
 // Bot merge merges bot PRs that pass every check below. See
 // docs/github-workflows.md.
 const (
-	botMergeActionsAppID = 15368     // GitHub Actions: its checks are read as workflow jobs.
-	botMergeJobApp       = -1        // a job of a workflow run from main, not a check run
-	botMergeDependabotID = 49699333  // dependabot[bot]
-	botMergeRefreshBotID = 336560412 // workcell-upstream-refresh[bot]
-	botMergeWebFlowID    = 19864447  // web-flow, which commits what GitHub signs
-	botMergeHoldLabel    = "needs-human-review"
+	botMergeActionsAppID  = 15368     // GitHub Actions: its checks are read as workflow jobs.
+	botMergeJobApp        = -1        // a job of a workflow run from main, not a check run
+	botMergeDependabotID  = 49699333  // dependabot[bot]
+	botMergeRefreshBotID  = 336560412 // workcell-upstream-refresh[bot]
+	botMergeWebFlowID     = 19864447  // web-flow, which commits what GitHub signs
+	botMergeRefreshAppID  = 5150266   // upstream_refresh_app_id in policy/github-hosted-controls.toml
+	botMergeDependabotApp = 29110     // the Dependabot app
+	botMergeHoldLabel     = "needs-human-review"
 )
 
 var (
@@ -40,13 +43,14 @@ var (
 	botMergeRefreshRE    = regexp.MustCompile(`^codex/upstream-refresh-(provider|toolchain)-[0-9]+$`)
 	botMergeDependabotRE = regexp.MustCompile(`^dependabot/[a-z_]+(/[A-Za-z0-9_.-]+)+$`)
 	botMergeWorkflowRE   = regexp.MustCompile(`^\.github/workflows/[^/]+\.ya?ml$`)
-	botMergeImageRE      = regexp.MustCompile(`^ARG ([A-Z0-9_]+_IMAGE=[a-z0-9./_-]+):[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}$`)
-	botMergeReleaseRE    = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+	botMergeImageRE      = regexp.MustCompile(`^ARG ([A-Z0-9_]+_IMAGE=[a-z0-9./_-]+):([A-Za-z0-9_.-]+)@sha256:[0-9a-f]{64}$`)
+	botMergeReleaseRE    = regexp.MustCompile(`^(?:v([0-9]+\.[0-9]+\.[0-9]+)|([0-9]+(?:\.[0-9]+)*)((?:-[a-z]+)*))$`)
 
 	// botMergeDependabotRules gives each file a Dependabot PR may edit the shape
 	// of its changed lines. Group 1 pairs them: a bump removes each name it
-	// adds. Group 2 is a release version that must go up. Go checks each go.sum
-	// line when it downloads a module, and a module enters only through go.mod.
+	// adds. Group 2 is a release version or image tag that must go up. A go.mod
+	// line changes only in a require. Go checks each go.sum line when it
+	// downloads a module, and a module enters only through go.mod.
 	// npm files are held, because a lockfile is not a line format.
 	botMergeDependabotRules = map[string]*regexp.Regexp{
 		"go.mod":                       regexp.MustCompile(`^(?:require |\t)([A-Za-z0-9_.~/-]+) (v[0-9A-Za-z.+-]+)(?: // indirect)?$`),
@@ -133,13 +137,14 @@ type (
 	}
 	botMergeLabel struct{ Name string }
 	botMergePR    struct {
-		Number int
-		NodeID string `json:"node_id"`
-		State  string
-		Draft  bool
-		User   botMergeUser
-		Labels []botMergeLabel
-		Head   struct {
+		Number  int
+		NodeID  string `json:"node_id"`
+		State   string
+		Draft   bool
+		User    botMergeUser
+		Labels  []botMergeLabel
+		Created time.Time `json:"created_at"`
+		Head    struct {
 			Ref, SHA string
 			Repo     *struct {
 				ID       int64
@@ -162,10 +167,26 @@ type (
 			}
 		}
 	}
+	// botMergeRun is a check run, a workflow run, or a job.
 	botMergeRun struct {
-		ID                       int64
-		Name, Status, Conclusion string
-		App                      *struct{ ID int64 }
+		ID                                    int64
+		Name, Status, Conclusion, Path, Event string
+		App                                   *struct{ ID int64 }
+		Branch                                string              `json:"head_branch"`
+		SHA                                   string              `json:"head_sha"`
+		Repo                                  *struct{ ID int64 } `json:"head_repository"`
+		PullRequests                          []botMergePR        `json:"pull_requests"`
+	}
+	botMergeList struct {
+		TotalCount   int           `json:"total_count"`
+		CheckRuns    []botMergeRun `json:"check_runs"`
+		Statuses     []struct{ Context, State string }
+		WorkflowRuns []botMergeRun `json:"workflow_runs"`
+		Jobs         []botMergeRun
+	}
+	botMergeActor struct {
+		ID   int64  `json:"actor_id"`
+		Type string `json:"actor_type"`
 	}
 )
 
@@ -281,6 +302,9 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	if hold != "" {
 		return "held: " + hold, nil
 	}
+	if hold, err := b.protected(ctx, pr, kind); hold != "" || err != nil {
+		return "held: " + hold, err
+	}
 	head, path := pr.Head.SHA, fmt.Sprintf("/repos/%s/pulls/%d", b.Repo, pr.Number)
 	if _, err := b.git("cat-file", "-e", head+"^{commit}"); err != nil {
 		return "waiting: this checkout does not hold the head yet", nil
@@ -301,6 +325,14 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	pending, failed, err := b.checks(ctx, pr)
 	if err != nil {
 		return "", err
+	}
+	// A run reads the workflows of the base it ran for, but GitHub lists the
+	// PRs of a run as they are now. So a PR whose base ever changed holds.
+	var events []struct{ Event string }
+	if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/events?per_page=100", b.Repo, pr.Number), nil, &events); err != nil {
+		return "", err
+	} else if len(events) == 100 || slices.ContainsFunc(events, func(e struct{ Event string }) bool { return e.Event == "base_ref_changed" }) {
+		return "held: the base of the PR changed, or its event list is longer than one page", nil
 	}
 	if behind, err := b.git("rev-list", "--count", "--end-of-options", head+".."+main); err != nil || behind != "0" {
 		if err != nil || pending != "" {
@@ -328,6 +360,42 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	return botMergeOutcome(b.Write.do(ctx, http.MethodPut, path+"/merge", map[string]string{"sha": head, "merge_method": "merge"}, nil), "the merge", "merged "+head)
 }
 
+// protected holds a head branch that a writer can push to, since GitHub signs
+// a commit a writer makes through the API as web-flow too. An active ruleset
+// must limit creation and update there to admins and the bot apps.
+func (b BotMerge) protected(ctx context.Context, pr botMergePR, kind string) (string, error) {
+	var rules []struct {
+		Type      string
+		RulesetID int64 `json:"ruleset_id"`
+	}
+	if err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+"/rules/branches/"+pr.Head.Ref+"?per_page=100", nil, &rules); err != nil {
+		return "", err
+	}
+	allowed := []botMergeActor{{5, "RepositoryRole"}, {botMergeRefreshAppID, "Integration"}}
+	if kind == "dependabot" {
+		allowed = append(allowed, botMergeActor{botMergeDependabotApp, "Integration"})
+	}
+	guarded := map[string]bool{}
+	for _, rule := range rules {
+		if rule.Type != "creation" && rule.Type != "update" || guarded[rule.Type] {
+			continue
+		}
+		var set struct {
+			Enforcement  string
+			UpdatedAt    time.Time       `json:"updated_at"`
+			BypassActors []botMergeActor `json:"bypass_actors"`
+		}
+		if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/rulesets/%d", b.Repo, rule.RulesetID), nil, &set); err != nil {
+			return "", err
+		}
+		guarded[rule.Type] = set.Enforcement == "active" && set.UpdatedAt.Before(pr.Created) && !slices.ContainsFunc(set.BypassActors, func(a botMergeActor) bool { return !slices.Contains(allowed, a) })
+	}
+	if !guarded["creation"] || !guarded["update"] {
+		return "no active ruleset older than the PR limits pushes to the head branch to admins and the bot apps", nil
+	}
+	return "", nil
+}
+
 // commits needs a valid signature on each commit. A commit with one parent
 // must come from an allowed author through GitHub, which signs it as web-flow;
 // a writer's own key cannot. A merge must bring in main, as git merges it.
@@ -348,6 +416,8 @@ func (b BotMerge) commits(ctx context.Context, pr botMergePR, authors []int64, m
 			if _, onMain := b.git("merge-base", "--is-ancestor", "--end-of-options", c.Parents[1].SHA, main); err != nil || onMain != nil || merged != tree {
 				return "merge " + c.SHA + " is not a clean merge of main", nil
 			}
+		case authors[0] == botMergeDependabotID && c.Author != nil && c.Author.ID == botMergeRefreshBotID:
+			return "commit " + c.SHA + " is the inputs table of the App: an action bump, which needs a person", nil
 		case len(c.Parents) != 1 || c.Author == nil || !slices.Contains(authors, c.Author.ID) || c.Committer == nil || c.Committer.ID != botMergeWebFlowID:
 			return "commit " + c.SHA + " is not a bot commit that GitHub made", nil
 		}
@@ -393,26 +463,30 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 		} else if !ok || len(meta) != 5 || meta[0] != "100644" || meta[1] != "100644" || meta[4] != "M" {
 			return path + " is out of the Dependabot scope (an edit in place of a listed file)", nil
 		}
-		diff, err := b.run("diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--end-of-options", base, head, "--", path)
+		diff, err := b.run("diff", "-U1000000", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-renames", "--end-of-options", base, head, "--", path)
 		if err != nil {
 			return "", err
 		}
-		// Every + or - line after the first hunk header is content.
-		hunks, keys, versions := false, map[string]int{}, map[string][2]string{}
+		// Every line after the first hunk header is content. Only an unchanged
+		// line opens or closes a go.mod block, since a changed one never matches.
+		hunks, block, keys, versions := false, "", map[string]int{}, map[string][2]string{}
 		for _, line := range strings.Split(string(diff), "\n") {
 			hunks = hunks || strings.HasPrefix(line, "@@ ")
-			if !hunks || line == "" || line[0] != '+' && line[0] != '-' {
+			if !hunks || line == "" || !strings.ContainsAny(line[:1], "+- ") {
+				continue
+			} else if line[0] == ' ' {
+				if line == " )" || strings.HasSuffix(line, " (") {
+					block = strings.TrimSuffix(strings.TrimSuffix(line[1:], ")"), " (")
+				}
 				continue
 			}
 			match, side := rule.FindStringSubmatch(line[1:]), strings.Index("-+", line[:1])
-			if match == nil {
+			prefix := map[string]string{"": "require ", "require": "\t"}[block]
+			if match == nil || path == "go.mod" && (prefix == "" || !strings.HasPrefix(line[1:], prefix)) {
 				return fmt.Sprintf("%s: the line %q is out of the Dependabot scope", path, line), nil
-			} else if len(match) > 1 {
-				keys[match[1]] += 2*side - 1
-			}
-			if len(match) > 2 {
+			} else if len(match) > 2 {
 				v := versions[match[1]]
-				v[side] = match[2]
+				v[side], keys[match[1]] = match[2], keys[match[1]]+2*side-1
 				versions[match[1]] = v
 			}
 		}
@@ -427,10 +501,16 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 	return "", nil
 }
 
-// botMergeUpgrade reports whether to is a newer release than from.
+// botMergeUpgrade reports whether to is a newer Go release than from, or a
+// newer image tag with the same suffix. An image tag may also stay, when only
+// its digest moves.
 func botMergeUpgrade(from, to string) bool {
-	order, ok := compareToolchainVersions(to, from)
-	return ok && order > 0 && botMergeReleaseRE.MatchString(from) && botMergeReleaseRE.MatchString(to)
+	f, t := botMergeReleaseRE.FindStringSubmatch(from), botMergeReleaseRE.FindStringSubmatch(to)
+	if f == nil || t == nil || f[3] != t[3] {
+		return false
+	}
+	order, ok := compareToolchainVersions(t[1]+t[2], f[1]+f[2])
+	return ok && (order > 0 || order == 0 && f[1] == "")
 }
 
 // reviews holds a request for changes or an open thread, since the App
@@ -467,27 +547,11 @@ func (b BotMerge) reviews(ctx context.Context, pr botMergePR) (string, error) {
 
 // checks returns the first check that runs and the first that failed on the
 // head of pr. Any workflow can post a check run of GitHub Actions, so those
-// count only as jobs of a workflow run of main on this branch. A cancelled run
-// is skipped: a later run replaces it, and a cancel alone passes no check.
+// count only as jobs of a run of a workflow of main for this PR into main. The
+// run then reads its workflow from main, since the scope holds a change to
+// .github/workflows/. A cancelled run waits unless a later run replaces it.
 func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed string, err error) {
-	var runs struct {
-		TotalCount int           `json:"total_count"`
-		CheckRuns  []botMergeRun `json:"check_runs"`
-	}
-	var combined struct {
-		TotalCount int `json:"total_count"`
-		Statuses   []struct{ Context, State string }
-	}
-	var workflows struct {
-		TotalCount   int `json:"total_count"`
-		WorkflowRuns []struct {
-			ID                      int64
-			Path, Event, Conclusion string
-			Branch                  string              `json:"head_branch"`
-			SHA                     string              `json:"head_sha"`
-			Repo                    *struct{ ID int64 } `json:"head_repository"`
-		} `json:"workflow_runs"`
-	}
+	var runs, combined, workflows botMergeList
 	sha := pr.Head.SHA
 	for path, out := range map[string]any{"/commits/" + sha + "/check-runs?filter=all&per_page=100": &runs, "/commits/" + sha + "/status?per_page=100": &combined, "/actions/runs?per_page=100&head_sha=" + sha: &workflows} {
 		if err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+path, nil, out); err != nil {
@@ -500,23 +564,26 @@ func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed st
 	all := slices.DeleteFunc(runs.CheckRuns, func(run botMergeRun) bool { return run.App != nil && run.App.ID == botMergeActionsAppID })
 	// A commit status counts as a run of no app, so it is never a required check.
 	for _, status := range combined.Statuses {
-		run := botMergeRun{Name: "status " + status.Context, Status: "completed", Conclusion: status.State}
-		if status.State == "pending" {
-			run.Status = "queued"
-		}
-		all = append(all, run)
+		state := map[bool]string{true: "queued", false: "completed"}[status.State == "pending"]
+		all = append(all, botMergeRun{Name: "status " + status.Context, Status: state, Conclusion: status.State})
 	}
+	slices.SortFunc(workflows.WorkflowRuns, func(x, y botMergeRun) int { return cmp.Compare(y.ID, x.ID) })
+	seen := map[string]bool{}
 	for _, run := range workflows.WorkflowRuns {
 		_, onMain := b.git("cat-file", "-e", "--end-of-options", "HEAD:"+run.Path)
-		if run.SHA != sha || run.Branch != pr.Head.Ref || run.Repo == nil || run.Repo.ID != pr.Base.Repo.ID || run.Conclusion == "cancelled" ||
-			!slices.Contains([]string{"pull_request", "pull_request_target", "push"}, run.Event) || !botMergeWorkflowRE.MatchString(run.Path) || onMain != nil {
+		if run.SHA != sha || run.Branch != pr.Head.Ref || run.Repo == nil || run.Repo.ID != pr.Base.Repo.ID || len(run.PullRequests) != 1 ||
+			run.PullRequests[0].Number != pr.Number || run.PullRequests[0].Base != pr.Base ||
+			!slices.Contains([]string{"pull_request", "pull_request_target"}, run.Event) || !botMergeWorkflowRE.MatchString(run.Path) || onMain != nil {
+			continue
+		}
+		if run.Conclusion == "cancelled" && !seen[run.Path+" "+run.Event] {
+			all = append(all, botMergeRun{Name: run.Path + " (cancelled)", Status: run.Conclusion})
+		}
+		if seen[run.Path+" "+run.Event] = true; run.Conclusion == "cancelled" {
 			continue
 		}
 		// The jobs of the latest attempt: a rerun replaces a failed attempt.
-		var jobs struct {
-			TotalCount int `json:"total_count"`
-			Jobs       []botMergeRun
-		}
+		var jobs botMergeList
 		if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/actions/runs/%d/jobs?per_page=100", b.Repo, run.ID), nil, &jobs); err != nil {
 			return "", "", err
 		} else if jobs.TotalCount != len(jobs.Jobs) {

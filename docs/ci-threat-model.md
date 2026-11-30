@@ -101,12 +101,11 @@ The refresh job has no content-write or release-publication scope.
 
 The upstream-refresh publish job uses the `upstream-refresh` environment.
 It mints a GitHub App token with `contents: write` and `pull-requests: write`.
-It uses that token to create a signed branch commit and a bump PR for each candidate.
-It labels a PR whose scope guard did not pass `needs-human-review`.
-
-The bot-merge job uses the same App to update a branch or merge a PR.
-It reads the bot branches only as data, and merges only the head it checked (see `docs/github-workflows.md`).
+It uses that token to create a signed branch commit and a bump PR for each candidate. If the scope guard passes on the provider candidate, it enables auto-merge and checks that commit at arming time.
+A later writer push is an accepted risk (see `docs/github-workflows.md`).
 The App has no Workflows permission, so the job does not publish a candidate that changes `.github/workflows/`.
+
+The bot-merge job uses the same App to update a branch or merge a PR, and merges only the head it checked (see `docs/github-workflows.md`).
 
 The Claude mention job uses the `claude-mention` environment.
 Its gate accepts only events that the repository owner writes, by numeric account ID.

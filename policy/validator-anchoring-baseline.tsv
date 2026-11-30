@@ -24,7 +24,7 @@ internal/metadatautil	ApplyProviderBumpPlan	24b3ab93,5305b6f7,6d79321a,6ebdc620,
 internal/metadatautil	ApplyUncertifiedProviderBumpPlan	5310c911,86d248eb,bc579a07	the patterns rewrite one dependency of the reviewed package.json
 internal/metadatautil	BotMerge.checks	d3f7b5ba	the regexp checks the shape of a workflow path from the GitHub API; a miss skips that run
 internal/metadatautil	BotMerge.commits	ae63d7a0	the regexp checks the shape of a commit name from the GitHub API
-internal/metadatautil	BotMerge.dependabotScope	1d98b743,3cfbe97c,bcf6a51a,e71cac31	the bot-merge Dependabot scope: each changed line of a closed file list must match a whole-line pattern for its file, and a matched module or image must pair and go up, or the PR is held
+internal/metadatautil	BotMerge.dependabotScope	10c01fa8,1d98b743,3cfbe97c,621cad0b,bcf6a51a,bf2f4d77,e71cac31	the bot-merge Dependabot scope: each changed line of a closed file list must match a whole-line pattern for its file, sit in a go.mod require that unchanged lines open, and pair and go up, or the PR is held
 internal/metadatautil	BotMerge.identify	36a7f68d,437dfbd0,764d9ce0,d173a362	the regexps check a branch name and a commit name from the GitHub API against whole-name patterns; a miss holds the PR
 internal/metadatautil	BotMerge.run	bc968ab2	the prefix drops GIT_ variables from the child environment; it reads variable names, not content
 internal/metadatautil	NewBotMergeFromEnv	2dbf1d85	the regexp checks the owner/name shape of GITHUB_REPOSITORY
@@ -32,7 +32,7 @@ internal/metadatautil	TestBotMergeMerge	82f573d0	a test assertion on the refusal
 internal/metadatautil	TestBotMergeScope	78a1846a,cd34e489	the test checks the hold text that the code under test produces for a mode change and a toolchain bump of fixture copies
 internal/metadatautil	bmHub.serve	6d177d13	a fake GitHub API in a test routes requests by the path and body that the code under test sends
 internal/metadatautil	bmNode	00f5ff7d,e5de9c3b	a test helper counts the objects of a GraphQL answer that the test itself writes
-internal/metadatautil	botMergeUpgrade	2bff0c6b,43daf7ad	the regexp checks that a module version a Dependabot rule matched is a release vX.Y.Z; a miss holds the PR
+internal/metadatautil	botMergeUpgrade	a39fb29c,e035baaf	the regexp checks that a version a Dependabot rule matched is a release vX.Y.Z or a numeric image tag with a suffix; a miss holds the PR
 internal/metadatautil	CheckHardenedIO	61762c72,79a072eb	the prefix checks a repository path, not file content
 internal/metadatautil	CheckProviderBumpPolicy	1f13431f,af3fe681,c21ac8c0,d846cb62	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	CheckRetentionPolicy	d283c5af	the prefix checks a decoded workflow step uses: value
@@ -588,10 +588,10 @@ internal/testkit	TestUpstreamRefreshOverlapStep	30ee2c4a,ef7903e0	unreviewed deb
 internal/testkit	TestUpstreamRefreshPublishBodyIgnoresArtifactText	4df42406,7f89ddc5	a test assertion on the rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshPublishFailedRederiveHoldsOnlyToolchain	465cf9af,817bb320,efaec9b3	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshPublishLocalChecks	4fbe5eab,bdc0220f,bdc0220f,fd7decae	unreviewed debt in a test: review the subject, then port or justify
-internal/testkit	TestUpstreamRefreshPublishToolchainCandidate	00c15fc2,0cb3d25a,49345d18,8e84b10b,95bce94b,9e46d87a,aa33a174,aa33a174	a test assertion on the refusal text or rendered output that the test itself produces
+internal/testkit	TestUpstreamRefreshPublishToolchainCandidate	00c15fc2,0cb3d25a,8e84b10b,95bce94b,9e46d87a,aa33a174,aa33a174	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshRederive	28e8b686,84192fd0,cfac3310	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshScopeGuard	5d2dcbca	unreviewed debt in a test: review the subject, then port or justify
-internal/testkit	TestUpstreamRefreshSplitDryRun	10eec93a,3ff6c3d6,4561edc6,5f4bee45,70d8c1a9,809ad8df,84d882d1,84d882d1,b12cdf05,b8f34d1a,b8f34d1a,c6f5afd3,f1d02810,fbdcbbb8	unreviewed debt in a test: review the subject, then port or justify
+internal/testkit	TestUpstreamRefreshSplitDryRun	09b8f877,10eec93a,4561edc6,5f4bee45,70d8c1a9,809ad8df,84d882d1,84d882d1,b12cdf05,b8f34d1a,b8f34d1a,f1d02810,fbdcbbb8	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestUpstreamRefreshToolchainScopeGuardScript	d48af49d,d6ea62d5,edd8763b	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestValidateRepoExecutesPublicContractHistoryGate	4e0b3a69	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestValidateRepoRejectsStaleMarkdownlintInstall	bef5cf72,e6974c0f	unreviewed debt in a test: review the subject, then port or justify

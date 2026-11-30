@@ -264,11 +264,9 @@ argument again. Do not start another review round to settle them.
 - Exception: upstream-refresh bump PRs. The upstream-refresh workflow may
   publish these PRs from CI through the upstream-refresh GitHub App, with
   commits signed by GitHub (web-flow) instead of the maintainer key. The
-  bot-merge workflow merges a refresh or Dependabot PR with no human review
-  when its scope guard and every required check pass, no review asks for
-  changes, and no thread is open. A PR labeled `needs-human-review`, or one
-  that changes `.github/workflows/`, needs human review. All other PRs keep
-  the host-side publication and maintainer signing rules.
+  bot-merge workflow may merge such a PR, or a Dependabot PR, with no human
+  review when every check in `docs/github-workflows.md` passes. All other PRs
+  keep the host-side publication and maintainer signing rules.
 - Actionable comments must be addressed or explicitly dispositioned before
   merge.
 - Re-check comments and review threads after CI turns green and immediately

@@ -140,6 +140,7 @@ docs/getting-started.md	unwired-script	scripts/uninstall.sh	the install lanes ru
 docs/getting-started.md	unwired-script	scripts/uninstall.sh	the install lanes run the bundled copy under ${bundle_dir}, not this checkout path
 docs/github-workflows.md	unanchored-claim	A lockfile change to any other package, for example a new transitive dependency, fails the guard.	claim predates the rule; cite the enforcing path or drop the claim
 docs/github-workflows.md	unanchored-claim	A new publisher requires a reviewed policy change.	claim predates the rule; cite the enforcing path or drop the claim
+docs/github-workflows.md	unanchored-claim	If the guard fails, `publish` adds the `needs-human-review` label and does not enable auto-merge.	conditional or instruction to the reader, not an enforcement claim
 docs/github-workflows.md	unanchored-claim	It rejects split indexes, shallow graphs, unsafe ancestry, mutable ignore files, and present gitlinks.	claim predates the rule; cite the enforcing path or drop the claim
 docs/github-workflows.md	unanchored-claim	It requires both platform jobs on `main`, an approved heavy PR, or manual dispatch.	claim predates the rule; cite the enforcing path or drop the claim
 docs/github-workflows.md	unanchored-claim	It requires the binding job to match those four byte for byte before it copies the nine subjects.	claim predates the rule; cite the enforcing path or drop the claim

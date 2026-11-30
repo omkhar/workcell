@@ -210,8 +210,8 @@ The workflow makes two candidates. Each candidate starts from the same `main` co
 
 | Candidate | Updater | Contents | Result |
 | --- | --- | --- | --- |
-| `provider` | `update-provider-pins.sh --apply` | Provider pins only | Scope guard, then [bot merge](#bot-merge) |
-| `toolchain` | `update-upstream-pins.sh --apply --toolchain-only` | All other pins | Toolchain scope guard and re-derivation, then [bot merge](#bot-merge) |
+| `provider` | `update-provider-pins.sh --apply` | Provider pins only | Scope guard, then auto-merge after approval |
+| `toolchain` | `update-upstream-pins.sh --apply --toolchain-only` | All other pins | Toolchain scope guard and re-derivation, then human review |
 
 The `provider` candidate contains only these changes:
 
@@ -230,7 +230,7 @@ Both candidates can change `runtime/container/Dockerfile`, but they do not chang
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |
 | `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read` | Builds the candidates and updates the tracking issue. |
-| `scope-guard` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-scope-guard.sh` on the `provider` patch, and with `--toolchain` on the `toolchain` patch, each as a non-blocking step: its result decides whether the PR waits for a person, and its failure does not fail the job. |
+| `scope-guard` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-scope-guard.sh` on the `provider` patch, and with `--toolchain` on the `toolchain` patch, each as a non-blocking step: its result decides whether the PR may auto-merge, and its failure does not fail the job. |
 | `rederive` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-rederive.sh` on the `toolchain` candidate as a non-blocking step: its failure holds the toolchain candidate and does not fail the job. |
 | `publish` | `upstream-refresh` | GitHub App token | Opens the PRs with `scripts/ci/upstream-refresh-publish.sh`. |
 | `report` | none | none | Fails the run when a kind failed. |
@@ -356,12 +356,13 @@ The provider scope guard allows only these changes:
 
 A lockfile change to any other package, for example a new transitive dependency, fails the guard.
 
-If the guard passes, `publish` leaves the PR for [bot merge](#bot-merge), which runs the guard again, and arms no auto-merge.
+If the guard passes, `publish` runs `gh pr merge --auto --merge --match-head-commit` on the signed `provider` commit.
 Every provider waits for `cooloff_hours = 48` in [`policy/provider-bumps.toml`](../policy/provider-bumps.toml) before a bump is eligible.
+The required checks and a person's approval still gate the merge.
 
 The `refresh` job creates the `needs-human-review` label, because the App token cannot create labels.
-If the guard fails, `publish` adds the `needs-human-review` label (`scripts/ci/upstream-refresh-publish.sh`), and bot merge does not merge the PR.
-`publish` opens a `toolchain` PR only when its guard and its re-derivation passed, so the PR has no label.
+If the guard fails, `publish` adds the `needs-human-review` label and does not enable auto-merge.
+A `toolchain` PR always gets the `needs-human-review` label, and `publish` never enables auto-merge on it.
 Its PR body and the audit comment list each pin line it changes, the old line and then the new line.
 
 The toolchain scope guard applies the patch to the base commit in a private index.
@@ -399,13 +400,17 @@ So a change of the digest alone, and any other value, publishes only when the re
 `publish` posts an audit comment on the tracking issue.
 The comment lists each PR, its commit, the merge decision, the cool-off policy, and the bumped versions.
 
-### Accepted risk: writer push before bot merge
+### Accepted risk: writer push after auto-merge
 
-`branch-writers` excludes `codex/upstream-refresh-*`, so a repository writer can push to a bump branch.
-A writer can sign a commit with their own key and name the bot as its author.
-Bot merge holds such a commit, because GitHub signed none of it as `web-flow` (see [Bot merge](#bot-merge)).
-A writer branch can also run a workflow that posts a check run under GitHub Actions.
-Step 3 of [Bot merge administrator steps](#bot-merge-administrator-steps) closes both.
+A repository writer can push to the bump branch after `publish` arms auto-merge.
+A `pull_request` job cannot stop a writer who can rewrite that job.
+The base-trusted fix is `pull_request_target`.
+That fix would widen a repository security contract.
+
+The repository has one writer, so the owner accepted this risk.
+The `--match-head-commit` flag checks the head only when `publish` arms auto-merge.
+The flag does not pin the head after that point.
+Revisit this risk when a second maintainer gets write access.
 
 ### Upstream refresh administrator steps
 
@@ -417,7 +422,7 @@ Step 3 of [Bot merge administrator steps](#bot-merge-administrator-steps) closes
    `WORKCELL_UPSTREAM_REFRESH_APP_CLIENT_ID` and `WORKCELL_UPSTREAM_REFRESH_APP_PRIVATE_KEY`.
 3. Set `upstream_refresh_app_id` under `[branch_review]` in `policy/github-hosted-controls.toml` to the App ID.
 
-Bot merge also needs the ruleset changes in [Bot merge administrator steps](#bot-merge-administrator-steps).
+The App is not on the review bypass list of the `main` ruleset until step 1 of [Bot merge administrator steps](#bot-merge-administrator-steps).
 The hosted-controls audit permits these two secrets and no others in this environment.
 On the review ruleset, the audit allows at most one bypass actor, and only this App.
 
@@ -650,39 +655,36 @@ It writes only with the App token, reads the bot branches only as data, and hold
 It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refresh[bot]` (user 336560412) only when all of these hold:
 
 - The PR is open, ready, based on `main`, from a branch of this repository named for its bot, and not labeled `needs-human-review`.
+- An active ruleset older than the PR keeps all but administrators and the bot apps off that branch; GitHub signs writers' API commits too.
 - Each commit has a `valid` signature. A one-parent commit has the bot as author and `web-flow` (user 19864447) as committer.
   Each merge is the clean `git merge-tree` result of a parent and a commit of `main`.
 - The change from the merge base passes the provider or toolchain scope guard, or the Dependabot rules.
 - No latest review requests changes, and no review thread is open, before the checks and again before the merge.
-- Each required check is a job that passed, and no job failed or still runs.
-  A job counts in the latest attempt of a run of a workflow on `main`, for this head and branch.
-  The run is not cancelled, and its event is `pull_request`, `pull_request_target`, or `push`.
+- Each required check is a job that passed, and no job, other check run, or status failed or still runs.
+  A job counts in the latest attempt of a `pull_request` or `pull_request_target` run of a workflow on `main` for this PR alone.
+  A cancelled run waits, unless a later run of its workflow and event replaces it.
+  The run reads its workflow from `main`, since the scope holds a change to `.github/workflows/`, and a PR whose base ever changed holds.
   Any workflow can post a check run of GitHub Actions (app 15368), so those do not count.
-  No other check run or status may fail or still run.
-
-The App's one-parent commits come only from `publish`, which ran the scope guard, the re-derivation, and the cool-off.
-GitHub signs a commit as `web-flow` only when the bot makes it through GitHub, so a writer's key cannot.
 
 The Dependabot rules allow a changed line of `go.mod`, `go.sum`, or an image `ARG` of the two Dockerfiles.
-A `go.mod` bump only moves a listed module to a newer release `vX.Y.Z`.
-`replace`, `exclude`, `toolchain`, and pseudo-versions wait for a person, as do npm files, since a lockfile is not a line format.
+A `go.mod` line changes only in a `require`, and moves a listed module to a newer release `vX.Y.Z`.
+An image keeps its tag with a new digest, or moves to a newer version with the same tag suffix.
+The App lacks the Workflows permission, so a PR that changes `.github/workflows/`, such as an action bump, waits for a person.
 
 A PR behind `main` gets a branch update, and CI runs again; Dependabot then no longer rebases it.
 Otherwise the job reads the PR again, and merges the head it checked, one PR a run.
 
-The App lacks the Workflows permission, so a PR that changes `.github/workflows/`, such as an action bump, waits for a person.
-
 ### Bot merge administrator steps
 
 The hosted-controls policy and audit limit the `upstream-refresh` environment to `main`, so no other branch gets the App key.
-An administrator makes these ruleset changes, step 3 first; until step 1, GitHub turns down each merge of the App.
+Make step 3 first: bot merge holds refresh PRs until then (`internal/metadatautil/bot_merge.go`), and GitHub refuses App merges until step 1.
+It also holds a PR opened before the last change of its branch ruleset, so a person closes or recreates that PR.
 
 1. On `main-review` (14248109), add this bypass actor:
    `{"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "pull_request"}`.
    The bypass skips the whole pull request rule, so the job checks reviews and threads itself.
-2. Add `refs/heads/dependabot/**` to the `exclude` list of `branch-writers` (26765625).
-   Add the ruleset below with `dependabot/**` in place of the name pattern, and also `Integration` 29110 (Dependabot) with `always`.
-   The App can then update a Dependabot branch.
+2. Add the ruleset below with `dependabot/**` in place of the name pattern, and also `Integration` 29110 (Dependabot) with `always`.
+   Then add `refs/heads/dependabot/**` to the `exclude` list of `branch-writers` (26765625), so the App can update a Dependabot branch.
 3. Add this ruleset, so that only an administrator and the App write a bump branch:
 
    ```json
