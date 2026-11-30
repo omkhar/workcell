@@ -1,6 +1,6 @@
 # Complete Codex subcommand namespace for the PINNED runtime Codex.
 #
-# codex-version: 0.169.0
+# codex-version: 0.172.0
 #
 # The `# codex-version:` stamp above is MACHINE-READABLE and load-bearing:
 # scripts/verify-invariants.sh asserts it EQUALS `ARG CODEX_VERSION` in
@@ -11,7 +11,7 @@
 #
 # The tokens below are the EXACT first-token subcommand names Codex dispatches on,
 # derived from the AUTHORITATIVE clap `enum Subcommand` in the pinned source
-# (openai/codex tag rust-v0.169.0, codex-rs/cli/src/main.rs), NOT `codex --help`: clap
+# (openai/codex tag rust-v0.172.0, codex-rs/cli/src/main.rs), NOT `codex --help`: clap
 # also dispatches on aliases and `#[command(hide = true)]` HIDDEN variants `--help`
 # omits (e/a aliases, app, execpolicy, cloud-tasks, responses-api-proxy,
 # stdio-to-uds, exec-server), which then leaked through as prompt text. A first bare
@@ -28,7 +28,9 @@
 # A reviewed classification may land ahead of the pin: a name that the next
 # release adds is listed here once internal/providerpolicy/codex.go classifies
 # it, so the updater's exact-set check passes for that release and advances the
-# stamp.
+# stamp. A removal lands the same way: Codex 0.171.0 removed the hidden
+# stdio-to-uds bridge, so it is not listed here, and the Codex policy still
+# denies the name for any older pinned binary.
 # One name per line; blank/`#` lines are ignored.
 agents
 tcp-tunnel
@@ -62,7 +64,6 @@ fork
 cloud
 cloud-tasks
 responses-api-proxy
-stdio-to-uds
 exec-server
 features
 help
