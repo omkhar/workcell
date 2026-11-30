@@ -745,7 +745,7 @@ func TestShellFailOpenFindingsWorkGrowsLinearly(t *testing.T) {
 			metadatautil.RequireLinearShellWork(t, "ShellFailOpenFindings()", 1024, func(n int) func() {
 				script := "#!/bin/bash\n" + shape(n)
 				return func() { _, _ = metadatautil.ShellFailOpenFindings(script) }
-			}, "")
+			})
 		})
 	}
 }

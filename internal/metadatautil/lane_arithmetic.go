@@ -557,6 +557,16 @@ func (nesting *laneNesting) function(scopes []int) int {
 	return 0
 }
 
+// laneNestingLimit bounds how deep the reader follows nested groups,
+// subshells, compound commands and function bodies. Each command keeps a copy
+// of the scopes it runs in, so a lane nested n deep would cost memory
+// quadratic in n; past the limit the reader stops and fails closed. The
+// deepest script in this repository nests 6.
+const laneNestingLimit = 64
+
+// deep reports whether the nesting is past laneNestingLimit.
+func (nesting *laneNesting) deep() bool { return len(nesting.scopes) > laneNestingLimit }
+
 // laneNestingClosers maps each closer to the opener it closes.
 var laneNestingClosers = map[string]string{"}": "{", ")": "(", "fi": "if", "done": "do", "esac": "case"}
 

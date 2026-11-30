@@ -92,6 +92,9 @@ func laneGates(body string, errexit, pipefail bool, libraries []laneLibrary, cut
 	on := map[string]bool{"errexit": errexit, "pipefail": pipefail}
 	for at, each := range scanned {
 		scopes, lost, words, _ := cases.read(each, &nesting)
+		if nesting.deep() {
+			return laneGating{norms: make([][]string, len(scanned)), gates: make([]bool, len(scanned)), certain: make([]bool, len(scanned))} // as for a scan it cannot complete
+		}
 		state := laneGateState{held: nesting.at, function: nesting.function(scopes), lost: lost || each.nested, errexit: on["errexit"], pipefail: on["pipefail"]}
 		if each.follows != "|" && each.follows != "|&" {
 			negated = false

@@ -353,6 +353,9 @@ func laneReadable(body string, libraries []laneLibrary, pinned bool, site laneSi
 			args := each.args
 			held := len(nesting.scopes) // the scopes open before the command
 			scopes, lost, run, parsed := cases.read(each, &nesting)
+			if nesting.deep() {
+				return false, fmt.Errorf("lane wiring is unreadable: a %s nests groups, compound commands or function bodies more than %d deep", where, laneNestingLimit)
+			}
 			function := nesting.function(scopes)
 			outside := func(guard laneGuard) bool { return !slices.Contains(scopes, guard.scope) || guard.function != function }
 			guards, lapsed = slices.DeleteFunc(guards, outside), slices.DeleteFunc(lapsed, outside)

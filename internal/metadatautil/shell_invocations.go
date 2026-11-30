@@ -47,6 +47,7 @@ type heredoc struct {
 // run of backslashes with the next, so foo\ followed by EOF reads as fooEOF;
 // held carries the joined part between calls, and the reader starts it empty.
 func (h heredoc) endsAt(line string, held *string) bool {
+	shellScanned.Add(uint64(len(line)))
 	text := strings.TrimSuffix(line, "\n")
 	if !h.quoted && text != line && backslashContinues(text) {
 		// Only the joined line's length up to the delimiter's matters: a
@@ -680,6 +681,7 @@ func quoteOpener(quote byte) string {
 // -1 when the line does not close it. A backslash escapes the next byte inside
 // a double-quoted or an ANSI-C span; a plain single-quoted span has no escapes.
 func quoteCloseIndex(line string, quote byte) int {
+	shellScanned.Add(uint64(len(line)))
 	closer := quote
 	if quote == ansiCQuote {
 		closer = '\''
@@ -885,6 +887,7 @@ func flattenGrouped(script string, grouped bool) string {
 // not read that case where a command starts, so the text after it is not what
 // bash runs.
 func flattenGroupedCases(script string, grouped bool) (string, bool) {
+	shellScanned.Add(uint64(len(script)))
 	unended := false
 	open, closer := "\n", "\n"
 	if grouped {
@@ -1377,7 +1380,7 @@ func ShellInvocations(script, commandName string) []Invocation {
 func shellWords(line string, stack []byte) (
 	words []word, heredocs []heredoc, open byte, rest []byte, continues bool, comment string,
 ) {
-	shellWordsScanned.Add(uint64(len(line)))
+	shellScanned.Add(uint64(len(line)))
 	var text, syntax strings.Builder
 	// emit writes one byte of the word, and _ for it in syntax when it is quoted.
 	emit := func(character byte, literal bool) {

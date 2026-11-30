@@ -5,8 +5,10 @@ package metadatautil
 
 import "sync/atomic"
 
-// shellWordsScanned counts the bytes shellWords has scanned, so a test can
-// measure how much shell text a reader tokenizes, a count that reads the same
-// on every machine, where a clock does not. A reader that reads the same text
-// again and again shows here as a count that grows faster than its input.
-var shellWordsScanned atomic.Uint64
+// shellScanned counts the bytes the shell readers scan: each line shellWords
+// tokenizes, each heredoc body line endsAt reads, each line quoteCloseIndex
+// searches and each text flattenSubstitutions rewrites. A test measures a
+// reader's work with it, a count that reads the same on every machine, where
+// a clock does not; a reader that reads the same text again and again shows
+// here as a count that grows faster than its input.
+var shellScanned atomic.Uint64

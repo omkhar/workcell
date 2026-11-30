@@ -379,7 +379,8 @@ func TestLaneScriptsBoundsPathologicalText(t *testing.T) {
 // closed, with an error that names the construct: deep or unread eval and trap
 // text, a quoted eval, a definition in a trap action, a program variable or a
 // forwarder that may run a builtin, a child shell that reads its own ROOT_DIR,
-// a computed or startup write, and builtins that change what bash runs.
+// a computed or startup write, builtins that change what bash runs, and
+// nesting past laneNestingLimit.
 func TestLaneScriptsFailsClosedOnUnmodeledText(t *testing.T) {
 	t.Parallel()
 	const (
@@ -404,6 +405,10 @@ func TestLaneScriptsFailsClosedOnUnmodeledText(t *testing.T) {
 		want       string // wired, unwired, or an error substring
 	}{
 		{"chained command eval", strings.Repeat("command eval ", 32) + "true\n" + gate, nil, "nests eval, trap or child shell text"},
+		{"groups nested to the nesting limit", strings.Repeat("{\n", 64) + strings.Repeat("}\n", 64) + gate, nil, "wired"},
+		{"groups nested past the nesting limit", strings.Repeat("{\n", 65) + strings.Repeat("}\n", 65) + gate, nil, "nests groups, compound commands or function bodies more than 64 deep"},
+		{"ifs nested past the nesting limit", strings.Repeat("if true; then eval ", 65) + "true\n" + gate, nil, "more than 64 deep"},
+		{"library functions nested past the nesting limit", source + gate, map[string]string{library: strings.Repeat("f() {\n", 65) + strings.Repeat("}\n", 65)}, "a library a lane sources nests groups"},
 		{"eval within a command eval", "command eval command eval 'bash() { :; }'\n" + gate, nil, shadows},
 		{"eval after then", "if true; then eval 'bash() { :; }'; fi\n" + gate, nil, shadows},
 		{"escaped eval", "\\eval 'bash() { :; }'\n" + gate, nil, shadows},
@@ -1457,8 +1462,8 @@ func TestLaneScriptsReadsCaseBranches(t *testing.T) {
 // closed on it. The work is counted, not timed (see RequireLinearShellWork),
 // so the outcome is the same on a fast machine and a slow, loaded one. The
 // sizes sit past the read bound, which a chain of evals reaches in quadratic
-// work (TestEveryShellCommandStaysWithinItsReadBound) and past which the work
-// is linear.
+// work (TestEveryShellCommandStaysWithinItsReadBound), and past
+// laneNestingLimit, past which the reader fails closed.
 func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 	shapes := map[string]func(n int) (lane, library string){
 		"command eval":       func(n int) (string, string) { return strings.Repeat("command eval ", n) + "true\n", "" },
@@ -1504,11 +1509,6 @@ func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 			return "source \"${ROOT_DIR}/scripts/lib/l.sh\"\n", "f() {\n" + locals.String() + guards.String() + strings.Repeat(fmt.Sprintf("  eval \"exec ${v%d}<&-\"\n", n-1), n) + "}\n"
 		},
 	}
-	// The scope stack laneNesting.read copies for each command, and laneInherited
-	// for each event, is as deep as the commands are nested, so a lane that nests
-	// n commands allocates bytes quadratic in n, though it tokenizes and
-	// allocates objects linearly.
-	quadraticBytes := map[string]string{"then eval": "laneNesting.read and laneInherited copy a scope stack as deep as the nesting for each command"}
 	for name, shape := range shapes {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -1516,7 +1516,7 @@ func TestLaneScriptsWorkGrowsLinearly(t *testing.T) {
 				lane, library := shape(n)
 				writeLaneTree(t, root, map[string]string{"scripts/validate-repo.sh": "#!/bin/bash\n" + laneRoot + "\n" + lane, "scripts/lib/l.sh": library, "scripts/ci/job-x.sh": "true\n", ".github/workflows/w.yml": "name: w\n"})
 				return func() { _, _ = metadatautil.LaneScripts(root) }
-			}, quadraticBytes[name])
+			})
 		})
 	}
 }

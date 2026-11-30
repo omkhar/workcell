@@ -15,10 +15,10 @@ func TestHeredocsAsHereStringsJoinsContinuedLinesInLinearWork(t *testing.T) {
 		"a continued opener":   func(n int) string { return "cat <<EOF " + strings.Repeat("a \\\n", n) + "b\nEOF\n" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			RequireLinearShellWork(t, "heredocsAsHereStrings()", 4096, func(n int) func() {
+			RequireLinearShellWork(t, "heredocsAsHereStrings()", 16384, func(n int) func() {
 				script := shape(n)
 				return func() { heredocsAsHereStrings(script) }
-			}, "")
+			})
 		})
 	}
 }
