@@ -133,7 +133,7 @@ type bmHub struct {
 	prs        int               // the length of the PR list
 	later      func(*botMergePR) // edits each read of the one PR
 	commits    []botMergeCommit
-	runs       []botMergeRun // check runs
+	runs, late []botMergeRun // check runs, and on a second read when late is set
 	statuses   []map[string]string
 	workflows  []map[string]any
 	jobs       map[string][]botMergeRun  // by the call that reads them
@@ -142,15 +142,18 @@ type bmHub struct {
 	refuse     bool                      // merge and update-branch
 	rules      []map[string]any          // the rules on the head branch
 	rulesets   map[string]map[string]any // by the call that reads them
-	events     []map[string]string       // of the PR
-	same       []botMergePR              // every PR of the branch
+	pinned     map[string][]int64
+	events     []map[string]string // of the PR
+	same       []botMergePR        // every PR of the branch
 	bodies     map[string]string
+	reads      map[string]int
 }
 
 func (h *bmHub) serve(w http.ResponseWriter, req *http.Request) {
 	body, _ := io.ReadAll(req.Body)
 	call := req.Method + " " + req.URL.Path
 	h.bodies[call] += string(body)
+	h.reads[call]++
 	answer := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 	pr, list := h.pr, []botMergePR{h.pr}
 	if h.later != nil {
@@ -178,7 +181,8 @@ func (h *bmHub) serve(w http.ResponseWriter, req *http.Request) {
 	case "GET " + pull + "/commits":
 		answer(h.commits)
 	case "GET /repos/o/r/commits/" + h.pr.Head.SHA + "/check-runs":
-		answer(map[string]any{"total_count": len(h.runs) + h.hidden["runs"], "check_runs": h.runs})
+		runs := map[bool][]botMergeRun{false: h.runs, true: h.late}[h.late != nil && h.reads[call] > 1]
+		answer(map[string]any{"total_count": len(runs) + h.hidden["runs"], "check_runs": runs})
 	case "GET /repos/o/r/commits/" + h.pr.Head.SHA + "/status":
 		answer(map[string]any{"total_count": len(h.statuses) + h.hidden["statuses"], "statuses": h.statuses})
 	case "GET /repos/o/r/rules/branches/" + h.pr.Head.Ref:
@@ -205,7 +209,7 @@ func (h *bmHub) serve(w http.ResponseWriter, req *http.Request) {
 
 // addRun lists a CI run of the PR head, and its jobs unless they are nil.
 func (h *bmHub) addRun(id int, event, conclusion string, jobs []botMergeRun) {
-	h.workflows = append(h.workflows, map[string]any{"id": id, "path": ".github/workflows/ci.yml", "event": event, "conclusion": conclusion,
+	h.workflows = append(h.workflows, map[string]any{"id": id, "path": ".github/workflows/ci.yml", "event": event, "conclusion": conclusion, "run_number": id,
 		"head_branch": h.pr.Head.Ref, "head_sha": h.pr.Head.SHA, "head_repository": map[string]int{"id": 1}, "pull_requests": []botMergePR{bmPR(bmApp, "", nil)}})
 	if jobs != nil {
 		h.jobs[fmt.Sprintf("GET /repos/o/r/actions/runs/%d/jobs", id)] = jobs
@@ -215,13 +219,14 @@ func (h *bmHub) addRun(id int, event, conclusion string, jobs []botMergeRun) {
 func (h *bmHub) start(root string) (BotMerge, *bytes.Buffer) {
 	server := httptest.NewServer(http.HandlerFunc(h.serve))
 	h.t.Cleanup(server.Close)
-	h.bodies, h.node, h.same = map[string]string{}, bmNode(7, "", ""), []botMergePR{h.pr}
+	h.bodies, h.reads, h.node, h.same = map[string]string{}, map[string]int{}, bmNode(7, "", ""), []botMergePR{h.pr}
+	h.pinned = map[string][]int64{"dependabot-writers": {3}, "upstream-refresh-writers": {3}}
 	h.rules = []map[string]any{{"type": "deletion", "ruleset_id": 5}, {"type": "creation", "ruleset_id": 3}, {"type": "update", "ruleset_id": 3}} // 5 is never read
 	h.rulesets = map[string]map[string]any{bmSet: {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{5, "RepositoryRole"}, {botMergeRefreshAppID, "Integration"}}},
 		"GET /repos/o/r/rulesets/4": {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{1, "Team"}}}}
 	var out bytes.Buffer
 	client := BotMergeClient{server.URL, "token", server.Client()}
-	return BotMerge{Repo: "o/r", Root: root, Required: []string{"Validate repository"}, Read: client, Write: client, Out: &out}, &out
+	return BotMerge{Repo: "o/r", Root: root, Required: []string{"Validate repository"}, Rulesets: h.pinned, Read: client, Write: client, Out: &out}, &out
 }
 
 // bmNode is the GraphQL answer on the reviews and threads of PR number.
@@ -284,18 +289,24 @@ func TestBotMergeMerge(t *testing.T) {
 		"skips a PR of another user":                         {edit: func(h *bmHub) { h.pr.User.ID = 1 }},
 		"holds a commit of another author":                   {edit: func(h *bmHub) { h.commits[0].Author = &botMergeUser{"x", 5} }, want: "is not a bot commit that GitHub made"},
 		"holds an inputs table of the App":                   {edit: func(h *bmHub) { h.commits[0].Author = &bmApp }, want: "an action bump, which needs a person"},
-		"holds a branch guarded on creation only":            {edit: func(h *bmHub) { h.rules = h.rules[:2] }, want: "no active ruleset older than the PR"},
-		"holds a branch guarded on update only":              {edit: func(h *bmHub) { h.rules = h.rules[2:] }, want: "no active ruleset older than the PR"},
+		"holds a branch guarded on creation only":            {edit: func(h *bmHub) { h.rules = h.rules[:2] }, want: "no pinned, active ruleset older than the PR"},
+		"holds a branch guarded on update only":              {edit: func(h *bmHub) { h.rules = h.rules[2:] }, want: "no pinned, active ruleset older than the PR"},
 		"merges past a looser second ruleset":                {edit: func(h *bmHub) { h.rules = append(h.rules, map[string]any{"type": "update", "ruleset_id": 4}) }, want: "merged", call: merge},
+		"holds an unpinned ruleset":                          {edit: func(h *bmHub) { h.pinned["dependabot-writers"] = nil }, want: "no pinned, active ruleset"},
+		"holds a ruleset pinned for refresh branches":        {edit: func(h *bmHub) { h.pinned["dependabot-writers"] = []int64{9} }, want: "no pinned, active ruleset"},
+		"holds an update rule that allows fetch and merge":   {edit: func(h *bmHub) { h.rules[2]["parameters"] = map[string]bool{"update_allows_fetch_and_merge": true} }, want: "no pinned, active ruleset"},
+		"merges an update rule that refuses fetch and merge": {edit: func(h *bmHub) { h.rules[2]["parameters"] = map[string]bool{"update_allows_fetch_and_merge": false} }, want: "merged", call: merge},
+		"merges past a hidden bypass list":                   {edit: func(h *bmHub) { delete(h.rulesets[bmSet], "bypass_actors") }, want: "merged", call: merge},
+		"holds checks that change at the end":                {edit: func(h *bmHub) { h.late = []botMergeRun{bmRun(9, "x", "queued", "", 999)} }, want: "the checks changed during the review"},
 		"holds a PR whose base changed":                      {edit: func(h *bmHub) { h.events = []map[string]string{{"event": "labeled"}, {"event": "base_ref_changed"}} }, want: "or the base changed"},
 		"holds a branch of two PRs":                          {edit: func(h *bmHub) { h.same = append(h.same, h.pr) }, want: "another PR used the branch"},
 		"holds a branch of another PR":                       {edit: func(h *bmHub) { h.same[0].Number = 9 }, want: "another PR used the branch"},
 		"holds a long event list":                            {edit: func(h *bmHub) { h.events = make([]map[string]string, 100) }, want: "or the base changed"},
-		"holds a ruleset newer than the PR":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["updated_at"] = "2034-01-01T00:00:00Z" }, want: "no active ruleset"},
-		"holds a ruleset not enforced":                       {edit: func(h *bmHub) { h.rulesets[bmSet]["enforcement"] = "evaluate" }, want: "no active ruleset older than the PR"},
-		"holds a ruleset a writer bypasses":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{1, "Team"}} }, want: "no active ruleset older than the PR"},
+		"holds a ruleset newer than the PR":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["updated_at"] = "2034-01-01T00:00:00Z" }, want: "no pinned, active ruleset"},
+		"holds a ruleset not enforced":                       {edit: func(h *bmHub) { h.rulesets[bmSet]["enforcement"] = "evaluate" }, want: "no pinned, active ruleset older than the PR"},
+		"holds a ruleset a writer bypasses":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{1, "Team"}} }, want: "no pinned, active ruleset older than the PR"},
 		"merges past the bypass of Dependabot":               {edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{29110, "Integration"}} }, want: "merged", call: merge},
-		"holds the bypass of Dependabot on a refresh branch": {refresh: true, ref: "codex/upstream-refresh-provider-42", edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{29110, "Integration"}} }, want: "no active ruleset older than the PR"},
+		"holds the bypass of Dependabot on a refresh branch": {refresh: true, ref: "codex/upstream-refresh-provider-42", edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{29110, "Integration"}} }, want: "no pinned, active ruleset older than the PR"},
 		"merges a bump in a require block":                   {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "b v1.0.0", "b v1.2.0", 1)}, want: "merged", call: merge},
 		"holds a require moved to an exclude":                {files: map[string]string{"go.mod": strings.Replace(strings.Replace(bmGoMod, "require example.com/a v1.0.0\n", "", 1), "exclude (\n", "exclude (\n\texample.com/a v1.1.0\n", 1)}, want: `"+\texample.com/a v1.1.0" is out`},
 		"holds a single-line require in a block":             {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "\texample.com/b v1.0.0", "require example.com/b v1.1.0", 1)}, want: "is out of the Dependabot scope"},
@@ -323,6 +334,11 @@ func TestBotMergeMerge(t *testing.T) {
 		"waits on a cancelled latest run":     {edit: func(h *bmHub) { h.addRun(51, "pull_request", "cancelled", job(vr, "completed", "failure")) }, want: `waiting: check ".github/workflows/ci.yml (cancelled)" runs`},
 		"holds a failed job of another run": {edit: func(h *bmHub) {
 			h.addRun(51, "pull_request", "success", []botMergeRun{bmRun(0, vr, "completed", "failure", 0)})
+		}, want: `held: check "Validate repository" did not pass`},
+		"merges past an older failed run": {edit: func(h *bmHub) { h.addRun(49, "pull_request", "failure", job(vr, "completed", "failure")) }, want: "merged", call: merge},
+		"holds a failed later attempt": {edit: func(h *bmHub) {
+			h.addRun(52, "pull_request", "failure", job(vr, "completed", "failure"))
+			h.workflows[1]["run_number"], h.workflows[1]["run_attempt"] = 50, 2
 		}, want: `held: check "Validate repository" did not pass`},
 		"merges past a cancelled run":               {edit: func(h *bmHub) { h.addRun(49, "pull_request", "cancelled", job(vr, "completed", "failure")) }, want: "merged", call: merge},
 		"waits on a cancelled run of another event": {edit: func(h *bmHub) { h.addRun(49, "pull_request_target", "cancelled", nil) }, want: `waiting: check ".github/workflows/ci.yml (cancelled)" runs`},
@@ -387,5 +403,22 @@ func TestBotMergeMerge(t *testing.T) {
 				t.Fatalf("%s body = %q, want %q", tc.call, h.bodies[tc.call], want)
 			}
 		})
+	}
+}
+
+func TestBotMergePinnedRulesets(t *testing.T) {
+	for table, want := range map[string]string{"": "map[]", "\n[bot_merge_rulesets.x]\nids = [3, 4]\n": "map[x:[3 4]]",
+		"\n[bot_merge_rulesets.x]\nids = [0, 3]\n": "error", "\n[bot_merge_rulesets.x]\nids = [\"3\"]\n": "error", "\n[bot_merge_rulesets.x]\nid = 3\n": "error"} {
+		root := t.TempDir()
+		for name, value := range map[string]string{"GITHUB_REPOSITORY": "o/r", "WORKCELL_BOT_MERGE_READ_TOKEN": "r", "WORKCELL_BOT_MERGE_WRITE_TOKEN": "w"} {
+			t.Setenv(name, value)
+		}
+		if err := errors.Join(os.Mkdir(filepath.Join(root, "policy"), 0o755), os.WriteFile(filepath.Join(root, "policy", "github-hosted-controls.toml"), []byte("[required_status_checks]\ncontexts = [\"x\"]\n"+table), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		b, err := NewBotMergeFromEnv(root, io.Discard)
+		if got := map[bool]string{false: fmt.Sprint(b.Rulesets), true: "error"}[err != nil]; got != want {
+			t.Errorf("pins of %q = %s (%v), want %s", table, got, err, want)
+		}
 	}
 }

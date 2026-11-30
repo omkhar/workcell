@@ -169,6 +169,8 @@ type (
 	}
 	botMergeRun struct {
 		ID                                    int64
+		Number                                int64 `json:"run_number"`
+		Attempt                               int64 `json:"run_attempt"`
 		Name, Status, Conclusion, Path, Event string
 		App                                   *struct{ ID int64 }
 		Branch                                string              `json:"head_branch"`
@@ -194,6 +196,7 @@ type (
 type BotMerge struct {
 	Repo, Root  string
 	Required    []string
+	Rulesets    map[string][]int64 // the pinned ruleset IDs, by bot_merge_rulesets entry
 	Read, Write BotMergeClient
 	Out         io.Writer
 }
@@ -217,6 +220,21 @@ func NewBotMergeFromEnv(root string, out io.Writer) (BotMerge, error) {
 	policy, err := tomlsubset.Parse(text, path)
 	if err == nil {
 		b.Required, err = requireStringSliceTable(policy, "required_status_checks", "contexts", path)
+	}
+	// The hosted-controls audit checks each pinned ruleset. No pin holds every PR.
+	b.Rulesets = map[string][]int64{}
+	sets, _ := policy["bot_merge_rulesets"].(map[string]any)
+	for name, entry := range sets {
+		entry, _ := entry.(map[string]any)
+		ids, ok := entry["ids"].([]any)
+		for _, id := range ids {
+			n, isInt := id.(int)
+			ok = ok && isInt && n > 0
+			b.Rulesets[name] = append(b.Rulesets[name], int64(n))
+		}
+		if !ok && err == nil {
+			err = fmt.Errorf("%s: bot_merge_rulesets.%s.ids must be an array of ruleset IDs", path, name)
+		}
 	}
 	return b, err
 }
@@ -356,43 +374,50 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 		return "held: the PR changed during the review", nil
 	} else if hold, err := b.reviews(ctx, now); hold != "" || err != nil {
 		return "held: " + hold, err
+	} else if pending, failed, err := b.checks(ctx, now); pending+failed != "" || err != nil {
+		return "held: the checks changed during the review", err
 	}
 	// The sha binds the merge to the reviewed head.
 	return botMergeOutcome(b.Write.do(ctx, http.MethodPut, path+"/merge", map[string]string{"sha": head, "merge_method": "merge"}, nil), "the merge", "merged "+head)
 }
 
 // protected holds a head branch that a writer can push to, since GitHub signs
-// a commit a writer makes through the API as web-flow too. An active ruleset
-// must limit creation and update there to admins and the bot apps.
+// a commit a writer makes through the API as web-flow too. A pinned, active
+// ruleset must limit creation and update there to admins and the bot apps.
 func (b BotMerge) protected(ctx context.Context, pr botMergePR, kind string) (string, error) {
 	var rules []struct {
-		Type      string
-		RulesetID int64 `json:"ruleset_id"`
+		Type       string
+		RulesetID  int64 `json:"ruleset_id"`
+		Parameters struct {
+			Merge *bool `json:"update_allows_fetch_and_merge"`
+		}
 	}
 	if err := b.Read.do(ctx, http.MethodGet, "/repos/"+b.Repo+"/rules/branches/"+pr.Head.Ref+"?per_page=100", nil, &rules); err != nil {
 		return "", err
 	}
-	allowed := []botMergeActor{{5, "RepositoryRole"}, {botMergeRefreshAppID, "Integration"}}
+	allowed, pinned := []botMergeActor{{5, "RepositoryRole"}, {botMergeRefreshAppID, "Integration"}}, b.Rulesets["upstream-refresh-writers"]
 	if kind == "dependabot" {
-		allowed = append(allowed, botMergeActor{botMergeDependabotApp, "Integration"})
+		allowed, pinned = append(allowed, botMergeActor{botMergeDependabotApp, "Integration"}), b.Rulesets["dependabot-writers"]
 	}
 	guarded := map[string]bool{}
 	for _, rule := range rules {
-		if rule.Type != "creation" && rule.Type != "update" || guarded[rule.Type] {
+		if rule.Type != "creation" && rule.Type != "update" || guarded[rule.Type] || !slices.Contains(pinned, rule.RulesetID) || rule.Parameters.Merge != nil && *rule.Parameters.Merge {
 			continue
 		}
+		// GitHub shows bypass actors only to a writer of the ruleset. Without
+		// them, the audit of the pinned ruleset checks them.
 		var set struct {
 			Enforcement  string
-			UpdatedAt    time.Time       `json:"updated_at"`
-			BypassActors []botMergeActor `json:"bypass_actors"`
+			UpdatedAt    time.Time        `json:"updated_at"`
+			BypassActors *[]botMergeActor `json:"bypass_actors"`
 		}
 		if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/rulesets/%d", b.Repo, rule.RulesetID), nil, &set); err != nil {
 			return "", err
 		}
-		guarded[rule.Type] = set.Enforcement == "active" && set.UpdatedAt.Before(pr.Created) && !slices.ContainsFunc(set.BypassActors, func(a botMergeActor) bool { return !slices.Contains(allowed, a) })
+		guarded[rule.Type] = set.Enforcement == "active" && set.UpdatedAt.Before(pr.Created) && (set.BypassActors == nil || !slices.ContainsFunc(*set.BypassActors, func(a botMergeActor) bool { return !slices.Contains(allowed, a) }))
 	}
 	if !guarded["creation"] || !guarded["update"] {
-		return "no active ruleset older than the PR limits pushes to the head branch to admins and the bot apps", nil
+		return "no pinned, active ruleset older than the PR limits pushes to the head branch to admins and the bot apps", nil
 	}
 	return "", nil
 }
@@ -550,7 +575,7 @@ func (b BotMerge) reviews(ctx context.Context, pr botMergePR) (string, error) {
 // head of pr. Any workflow can post a check run of GitHub Actions, so those
 // count only as jobs of a run of a workflow of main for this PR into main. The
 // run then reads its workflow from main, since the scope holds a change to
-// .github/workflows/. A cancelled run waits unless a later run replaces it.
+// .github/workflows/. A cancelled latest run waits.
 func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed string, err error) {
 	var runs, combined, workflows botMergeList
 	sha := pr.Head.SHA
@@ -568,7 +593,9 @@ func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed st
 		state := map[bool]string{true: "queued", false: "completed"}[status.State == "pending"]
 		all = append(all, botMergeRun{Name: "status " + status.Context, Status: state, Conclusion: status.State})
 	}
-	slices.SortFunc(workflows.WorkflowRuns, func(x, y botMergeRun) int { return cmp.Compare(y.ID, x.ID) })
+	slices.SortFunc(workflows.WorkflowRuns, func(x, y botMergeRun) int {
+		return cmp.Or(cmp.Compare(y.Number, x.Number), cmp.Compare(y.Attempt, x.Attempt))
+	})
 	seen := map[string]bool{}
 	for _, run := range workflows.WorkflowRuns {
 		_, onMain := b.git("cat-file", "-e", "--end-of-options", "HEAD:"+run.Path)
@@ -577,10 +604,11 @@ func (b BotMerge) checks(ctx context.Context, pr botMergePR) (pending, failed st
 			!slices.Contains([]string{"pull_request", "pull_request_target"}, run.Event) || !botMergeWorkflowRE.MatchString(run.Path) || onMain != nil {
 			continue
 		}
-		if run.Conclusion == "cancelled" && !seen[run.Path+" "+run.Event] {
+		// Only the latest run of a workflow and event counts.
+		if seen[run.Path+" "+run.Event] {
+			continue
+		} else if seen[run.Path+" "+run.Event] = true; run.Conclusion == "cancelled" {
 			all = append(all, botMergeRun{Name: run.Path + " (cancelled)", Status: run.Conclusion})
-		}
-		if seen[run.Path+" "+run.Event] = true; run.Conclusion == "cancelled" {
 			continue
 		}
 		// The jobs of the latest attempt: a rerun replaces a failed attempt.

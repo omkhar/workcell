@@ -655,14 +655,15 @@ It writes only with the App token, reads the bot branches only as data, and hold
 It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refresh[bot]` (user 336560412) only when all of these hold:
 
 - The PR is open, ready, based on `main`, from a branch of this repository named for its bot, and not labeled `needs-human-review`.
-- An active ruleset older than the PR keeps all but administrators and the bot apps off that branch; GitHub signs writers' API commits too.
+- A ruleset pinned in `bot_merge_rulesets` of `policy/github-hosted-controls.toml` guards the branch, since GitHub signs writers' API commits too.
+  It is active, older than the PR, and its update rule refuses fetch and merge.
 - Each commit has a `valid` signature. A one-parent commit has the bot as author and `web-flow` (user 19864447) as committer.
   Each merge is the clean `git merge-tree` result of a parent and a commit of `main`.
 - The change from the merge base passes the provider or toolchain scope guard, or the Dependabot rules.
-- No latest review requests changes, and no review thread is open, before the checks and again before the merge.
+- No latest review requests changes, no review thread is open, and the checks pass, when read and again before the merge.
 - Each required check is a job that passed, and no job, other check run, or status failed or still runs.
-  A job counts in the latest attempt of a `pull_request` or `pull_request_target` run of a workflow on `main` for this PR alone.
-  A cancelled run waits, unless a later run of its workflow and event replaces it.
+  A job counts in the latest run of a `pull_request` or `pull_request_target` workflow on `main` for this PR alone.
+  A cancelled latest run waits.
   The run reads its workflow from `main`, since the scope holds a change to `.github/workflows/`.
   A branch that another PR used, or a PR whose base changed, holds; a check run of GitHub Actions (app 15368) does not count.
 
@@ -676,19 +677,14 @@ A PR behind `main` gets a branch update, so Dependabot stops rebasing it; otherw
 ### Bot merge administrator steps
 
 The hosted-controls policy and audit limit the `upstream-refresh` environment to `main`, so no other branch gets the App key.
-Make step 3 first: bot merge holds refresh PRs until then (`internal/metadatautil/bot_merge.go`), and GitHub refuses App merges until step 1.
+Bot merge holds each PR until steps 2 and 3, and GitHub refuses App merges until step 1 (`internal/metadatautil/bot_merge.go`).
 It also holds a PR opened before the last change of its branch ruleset, so a person closes or recreates that PR.
 
 1. On `main-review` (14248109), add this bypass actor:
    `{"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "pull_request"}`.
    The bypass skips the whole pull request rule, so the job checks reviews and threads itself.
-2. Add the ruleset below with `dependabot/**` in place of the name pattern, and also `Integration` 29110 (Dependabot) with `always`.
-   Then add `refs/heads/dependabot/**` to the `exclude` list of `branch-writers` (26765625), so the App can update a Dependabot branch.
-3. Add this ruleset, so that only an administrator and the App write a bump branch:
-
-   ```json
-   {"name": "upstream-refresh-writers", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/codex/upstream-refresh-*"], "exclude": []}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}, {"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "always"}]}
-   ```
+2. Create the rulesets that `bot_merge_rulesets` in `policy/github-hosted-controls.toml` describes.
+3. Pin their IDs there in a PR; the hosted-controls audit then checks each one.
 
 ## Validator identity
 
