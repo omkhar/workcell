@@ -317,9 +317,9 @@ var laneReviewedActions = map[string]string{
 	"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333":         "v8.0.2 writes artifact files to its path input and sets outputs, and exports no variable",
 	"actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9":           "v7.0.2 reads files and sets outputs, and exports no variable",
 	"anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c": "v0.24.3 adds only the directory of the syft it downloads to PATH",
-	"docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6":               "v4.7.0 writes docker credentials, and exports no variable",
+	"docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550":               "v4.8.0 writes docker credentials, and exports no variable",
 	"docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069":        "v4.4.1 creates a buildx builder and sets outputs, and exports no variable bash reads",
-	"sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6":         "v4.1.2 adds only the directory of the cosign it installs to PATH",
+	"sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532":         "v4.1.3 adds only the directory of the cosign it installs to PATH",
 }
 
 // laneCaller is the arguments one command of a step passes to a lane script,
