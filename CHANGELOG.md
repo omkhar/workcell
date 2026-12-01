@@ -189,6 +189,16 @@ The GitHub Releases page contains old details that are not in this file.
   empty value, and never from `~/.gemini/.env`. Container smoke plants `.env` files and
   checks that none of their variables reaches Gemini
   (`tests/gemini/env-canary-probe.mjs`).
+- Gemini runs no MCP tool outside yolo mode
+  (`adapters/gemini/admin-policy.toml`).
+- Gemini now reads a root-owned admin policy at
+  `/etc/gemini-cli/policies/workcell.toml`. A policy file or setting that the
+  agent writes can no longer lift Gemini's own prompts or plan-mode limits
+  outside yolo mode (`scripts/container-smoke.sh`). A run with no terminal can
+  no longer enter plan mode. Gemini saves no "always allow" answer and runs no
+  tool discovery command.
+- Outside yolo mode, Gemini runs no subagent
+  (`adapters/gemini/admin-policy.toml`).
 
 ### Security hardening
 
