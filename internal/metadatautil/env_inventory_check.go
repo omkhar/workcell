@@ -78,6 +78,9 @@ func ParseEnvInventory(path string, data []byte) (EnvInventory, error) {
 			continue
 		}
 		fields := strings.Split(line, "\t")
+		for i := range fields {
+			fields[i] = envFieldUnescape.Replace(fields[i])
+		}
 		switch {
 		case len(fields) == 3 && fields[0] == "reason" && envReasonIDRE.MatchString(fields[1]) && fields[2] != "":
 			if _, ok := inv.Reasons[fields[1]]; ok || fields[1] == envClassPinned || fields[1] == envClassSet || fields[1] == envClassUnclassified {
@@ -135,12 +138,12 @@ func RenderEnvInventory(inv EnvInventory) []byte {
 	b.WriteString("# and a dynamic entry with its count of uses and their fingerprint. Each keeps its class\n")
 	b.WriteString("# only while both are unchanged.\n")
 	for _, id := range slices.Sorted(maps.Keys(inv.Reasons)) {
-		fmt.Fprintf(&b, "reason\t%s\t%s\n", id, inv.Reasons[id])
+		fmt.Fprintf(&b, "reason\t%s\t%s\n", id, EscapeEnvField(inv.Reasons[id]))
 	}
 	entries := slices.Clone(inv.Entries)
 	slices.SortFunc(entries, compareEnvEntries)
 	for _, entry := range entries {
-		fmt.Fprintf(&b, "%s\t%s\t%s", entry.Kind, entry.Key, entry.Class)
+		fmt.Fprintf(&b, "%s\t%s\t%s", entry.Kind, EscapeEnvField(entry.Key), entry.Class)
 		if entry.Kind == "dynamic" {
 			fmt.Fprintf(&b, "\t%d", entry.Count)
 		}
@@ -151,6 +154,15 @@ func RenderEnvInventory(inv EnvInventory) []byte {
 	}
 	return []byte(b.String())
 }
+
+// EscapeEnvField escapes a backslash, tab, line feed or carriage return in a
+// fixture field, as a key read from a template may hold one.
+func EscapeEnvField(field string) string { return envFieldEscape.Replace(field) }
+
+var (
+	envFieldEscape   = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`)
+	envFieldUnescape = strings.NewReplacer(`\\`, `\`, `\t`, "\t", `\n`, "\n", `\r`, "\r")
+)
 
 func geminiPin(root string) (string, error) {
 	manifests, err := inventoriedManifests(root)
@@ -167,21 +179,30 @@ func geminiPin(root string) (string, error) {
 // renderEnvInventory lists the bundle in dir and the runtime names, and stamps
 // the Gemini pin. A name keeps the class that the current fixture gives it. A
 // family or dynamic entry keeps its class only at the same count and context
-// fingerprint, also across a Gemini bump, so a new read of the same shape,
-// such as e = process.env; leak(e.NEW), resets it.
-func renderEnvInventory(root, dir string) (EnvInventory, error) {
+// fingerprint, also across a Gemini bump, so new code near a use resets it.
+// A read through an alias of process.env names its variable however far it
+// is from the alias, as in e = process.env; ...; leak(e.NEW). A fixture that
+// does not parse (stale) carries no class.
+func renderEnvInventory(root, dir string) (inv EnvInventory, stale, err error) {
 	entries, err := ReadBundleEnv(dir)
 	if err != nil {
-		return EnvInventory{}, err
+		return EnvInventory{}, nil, err
 	}
 	pin, err := geminiPin(root)
 	if err != nil {
-		return EnvInventory{}, err
+		return EnvInventory{}, nil, err
 	}
-	inv := EnvInventory{Version: pin, Reasons: map[string]string{}}
-	current, err := ReadEnvInventory(root)
+	inv = EnvInventory{Version: pin, Reasons: map[string]string{}}
+	path := EnvFixturePath(root)
+	data, err := rootio.ReadFileNoFollow(path, "env fixture", envInventoryLimit)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return EnvInventory{}, err
+		return EnvInventory{}, nil, err
+	}
+	current, stale := ParseEnvInventory(path, data)
+	if err != nil {
+		current, stale = EnvInventory{}, nil // no fixture yet
+	} else if stale != nil {
+		current = EnvInventory{}
 	}
 	for _, name := range envRuntimeNames {
 		if !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key == name }) {
@@ -208,7 +229,7 @@ func renderEnvInventory(root, dir string) (EnvInventory, error) {
 			inv.Reasons[id] = text
 		}
 	}
-	return inv, nil
+	return inv, stale, nil
 }
 
 // envEntryID is what an entry must keep to keep its class.
@@ -219,7 +240,7 @@ func envEntryID(entry EnvInventoryEntry) string {
 // CompareEnvInventory fails when the fixture lists other entries than the
 // bundle in dir, or its stamp differs from the Gemini pin.
 func CompareEnvInventory(root, dir string) error {
-	inv, err := renderEnvInventory(root, dir)
+	inv, _, err := renderEnvInventory(root, dir)
 	if err != nil {
 		return err
 	}
@@ -236,11 +257,14 @@ func CompareEnvInventory(root, dir string) error {
 }
 
 // WriteEnvInventory renders the fixture for the bundle in dir and replaces it
-// through a no-follow parent, so a symlinked directory cannot redirect it.
+// through a no-follow parent, so a symlinked directory cannot redirect it. It
+// warns when the current fixture does not parse, and then keeps no class.
 func WriteEnvInventory(root, dir string) error {
-	inv, err := renderEnvInventory(root, dir)
+	inv, stale, err := renderEnvInventory(root, dir)
 	if err != nil {
 		return err
+	} else if stale != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v; every entry is unclassified\n", stale)
 	}
 	return writeEnvFixture(root, RenderEnvInventory(inv))
 }

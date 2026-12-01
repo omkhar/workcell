@@ -709,7 +709,7 @@ func cmdEnvInventory(args []string) error {
 	case action == "scan" && len(args) == 2:
 		entries, err := metadatautil.ReadBundleEnv(root)
 		for _, entry := range entries {
-			fmt.Println(strings.TrimRight(strings.TrimSuffix(fmt.Sprint(entry.Kind, "\t", entry.Key, "\t", entry.Count), "\t0")+"\t"+entry.Context, "\t"))
+			fmt.Println(strings.TrimRight(strings.TrimSuffix(fmt.Sprint(entry.Kind, "\t", metadatautil.EscapeEnvField(entry.Key), "\t", entry.Count), "\t0")+"\t"+entry.Context, "\t"))
 		}
 		return err
 	}

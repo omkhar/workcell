@@ -6,6 +6,8 @@ package metadatautil
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -130,7 +132,8 @@ func classifyEnvFixture(t *testing.T, root, class string) {
 
 // A family or dynamic entry keeps its class across a Gemini bump only while
 // its count and context fingerprint stay the same. A new read through the
-// same alias, at the same count, resets it.
+// same alias, at the same count, resets it. A name keeps its class, and a new
+// name read through an alias far from it is a new, unclassified entry.
 func TestEnvInventoryWriteKeepsClassesByContext(t *testing.T) {
 	t.Parallel()
 
@@ -147,24 +150,34 @@ func TestEnvInventoryWriteKeepsClassesByContext(t *testing.T) {
 	classifyEnvFixture(t, root, "ui")
 	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.3.0"}}`)
 	for name, c := range map[string]struct {
-		code, copy, want string
+		code, copy, want, fresh string
 	}{
 		// A new copy of a chunk, as the bundle repeats them, keeps both.
-		"chunk copy": {family + "e = process.env; leak(e.HOME);", family + "e2 = process.env; leak(e2.HOME);", "ui"},
-		"new read":   {family + "e = process.env; leak(e.ANYTHING_NEW);", "", "unclassified"},
-		"second use": {family + "e = process.env; leak(e.HOME); f = process.env; leak(f.HOME);", "", "unclassified"},
+		"chunk copy": {family + "e = process.env; leak(e.HOME);", family + "e2 = process.env; leak(e2.HOME);", "ui", ""},
+		"new read":   {family + "e = process.env; leak(e.ANYTHING_NEW);", "", "unclassified", "ANYTHING_NEW"},
+		"second use": {family + "e = process.env; leak(e.HOME); f = process.env; leak(f.HOME);", "", "unclassified", ""},
+		"far read":   {family + "e = process.env; leak(e.HOME);\n" + strings.Repeat("work();\n", 40) + "leak(e.FAR_NEW);", "", "unclassified", "FAR_NEW"},
 	} {
 		mustWriteText(t, filepath.Join(bundle, "a.js"), c.code)
 		mustWriteText(t, filepath.Join(bundle, "b.js"), c.copy)
-		inv, err := renderEnvInventory(root, bundle)
+		inv, _, err := renderEnvInventory(root, bundle)
 		if err != nil {
 			t.Fatal(err)
 		}
+		fresh := c.fresh == ""
 		for _, entry := range inv.Entries {
 			want := map[string]string{"family": "ui", "dynamic": c.want}[entry.Kind]
+			if entry.Kind == "name" && entry.Key == c.fresh {
+				want, fresh = "unclassified", true
+			} else if entry.Kind == "name" && entry.Class == envClassUnclassified {
+				want = "a class"
+			}
 			if want != "" && entry.Class != want {
 				t.Errorf("%s: %s %s is %s, want %s", name, entry.Kind, entry.Key, entry.Class, want)
 			}
+		}
+		if !fresh {
+			t.Errorf("%s: the write missed name %s", name, c.fresh)
 		}
 		// A reason stays while an entry waits for a review.
 		if _, ok := inv.Reasons["ui"]; !ok {
@@ -275,5 +288,45 @@ func TestCheckEnvInventoryFindsANewName(t *testing.T) {
 	}
 	if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "dynamic key is not classified") || !strings.Contains(err.Error(), "name NEW_ONE is not classified") {
 		t.Fatalf("CheckEnvInventory() = %v, want NEW_ONE and dynamic key unclassified", err)
+	}
+}
+
+// A key with a tab, a line end or a backslash is written escaped, so that the
+// fixture reads back the same. A fixture that does not parse warns, and a
+// write goes on with every entry unclassified.
+func TestEnvInventoryEscapesFields(t *testing.T) {
+	t.Parallel()
+
+	inv := EnvInventory{Version: "1.2.3", Reasons: map[string]string{"ui": "a\treason\\n\n"}}
+	for _, key := range []string{"\\\t\\n\n", "a\nb\r", "a\tb", `a\\`, `a\tb`} {
+		inv.Entries = append(inv.Entries, EnvInventoryEntry{Kind: "dynamic", Key: key, Class: "ui", Context: "0123456789ab", Count: 1})
+	}
+	slices.SortFunc(inv.Entries, compareEnvEntries)
+	if got, err := ParseEnvInventory("fixture", RenderEnvInventory(inv)); err != nil || !reflect.DeepEqual(got, inv) {
+		t.Fatalf("ParseEnvInventory(RenderEnvInventory(%v)) = %v, %v", inv, got, err)
+	}
+	root := writeEnvInventoryRepo(t, envInventoryFixture)
+	bundle := filepath.Join(root, "bundle")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "x = getEnv(`${a}\tB`);\ny = process.env[`${a}\nB`];\nz = process.env[`A\t${b}\\\\`];\nprintEnv(`${key}\t${value}`);\n")
+	for _, fixture := range []string{"", "# gemini-version: 1.2.3\nname\tHOME\tset\nname\tA\n"} {
+		if fixture != "" {
+			mustWriteText(t, EnvFixturePath(root), fixture)
+		}
+		if err := WriteEnvInventory(root, bundle); err != nil {
+			t.Fatalf("WriteEnvInventory() over %q = %v", fixture, err)
+		}
+		if err := CompareEnvInventory(root, bundle); err != nil {
+			t.Fatalf("CompareEnvInventory() after a write over %q = %v", fixture, err)
+		}
+	}
+	inv, err := ReadEnvInventory(root)
+	if err != nil || !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Key == "A\t*\\\\" }) {
+		t.Fatalf("ReadEnvInventory() = %v, %v; want family A\\t*\\\\", inv, err)
+	}
+	if slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class != envClassUnclassified }) {
+		t.Errorf("a write over a fixture that does not parse kept a class: %v", inv.Entries)
 	}
 }
