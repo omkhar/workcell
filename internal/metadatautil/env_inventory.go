@@ -197,9 +197,9 @@ func isEnvIdentByte(c byte) bool {
 // env, env2 or fooEnv; a direct or positional use names a variable or is
 // dynamic. escape, when set, is the dynamic entry of the read itself.
 type envReceiver struct {
-	start, end         int
-	direct, positional bool
-	text, escape       string
+	start, end                 int
+	direct, positional, member bool // member: a property name after a dot
+	text, escape               string
 }
 
 func isEnvDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -847,6 +847,35 @@ func envArgument(src string, open, n int) (string, bool) {
 	return "", false
 }
 
+// envCallEnd returns the end of a call whose callee ends at i, past its ), or
+// -1 when its arguments may not scan.
+func envCallEnd(src string, i int) int {
+	open := envSkipForward(src, i)
+	if open+1 < len(src) && src[open] == '?' && src[open+1] == '.' { // getEnv?.()
+		open = envSkipForward(src, open+2)
+	}
+	if open >= len(src) || src[open] != '(' {
+		return -1
+	}
+	for k, depth := open+1, 0; k < min(len(src), open+envReach); k++ {
+		switch c := src[k]; {
+		case c == '"' || c == '\'':
+			if k = envStringEnd(src, k, open+envReach); k < 0 {
+				return -1
+			}
+		case c == '`' || c == '/':
+			return -1
+		case c == ')' && depth == 0:
+			return k + 1
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == ']' || c == '}':
+			depth--
+		}
+	}
+	return -1
+}
+
 // envComputedKey reports whether a bracket key at k is not a plain literal.
 func envComputedKey(src string, k int) bool {
 	if strings.HasPrefix(src[k:], "?.") {
@@ -1053,7 +1082,7 @@ func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int) {
 		}
 		start, end, direct, text := receiver.start, receiver.end, receiver.direct, receiver.text
 		beforeEnd := envSkipBack(src, start)
-		if text[0] == '#' && beforeEnd > 0 && src[beforeEnd-1] == '.' { // this.#p reads as #p
+		if (text[0] == '#' || receiver.member) && beforeEnd > 0 && src[beforeEnd-1] == '.' { // this.#p reads as #p, opts.vars as vars
 			b := envSkipBack(src, beforeEnd-1)
 			if b > 0 && src[b-1] == '?' { // this?.#p
 				b = envSkipBack(src, b-1)
