@@ -73,11 +73,14 @@ var (
 	// The source of a destructuring pattern, after its closing brace.
 	envOutOfRE        = regexp.MustCompile(`^(?:=\s*([\w$][\w$.]*|[^\s=>])|from\s*["']([^"']+)["'])`)
 	envBundleImportRE = regexp.MustCompile(`^\}\s*from\s*["']\.\.?/`)
-	// An escape: \\, \u, \x, legacy octal, a line continuation or an identity escape.
-	envEscapeRE  = regexp.MustCompile(`\\(?:u(?:[0-9A-Fa-f]{4}|\{0*[0-9A-Fa-f]{1,6}\})|x[0-9A-Fa-f]{2}|[0-3][0-7]{0,2}|[4-7][0-7]?|\r\n|[^bfnrtvux0-7])`)
-	envEscapedRE = regexp.MustCompile(`(?:[\w$:]|` + envEscapeRE.String() + `)*` + envEscapeRE.String() + `(?:[\w$:]|` + envEscapeRE.String() + `)*`)
-	// Code that a string, or a timer argument not plainly a function, may run.
-	envEvalRE     = regexp.MustCompile(`(?:^|[^\w$])(?:(eval)\b|(Function|runIn\w*Context|compileFunction|Script)\s*\(|(setTimeout|setInterval|setImmediate)\s*\()`)
+	// An escape: \\, \u, \x, legacy octal or an identity escape.
+	envEscapeRE       = regexp.MustCompile(`\\(?:u(?:[0-9A-Fa-f]{4}|\{0*[0-9A-Fa-f]{1,6}\})|x[0-9A-Fa-f]{2}|[0-3][0-7]{0,2}|[4-7][0-7]?|[^bfnrtvux0-7\r\n\x{2028}\x{2029}])`)
+	envContinuationRE = regexp.MustCompile(`\\(?:\r\n|[\r\n\x{2028}\x{2029}])`)
+	envEscapedRE      = regexp.MustCompile(`(?:[\w$:]|` + envEscapeRE.String() + `)*` + envEscapeRE.String() + `(?:[\w$:]|` + envEscapeRE.String() + `)*`)
+	// Code that a string may run: an eval-like, even aliased, a timer argument
+	// not plainly a function, an import of no literal, a constructor of a
+	// function such as [].filter.constructor, or anything from vm.
+	envEvalRE     = regexp.MustCompile(`(?:^|[^\w$])(?:(eval|Function|runIn\w*Context|compileFunction|Script|SourceTextModule)\b|(setTimeout|setInterval|setImmediate)\s*\(|(import)\s*\()|(?:\.\s*|\[\s*["'\x60])(constructor)(?:["'\x60]\s*\])?\s*[(;,)}\]\n]|["'\x60](?:node:)?(vm)["'\x60]`)
 	envFunctionRE = regexp.MustCompile(`^\s*(?:async\b\s*)?(?:function\b|\([^()]*\)\s*=>|[\w$]+\s*=>)`)
 	envLineEnds   = strings.NewReplacer("\r", "\n", "\u2028", "  \n", "\u2029", "  \n")
 	envImportRE   = regexp.MustCompile(`(?:^|[^\w$.])import\s+(?:\*\s*as\s+)?([\w$]+)\s+from\s*$`)
@@ -108,11 +111,12 @@ func isEnvDigit(c byte) bool { return c >= '0' && c <= '9' }
 func isEnvSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 
 // envSkipBack moves i back over whitespace and comments. When a line before a
-// skipped line break may hold a regular expression or template, it fails
-// closed: it stops just after the line's first //.
+// skipped line break may hold a regular expression or template, or when the
+// comments run on past envCommentReach, it fails closed: it stops just after a
+// // or a */.
 func envSkipBack(src string, i int) (j int) {
 	defer func(from int) { shellScanned.Add(uint64(max(0, from-j))) }(i)
-	for {
+	for start := i; ; {
 		end := i
 		for i > 0 && isEnvSpace(src[i-1]) {
 			i--
@@ -125,6 +129,8 @@ func envSkipBack(src string, i int) (j int) {
 			}
 			if _, c, sure := envStripComments(src[line:end]); !sure && strings.Contains(src[line:i], "//") {
 				return line + strings.Index(src[line:i], "//") + 2
+			} else if c >= 0 && start-line-c > envCommentReach {
+				return line + c + 2
 			} else if c >= 0 {
 				i = line + c
 				continue
@@ -135,7 +141,7 @@ func envSkipBack(src string, i int) (j int) {
 		}
 		from := max(0, i-envCommentReach)
 		j := strings.LastIndex(src[from:i-2], "/*")
-		if j < 0 {
+		if j < 0 || start-from-j > envCommentReach {
 			return i
 		}
 		i = from + j
@@ -174,10 +180,11 @@ func envStripComments(text string) (string, int, bool) {
 	return out.String(), first, true
 }
 
-// envSkipForward moves i forward over whitespace and comments.
+// envSkipForward moves i forward over whitespace and comments. It stops at a
+// comment that ends past envCommentReach from where it started.
 func envSkipForward(src string, i int) (j int) {
 	defer func(from int) { shellScanned.Add(uint64(max(0, j-from))) }(i)
-	for {
+	for start := i; ; {
 		for i < len(src) && isEnvSpace(src[i]) {
 			i++
 		}
@@ -186,7 +193,7 @@ func envSkipForward(src string, i int) (j int) {
 		}
 		closing := envCommentEnds[src[i:i+2]]
 		j := strings.Index(src[i+2:min(len(src), i+envCommentReach)], closing)
-		if j < 0 {
+		if j < 0 || i+2+j+len(closing)-start > envCommentReach {
 			return i
 		}
 		i += 2 + j + len(closing)
@@ -480,6 +487,9 @@ func envProcessKeys(src, needle string, dynamic envUses, aliases map[string]bool
 // other than default (an import's object), a key, a call, typeof, a comparison,
 // an operand, prose or a binding, and any use by a comment too long to skip.
 func envHandedOut(src string, begin, end int) string {
+	receiver := src[envIdentBefore(src, end):end]
+	// Only an alias after a . or # names some other object's member.
+	own := isEnvProcessName(receiver) || receiver == "" || begin == 0 || src[begin-1] != '.' && src[begin-1] != '#'
 	for cut := max(1, begin-envReach); begin > cut && (src[begin-1] == '.' && isEnvIdentByte(src[begin-2]) || src[begin-1] == '#'); {
 		begin = envIdentBefore(src, begin-1)
 	}
@@ -489,6 +499,8 @@ func envHandedOut(src string, begin, end int) string {
 	member := envSkipForward(src, n+len(next)-len(strings.TrimLeft(next, "?.")))
 	switch {
 	case !chained || strings.HasPrefix(next, "/*") || strings.HasPrefix(next, "//") || strings.HasSuffix(prev, "*/") || strings.HasSuffix(prev, "//") || envDefaultRE.MatchString(src[member:min(len(src), member+envReach)]):
+	case own && receiver != "global" && receiver != "globalThis" && next != "" && (next[0] == '.' || next[0] == '[' || strings.HasPrefix(next, "?.")) && !envProcessMember(src, n):
+		// A member that may be a getter, or a method, that hands out process.
 	case src[begin] == '#' || next != "" && (strings.IndexByte(".[(`=<>+-*/%^!&\"'", next[0]) >= 0 || strings.HasPrefix(next, "?") && !strings.HasPrefix(next, "??") || next[0] == '|' && !strings.HasPrefix(next, "||") || isEnvIdentByte(next[0]) && !strings.Contains(src[stop:n], "\n") && src[n:envIdentAfter(src, n)] != "as"):
 		// A field, member, key, call, binding, comparison, operand or prose, not as.
 		return ""
@@ -513,6 +525,54 @@ func envHandedOut(src string, begin, end int) string {
 	return envTrailingDigits.ReplaceAllString(src[begin:end], "$1") + " handed out"
 }
 
+// envProcessMembers are the members of process that the bundles read or call,
+// with the words after "process." in their prose, and envChainers its methods
+// that return it. Any other member, a prototype getter or method among them,
+// may hand process out.
+const (
+	envProcessMembers = " env platform nextTick cwd stdin stdout stderr exit exitCode emitWarning versions version argv argv0 execArgv execPath kill pid ppid arch getuid getgid setuid setgid umask chdir getBuiltinModule send emit listeners type browser __nwjs reallyExit isSea cpuUsage hrtime title defaultApp config binding _rawDebug isOnMainFrame stdColumns executable runtime owner cpu memory threads command command_args command_line url bind memoryUsage uptime channel connected disconnect __signal_exit_emitter__ As This Please Support Additionally preprocess "
+	envChainers       = " valueOf on once off addListener removeListener removeAllListeners prependListener prependOnceListener setMaxListeners "
+)
+
+// envProcessMember reports whether the member at n, after ., ?. or [, of a
+// process object is a listed one, getBuiltinModule of a literal, or a method
+// that returns process being replaced or compared. A computed key counts on its own.
+func envProcessMember(src string, n int) bool {
+	k := envSkipForward(src, n+strings.Count(src[n:n+1], ".")+2*strings.Count(src[n:min(len(src), n+2)], "?."))
+	name, after := "", envIdentAfter(src, k)
+	if k < len(src) && src[k] == '[' && src[n] != '.' {
+		if envComputedKey(src, k) {
+			return true
+		}
+		closing := k + strings.IndexByte(src[k:], ']')
+		name, after = strings.TrimSpace(src[k+1:closing]), closing+1
+		name = name[1 : len(name)-1]
+	} else if name = src[k:after]; after < len(src) && (src[after] >= 0x80 || src[after] == '\\') {
+		return false
+	} else if name == "" && k < len(src) && strings.IndexByte("([", src[k]) < 0 || name == "$" && after < len(src) && src[after] == '{' {
+		return true // prose, as in "end the process." or `the process.${x}`
+	}
+	rest := envSkipForward(src, after)
+	switch call := src[rest:min(len(src), rest+2)]; {
+	case strings.Contains(envChainers, " "+name+" "):
+		return strings.HasPrefix(call, "=") || call == "!="
+	case name == "getBuiltinModule" && strings.HasPrefix(call, "("):
+		return envLiteralArgument(src, rest+1)
+	}
+	return name != "" && strings.Contains(envProcessMembers, " "+name+" ")
+}
+
+// envLiteralArgument reports whether the call whose parenthesis opens before
+// open takes one string literal with no escape.
+func envLiteralArgument(src string, open int) bool {
+	arg := envSkipForward(src, open)
+	if arg >= len(src) || src[arg] != '"' && src[arg] != '\'' {
+		return false
+	}
+	end := envStringEnd(src, arg, arg+envKeyLimit)
+	return end > 0 && !strings.Contains(src[arg:end], "\\") && strings.HasPrefix(src[envSkipForward(src, end+1):], ")")
+}
+
 // envChained moves end past each call of a method that returns process, as in
 // process.on("exit", f).valueOf(). It reports false when a call does not close
 // within envReach, or when a member, key or call follows one: no rule reads it.
@@ -522,7 +582,7 @@ func envChained(src string, end int) (int, bool) {
 		next := src[dot:min(len(src), dot+2)]
 		name := envSkipForward(src, dot+len(next)-len(strings.TrimLeft(next, "?.")))
 		open := envSkipForward(src, envIdentAfter(src, name))
-		if !strings.HasPrefix(next, ".") && next != "?." || !strings.Contains(" valueOf on once off addListener removeListener removeAllListeners prependListener prependOnceListener setMaxListeners ", " "+src[name:envIdentAfter(src, name)]+" ") || open >= len(src) || src[open] != '(' {
+		if !strings.HasPrefix(next, ".") || !strings.Contains(envChainers, " "+src[name:envIdentAfter(src, name)]+" ") || open >= len(src) || src[open] != '(' {
 			return end, !moved || next == "" || strings.IndexByte(".[(`", next[0]) < 0 && next != "?."
 		}
 		for depth, k := 0, open; end < open; k++ {
@@ -572,17 +632,34 @@ func envComputedKey(src string, k int) bool {
 	return !envQuotedRE.MatchString(key) && !(envTemplateRE.MatchString(key) && !strings.Contains(key, "${"))
 }
 
-// decodeEnvEscapes decodes the identifier-byte or : escapes and line continuations of
-// each word that then spells process or a name, as in "A_\x42", or has only \u escapes.
+// decodeEnvEscapes drops each line continuation inside a string, then decodes
+// the identifier-byte or : escapes of each word that then spells process or a
+// name, as in "A_\x42", or has only \u escapes.
 func decodeEnvEscapes(src string) string {
 	shellScanned.Add(uint64(2 * len(src)))
-	return envEscapedRE.ReplaceAllStringFunc(src, func(word string) string {
+	var joined strings.Builder
+	last, quote := 0, byte(0)
+	for _, m := range envContinuationRE.FindAllStringIndex(src, -1) {
+		lo := max(last, m[0]-envCommentReach)
+		line := strings.LastIndexAny(src[lo:m[0]], "\n\r\u2028\u2029")
+		if line >= 0 {
+			lo, quote = lo+line+1, 0
+		}
+		shellScanned.Add(uint64(m[0] - lo))
+		var escaped bool
+		if quote, escaped = envLineQuote(src[lo:m[0]], quote); quote == 0 || escaped || line < 0 && lo != last {
+			joined.WriteString(src[last:m[1]])
+		} else {
+			joined.WriteString(src[last:m[0]])
+		}
+		last = m[1]
+	}
+	joined.WriteString(src[last:])
+	return envEscapedRE.ReplaceAllStringFunc(joined.String(), func(word string) string {
 		if decoded := envEscapeRE.ReplaceAllStringFunc(word, func(escape string) string {
 			code, base := strings.TrimLeft(escape[1:], "ux"), 16+8*strings.IndexAny(escape[1:2], "ux")
 			r, err := strconv.ParseUint(strings.Trim(code, "{}"), base, 32)
-			if strings.Trim(code, "\r\n\u2028\u2029") == "" {
-				return ""
-			} else if err != nil {
+			if err != nil {
 				r = uint64(code[0]) // an identity escape
 			}
 			if r < 128 && (isEnvIdentByte(byte(r)) || r == ':') {
@@ -594,6 +671,33 @@ func decodeEnvEscapes(src string) string {
 		}
 		return word
 	})
+}
+
+// envLineQuote returns the quote of the string that line, starting inside a
+// string of quote (or 0), leaves open, and whether its last byte escapes the next.
+func envLineQuote(line string, quote byte) (byte, bool) {
+	for i := 0; i < len(line); i++ {
+		switch c := line[i]; {
+		case quote != 0 && c == '\\':
+			if i++; i == len(line) {
+				return quote, true
+			}
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+		case c == '"' || c == '\'' || c == '`':
+			quote = c
+		case strings.HasPrefix(line[i:], "//"):
+			return 0, false
+		case strings.HasPrefix(line[i:], "/*"):
+			end := strings.Index(line[i+2:], "*/")
+			if end < 0 {
+				return 0, false
+			}
+			i += end + 3
+		}
+	}
+	return quote, false
 }
 
 // envWindows returns the bounds of a window of src around each needle: from
@@ -677,8 +781,16 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 	src = envLineEnds.Replace(decodeEnvEscapes(src))
 	shellScanned.Add(uint64(2 * len(src))) // the line ends and envEvalRE
 	for _, m := range envEvalRE.FindAllStringSubmatchIndex(src, -1) {
-		if m[6] < 0 || !envFunctionRE.MatchString(src[m[1]:min(len(src), m[1]+envReach)]) {
-			dynamic.add(src[max(m[2], m[4], m[6]):max(m[3], m[5], m[7])]+"(...)", m[0])
+		g := 2
+		for m[g] < 0 {
+			g += 2
+		}
+		switch {
+		case g == 4 && envFunctionRE.MatchString(src[m[1]:min(len(src), m[1]+envReach)]):
+		case g == 6 && (m[6] > 0 && src[m[6]-1] == '.' || envLiteralArgument(src, m[1])):
+			// A method named import, or an import of a literal.
+		default:
+			dynamic.add(src[m[g]:m[g+1]]+"(...)", m[0])
 		}
 	}
 	envProcessKeys(src, "ocess", dynamic, aliases)
@@ -732,8 +844,14 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 		if after, ok := strings.CutPrefix(member, "."); ok {
 			after = envSkipForwardText(after)
 			if stop := envIdentAfter(after, 0); stop > 0 && !isEnvDigit(after[0]) {
-				// process.env.hasOwnProperty(name) reads no name of its own.
-				if strings.HasPrefix(envSkipForwardText(after[stop:]), "(") || strings.Contains(envProtoNames, " "+after[:stop]+" ") {
+				// process.env.hasOwnProperty(name) reads no name of its own,
+				// and process.env.Aé or A\u00e9 a name that goes on past A.
+				if stop < len(after) && (after[stop] >= 0x80 || after[stop] == '\\') {
+					if direct || receiver.positional {
+						dynamic.add(text+"[...]", start)
+					}
+					continue
+				} else if strings.HasPrefix(envSkipForwardText(after[stop:]), "(") || strings.Contains(envProtoNames, " "+after[:stop]+" ") {
 					if direct || receiver.positional {
 						dynamic.add(text+"."+after[:stop], start)
 					}
