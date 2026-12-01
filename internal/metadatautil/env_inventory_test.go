@@ -306,6 +306,75 @@ func TestParseBundleEnv(t *testing.T) {
 		{`import * as p from "node:process"; g(p?.default);`, "dynamic p handed out"},
 		{"o" + strings.Repeat(".a1", 120) + ".env.FOO;", "name FOO"},
 		{"let K = \"A\"; process.env[K]; x = a" + strings.Repeat(".a", 200) + "...K;", "dynamic K"},
+		// An alias named like a process, which no rule hands out by name.
+		{`const nodeProcess = process; f(nodeProcess);`, "dynamic nodeProcess handed out"},
+		{`const Process = process; f(Process);`, "dynamic Process handed out"},
+		{`const currentProcess = process; f(currentProcess);`, "dynamic currentProcess handed out"},
+		{`const myProcess = globalThis.process; f(myProcess);`, "dynamic myProcess handed out"},
+		{`var anyProcess = process; g(anyProcess);`, "dynamic anyProcess handed out"},
+		{`var freeProcess = moduleExports && freeGlobal.process; g(freeProcess);`, "dynamic freeProcess handed out"},
+		// A line comment that starts out of reach.
+		{"f(// " + strings.Repeat("c", 1100) + "\nprocess);", "dynamic process handed out"},
+		{"x = 1 // " + strings.Repeat("c", 1100) + " the\nprocess;", "dynamic process handed out"},
+		// Each JavaScript line end, so a name after one is not prose.
+		{"function f() { return process\ry }", "dynamic process handed out"},
+		{"function f() { return process y }", "dynamic process handed out"},
+		{"function f() { return process y }", "dynamic process handed out"},
+		{"x = 1 // the f(process);", "dynamic process handed out"},
+		{"x = 1 //\rf(process.on(\"exit\", g));", "dynamic process handed out"},
+		// Each string escape that may spell process or a name.
+		{`const RESOURCE = "\x70rocess";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "pr\157cess";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "\160\162\157\143\145\163\163";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "\pro\c\e\s\s";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "pro\u{0063}ess";`, `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\\ncess\";", `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\\r\ncess\";", `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\\rcess\";", `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\ cess\";", `dynamic "process" handed out`},
+		{`const RESOURCE = "node\x3aprocess";`, `dynamic "node:process" handed out`},
+		{`f(require("\x70rocess"));`, `dynamic require("process") handed out`},
+		{`f(globalThis["\x70rocess"]);`, `dynamic globalThis["process"] handed out`},
+		{`process.env["ESC_\x41"];`, "name ESC_A"},
+		{`process.env["ESC_\102"];`, "name ESC_B"},
+		{`process.env["A_\61"];`, "name A_1"},
+		{`process.env["ESC_\C"];`, "name ESC_C"},
+		{"process.env[\"ESC_\\\nD\"];", "name ESC_D"},
+		{`const KEY = "A_\x42"; process.env[KEY];`, "name A_B"},
+		{`const RESOURCE = "\x5cprocess";`, `!dynamic "process" handed out`},
+		{`const RESOURCE = "\\u0070rocess";`, `!dynamic "process" handed out`},
+		{`process.env["ESC_\x2e"];`, `dynamic "ESC_\x2e"`},
+		// A method that returns process, read as process at its closing paren.
+		{`f(process.valueOf());`, "dynamic process handed out"},
+		{`const p = process.valueOf(); p.env[k];`, "dynamic k"},
+		{`f(process.on("exit", () => {}));`, "dynamic process handed out"},
+		{`x = process.addListener("a", f).prependListener("b", g);`, "dynamic process handed out"},
+		{`process.once("x", f).off("y", g)[k];`, "dynamic process handed out"},
+		{`process.setMaxListeners(0).env.CHAINED_NAME;`, "name CHAINED_NAME"},
+		{`f(process.on("exit", "` + strings.Repeat("a", 400) + `"));`, "dynamic process handed out"},
+		{`f(process.on("exit", f`, "dynamic process handed out"},
+		{`f(process.on("exit", /x/));`, "dynamic process handed out"},
+		{"f(process.on(\"exit\", `${g}`));", "dynamic process handed out"},
+		{`process.on("exit", f).setMaxListeners(1);`, "!dynamic process handed out"},
+		{`f(process.emit("x"));`, "!dynamic process handed out"},
+		// Code that a string, or a timer argument not plainly a function, may run.
+		{`eval(s);`, "dynamic eval(...)"},
+		{`(0, eval)(s);`, "dynamic eval(...)"},
+		{`Function("return process")();`, "dynamic Function(...)"},
+		{`new Function("a", s);`, "dynamic Function(...)"},
+		{`vm.runInThisContext(s);`, "dynamic runInThisContext(...)"},
+		{`vm.runInNewContext(s, {});`, "dynamic runInNewContext(...)"},
+		{`new vm.Script(s);`, "dynamic Script(...)"},
+		{`vm.compileFunction(s);`, "dynamic compileFunction(...)"},
+		{`setTimeout("process.env.X", 1);`, "dynamic setTimeout(...)"},
+		{`setTimeout(handler, 1);`, "dynamic setTimeout(...)"},
+		{`setInterval(s, 1);`, "dynamic setInterval(...)"},
+		{`setImmediate(cb);`, "dynamic setImmediate(...)"},
+		{`setTimeout(() => f(), 1);`, "!dynamic setTimeout(...)"},
+		{`setTimeout(async function () {}, 1);`, "!dynamic setTimeout(...)"},
+		{`setTimeout(x => x, 1);`, "!dynamic setTimeout(...)"},
+		{`setTimeout((a, b) => a, 1);`, "!dynamic setTimeout(...)"},
+		{`x.evaluate(s); myFunction(s); isFunction(f); Scripts(s);`, "!dynamic eval(...)"},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
@@ -372,6 +441,10 @@ func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
 		"a sum of .env strings":     func(n int) string { return "x" + strings.Repeat("+\".env\"", n) + ";" },
 		"a spread of a constant":    func(n int) string { return "process.env[K];x" + strings.Repeat("...K", n) + ";" },
 		"a list of process strings": func(n int) string { return "f(" + strings.Repeat("\"process\",", n) + ");" },
+		"a block-scoped constant":   func(n int) string { return strings.Repeat("{ const K = \"A_B\"; process.env[K]; }", n) },
+		"an assigned constant":      func(n int) string { return strings.Repeat("K = \"A_B\"; process.env[K];", n) },
+		"a function-scoped name":    func(n int) string { return strings.Repeat("function f() { var K = \"A_B\"; process.env[K]; }", n) },
+		"an object property":        func(n int) string { return strings.Repeat("const T = { k: \"A_B\" }; process.env[T.k];", n) },
 	} {
 		small, large := shape(2048), shape(8192)
 		ParseBundleEnv(large)
