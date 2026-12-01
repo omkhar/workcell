@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tdewolff/parse/v2"
+	"github.com/tdewolff/parse/v2/js"
 )
 
 // TestParseBundleEnv covers each read form, and shows that each use of
@@ -682,6 +685,7 @@ func TestParseBundleEnvAliases(t *testing.T) {
 		{"var pr = __require(\"process\"), w = __toESM(pr), we = w.env, ip = __toESM(require(\"process\")), vd = ip.default.env, st = __importStar(require(\"node:process\")).env;\n" + far + "we.WRAP_VAR; vd.DEFAULT_VAR; st.IMPORT_STAR;", []string{"name DEFAULT_VAR", "name IMPORT_STAR", "name WRAP_VAR", "dynamic ).env 1", "dynamic ip.default.env 1", "dynamic pr handed out 1", "dynamic require(\"node:process\") handed out 1", "dynamic require(\"process\") handed out 1", "dynamic w.env 1"}},
 		{"import {env as iv} from \"node:process\";\n" + far + "iv.IMPORT_ALONE;", []string{"name IMPORT_ALONE", "dynamic \"node:process\" handed out 1", "dynamic import {env} from node:process 1"}},
 		{"class X { #vars = process.env; m() { return #vars in o; } static {\n" + far + "f(new X().#vars); } }", []string{"dynamic . #vars ) 1", "dynamic return #vars in 1"}},
+		{"var n1 = __nccwpck_require__(\"process\"), n2 = require$2(\"node:process\"), n3 = _interopRequireDefault(require(\"process\")).default, n4 = _interopRequireWildcard(require(\"process\")), n5 = __toESM(require(\"process\"), (ra = process.env)); const {env: dv2 = {}} = process, {[\"env\"]: cv} = process, {process: {env: nv2}} = globalThis; function r1(k) { return n1.env[k]; } function r2(k) { return n2.env[k]; } function r3(k) { return n3.env[k]; } function r4(k) { return n4.env[k]; } class P { #vars = process.env; m() {\n" + far + "const {OPT_A: a} = this?.#vars, {PAREN_B: b} = (this).#vars; return [a, b, g(c, this).#vars]; } } async function g() { const {default: dp2} = await import(\"node:process\"), dv3 = dp2.env;\n" + far + "return dv3.AWAIT_DEFAULT; }\n" + far + "r1(\"NCC\"); r2(\"DOLLAR\"); r3(\"BABEL_DEFAULT\"); r4(\"BABEL_WILDCARD\"); ra.REST_ARG; dv2.DEFAULTED; cv.COMPUTED; nv2.NESTED;", []string{"name AWAIT_DEFAULT", "name BABEL_DEFAULT", "name BABEL_WILDCARD", "name COMPUTED", "name DEFAULTED", "name DOLLAR", "name NCC", "name NESTED", "name OPT_A", "name PAREN_B", "name REST_ARG", "dynamic \"node:process\" handed out 2", "dynamic \"process\" handed out 1", "dynamic . #vars ] 1", "dynamic dp.env 1", "dynamic globalThis handed out 1", "dynamic k 2", "dynamic process handed out 3", "dynamic require(\"process\") handed out 3", "dynamic {...} = #vars ; 1", "dynamic {env} = globalThis 1", "dynamic {env} = process 2"}},
 		{"with (o) { wv = process.env }\n" + far + "wv.WITH_BODY;", []string{"name WITH_BODY"}},
 		{"x = process.env.BEFORE_ERROR; (", []string{"name BEFORE_ERROR", "dynamic unsure parse-error 1 c3fc96ecca78 1"}},
 	} {
@@ -718,6 +722,21 @@ func TestParseBundleEnvUnsureFiles(t *testing.T) {
 	}
 	if a.settle(0); slices.ContainsFunc(a.refs, func(ref envRef) bool { return ref.at >= 0 }) {
 		t.Errorf("refs out of order = %+v, want no place", a.refs)
+	}
+}
+
+// envCallee names a call by its callee, with a bundler's marks off.
+func TestEnvCallee(t *testing.T) {
+	t.Parallel()
+
+	for src, want := range map[string]string{"require$1(m)": "require", "__require2(m)": "require", "__nccwpck_require__(m)": "require", "__nccwpck_require__2(m)": "require", "__webpack_require__(m)": "require", "import(m)": "require", "__toESM(m)": "toESM", "_interopRequireWildcard(m)": "interopRequireWildcard", "createRequire(m)": "createRequire", "o.require(m)": ""} {
+		ast, err := js.Parse(parse.NewInputString(src), js.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := envCallee(ast.List[0].(*js.ExprStmt).Value.(*js.CallExpr)); got != want {
+			t.Errorf("envCallee(%s) = %q, want %q", src, got, want)
+		}
 	}
 }
 
@@ -832,9 +851,15 @@ func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 // small call reuses do not read as growth.
 func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
 	for name, shape := range map[string]func(int) string{
-		"a chain of .process":       func(n int) string { return "x" + strings.Repeat(".process", n) + ";" },
-		"a chain of .env":           func(n int) string { return "x" + strings.Repeat(".env", n) + ";" },
-		"a chain of an alias":       func(n int) string { return "p = process;x" + strings.Repeat(".p", n) + ";" },
+		"a chain of .process":      func(n int) string { return "x" + strings.Repeat(".process", n) + ";" },
+		"a chain of .env":          func(n int) string { return "x" + strings.Repeat(".env", n) + ";" },
+		"a chain of an alias":      func(n int) string { return "p = process;x" + strings.Repeat(".p", n) + ";" },
+		"lines of member chains":   func(n int) string { return strings.Repeat("x"+strings.Repeat(".b", n/16)+";", 64) },
+		"lines of .process chains": func(n int) string { return strings.Repeat("x"+strings.Repeat(".process", n/16)+";", 64) },
+		"lines of .default chains": func(n int) string {
+			return "p = process;" + strings.Repeat("x = p"+strings.Repeat(".default", n/16)+";", 64)
+		},
+		"lines of index chains":     func(n int) string { return strings.Repeat("x"+strings.Repeat("[\"process\"]", n/16)+";", 64) },
 		"a long name holding ocess": func(n int) string { return "x" + strings.Repeat("ocess", n) + ";" },
 		"a long name holding env":   func(n int) string { return "x" + strings.Repeat("env", n) + ";" },
 		"a long constant name":      func(n int) string { return "process.env[K];" + strings.Repeat("K", n) + ";" },
