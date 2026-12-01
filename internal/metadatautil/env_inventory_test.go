@@ -5,6 +5,8 @@ package metadatautil
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -214,5 +216,27 @@ func TestParseBundleEnv(t *testing.T) {
 	}
 	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,p[...] 2,process.env.has 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
 		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
+	}
+}
+
+// TestReadBundleEnvRefusesSymlinks fails on any symlink in the bundle, and
+// keeps each file's text from reaching into the next.
+func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
+	t.Parallel()
+
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `x = "SPLIT_NAME"`)
+	mustWriteText(t, filepath.Join(bundle, "b.js"), `in process.env;`)
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) {
+		t.Fatalf("ReadBundleEnv() = %v, %v; want no name across files", entries, err)
+	}
+	for _, link := range []string{"link.js", "link.txt", "dir"} {
+		if err := os.Symlink(bundle, filepath.Join(bundle, link)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("ReadBundleEnv() with %s = %v, want a symlink error", link, err)
+		}
+		os.Remove(filepath.Join(bundle, link))
 	}
 }
