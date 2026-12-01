@@ -614,6 +614,7 @@ COPY runtime/container/detached-stdin-wrapper.sh /usr/local/libexec/workcell/det
 COPY runtime/container/home-control-plane.sh /usr/local/libexec/workcell/home-control-plane.sh
 COPY runtime/container/provider-wrapper.sh /usr/local/libexec/workcell/provider-wrapper.sh
 COPY runtime/container/runtime-user.sh /usr/local/libexec/workcell/runtime-user.sh
+COPY runtime/container/gemini-env-guard.mjs /usr/local/libexec/workcell/gemini-env-guard.mjs
 COPY runtime/container/public-node-guard.mjs /usr/local/libexec/workcell/public-node-guard.mjs
 COPY runtime/container/entrypoint.sh /usr/local/libexec/workcell/entrypoint.sh
 
@@ -637,6 +638,7 @@ RUN mkdir -p /etc/claude-code \
     /usr/local/libexec/workcell/detached-stdin-wrapper.sh \
     /usr/local/libexec/workcell/development-wrapper.sh \
     /usr/local/libexec/workcell/entrypoint.sh \
+    /usr/local/libexec/workcell/gemini-env-guard.mjs \
     /usr/local/libexec/workcell/git-wrapper.sh \
     /usr/local/libexec/workcell/home-control-plane.sh \
     /usr/local/libexec/workcell/node-wrapper.sh \

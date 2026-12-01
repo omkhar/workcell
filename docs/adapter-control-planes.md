@@ -132,11 +132,25 @@ environment variables to an empty value, which Gemini reads as unset
 - `GEMINI_SYSTEM_MD`, `GEMINI_WRITE_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT`,
   `GEMINI_CLI_EXTENSION_REGISTRY_URI`, `NODE_OPTIONS` and the sandbox variables
 
-Gemini loads the first `.env` file it finds, such as `.gemini/.env` or
-`~/.gemini/.env`. It sets only variables that are not already set. The agent
-can write those files, so an empty value keeps a file from setting one again.
-Gemini deletes `GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the wrapper
-clears it but cannot pin it. It only picks the authentication type.
+Gemini loads the first `.env` file it finds, such as `.gemini/.env` in the
+workspace, a parent or a worktree, `~/.gemini/.env` or `~/.env`. It loads it at
+start and again when it reloads its settings, and sets only variables that are
+not already set. The agent can write those files.
+
+So Node loads `gemini-env-guard.mjs` before Gemini, and the guard keeps any
+variable that is not set at start from being set through `process.env`. It also
+keeps each variable that the wrapper pins to an empty value empty. Node's
+`process.loadEnvFile` writes through the same check, and a worker thread cannot
+share the environment. `scripts/container-smoke.sh` plants a name through each
+of these. Gemini sets `GEMINI_CLI_WORKTREE_HANDLED` and `NODE_DEBUG` itself, so
+the wrapper starts them empty and the guard lets them change. Gemini deletes
+`GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the wrapper unsets it, and the
+guard keeps a file from setting it.
+
+The wrapper sets each Gemini auth variable from the root-owned auth env mount,
+or to an empty value. The guard keeps that value. Gemini
+never takes one from `~/.gemini/.env`, the session copy that the agent can
+write.
 
 The wrapper also pins the `GEMINI_TELEMETRY_*` and `OTEL_*` variables that
 Gemini reads, so telemetry stays off and writes no prompt log. Gemini stops on
@@ -148,7 +162,8 @@ The wrapper pins the log and trace file variables and extra request headers.
 The authentication and token storage choices are pinned too, as are
 `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES` and the TLS variables. Endpoint
 variables such as `GOOGLE_GEMINI_BASE_URL` and `CODE_ASSIST_ENDPOINT` and the
-proxy variables stay with the egress controls.
+proxy variables stay with the egress controls. The guard keeps a `.env` file
+from setting one.
 
 It pins the OAuth callback host and port and the Cloud Workstations redirect
 host of Gemini's sign-ins. It pins the Bazel test variables, which make Gemini
