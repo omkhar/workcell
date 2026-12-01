@@ -851,6 +851,9 @@ func envArgument(src string, open, n int) (string, bool) {
 // -1 when its arguments may not scan.
 func envCallEnd(src string, i int) int {
 	open := envSkipForward(src, i)
+	for open < len(src) && src[open] == ')' { // (0, m.getVars)()
+		open = envSkipForward(src, open+1)
+	}
 	if open+1 < len(src) && src[open] == '?' && src[open+1] == '.' { // getEnv?.()
 		open = envSkipForward(src, open+2)
 	}

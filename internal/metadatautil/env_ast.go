@@ -41,8 +41,12 @@ type envAST struct {
 	ofs         map[js.IExpr]envOf  // what of found for a node
 	props       map[envProp]*js.Var // what a property or a function's return holds
 	propReads   []envPropRead
-	named       *js.Var // the holder of this.p, and of p by name alone
-	fn          envFn   // the function whose body this is
+	named       *js.Var  // the holder of this.p, and of p by name alone
+	global      *js.Var  // the holder of globalThis.p, window.p, global.p and self.p
+	self        *js.Var  // the object literal whose method this is, if any
+	close       js.IExpr // the read in groups before a property: (getEnv()).X
+	closes      int
+	fn          envFn // the function whose body this is
 	params      map[*js.Var]envParam
 	writes      map[*js.Var]int
 	imported    map[string]bool // names an import binds, which are no constants
@@ -115,6 +119,8 @@ type envRef struct {
 	name         string
 	at, gap      int
 	member, call bool // a property name after a dot; a call, read to its )
+	alone        bool // matched by its name alone
+	close        int  // the groups it closes: (getEnv()).X
 }
 
 type envASTCall struct {
@@ -207,6 +213,10 @@ func (a *envAST) of(e js.IExpr) envOf {
 			return envOf{k: envKindGlobal}
 		}
 		return envOf{v: envRoot(n)}
+	case *js.LiteralExpr:
+		if n.TokenType == js.ThisToken { // const {vars} = this
+			return envOf{v: a.holder(n)}
+		}
 	case *js.DotExpr:
 		y, _ := envName(n.Y)
 		if x, ok := n.X.(*js.Var); ok && string(x.Data) == "__webpack_require__" && string(y) == "g" {
@@ -232,6 +242,8 @@ func (a *envAST) of(e js.IExpr) envOf {
 			return envOf{k: envKindProcess}
 		} else if (envInterop[envCallee(n)] || envCopies[envPath(n.X)]) && len(n.Args.List) > 0 {
 			return a.memo(n, n.Args.List[0].Value, "")
+		} else if x := envCopied(n); x != nil { // JSON.parse(JSON.stringify(process.env))
+			return a.memo(n, x, "")
 		} else if fn := envCallFn(n.X); fn != (envFn{}) { // getEnv()
 			return a.held(a.returned(fn))
 		}
@@ -242,14 +254,47 @@ func (a *envAST) of(e js.IExpr) envOf {
 // envCopies are the calls whose value is a copy of their first argument.
 var envCopies = map[string]bool{"Object.freeze": true, "Object.seal": true, "structuredClone": true}
 
-// holder returns the variable a property of x belongs to: named for this.
+// envCopied returns the object that a copy through text or entries copies:
+// JSON.parse(JSON.stringify(x)) and Object.fromEntries(Object.entries(x)),
+// its entries filtered, mapped or sorted.
+func envCopied(n *js.CallExpr) js.IExpr {
+	switch x := envUnwrap(envArg(n, 0)); envPath(n.X) {
+	case "JSON.parse":
+		if c, ok := x.(*js.CallExpr); ok && envPath(c.X) == "JSON.stringify" {
+			return envArg(c, 0)
+		}
+	case "Object.fromEntries":
+		for c, ok := x.(*js.CallExpr); ok; c, ok = x.(*js.CallExpr) {
+			if envPath(c.X) == "Object.entries" {
+				return envArg(c, 0)
+			}
+			d, ok := c.X.(*js.DotExpr)
+			if !ok {
+				return nil
+			}
+			if y, _ := envName(d.Y); !envEntryMethods[string(y)] {
+				return nil
+			}
+			x = d.X
+		}
+	}
+	return nil
+}
+
+var envEntryMethods = map[string]bool{"filter": true, "map": true, "sort": true, "slice": true, "concat": true, "reverse": true}
+
+// holder returns the variable a property of x belongs to: global for the
+// global object, the object literal for this in its method, else named.
 func (a *envAST) holder(x js.IExpr) *js.Var {
 	switch n := envUnwrap(x).(type) {
 	case *js.Var:
+		if a.of(n).k == envKindGlobal {
+			return a.global
+		}
 		return envRoot(n)
 	case *js.LiteralExpr:
 		if n.TokenType == js.ThisToken {
-			return a.named
+			return cmp.Or(a.self, a.named)
 		}
 	}
 	return nil
@@ -286,6 +331,43 @@ func (a *envAST) prop(key envProp) *js.Var {
 func (a *envAST) keep(o envOf, key envProp) {
 	if (o.k > 0 || o.v != nil) && !a.second {
 		a.seed(o, a.prop(key))
+	}
+}
+
+// into gives the property (or return) key what e gives it, in pass one, as
+// walk gives a variable: through a group, the last of a comma list, either
+// branch of ?:, || or ??, the right of && or of an assignment, a spread, a
+// copy and Object.assign. It passes no function's body.
+func (a *envAST) into(e js.IExpr, key envProp) {
+	if e == nil || a.second {
+		return
+	}
+	a.keep(a.of(e), key)
+	switch n := envUnwrap(e).(type) {
+	case *js.CondExpr:
+		a.into(n.X, key)
+		a.into(n.Y, key)
+	case *js.BinaryExpr:
+		if n.Op == js.OrToken || n.Op == js.NullishToken {
+			a.into(n.X, key)
+		}
+		if op := slices.Index(envAssignOps, n.Op); op >= 0 && op < 4 || n.Op == js.OrToken || n.Op == js.NullishToken || n.Op == js.AndToken {
+			a.into(n.Y, key)
+		}
+	case *js.ObjectExpr:
+		for _, property := range n.List {
+			if property.Spread { // {...process.env}
+				a.into(property.Value, key)
+			}
+		}
+	case *js.CallExpr:
+		if envPath(n.X) == "Object.assign" {
+			for _, arg := range n.Args.List {
+				a.into(arg.Value, key)
+			}
+		} else if envCopies[envPath(n.X)] {
+			a.into(envArg(n, 0), key)
+		}
 	}
 }
 
@@ -473,11 +555,19 @@ func (a *envAST) place(end int) {
 
 // read notes in pass two a read of process.env through the property name at
 // at, or through a call when call is set.
-func (a *envAST) read(name string, at int, call bool) {
+func (a *envAST) read(name string, at int, call, alone bool, closes int) {
 	if at >= 0 {
 		a.reads = append(a.reads, len(a.refs))
-		a.refs = append(a.refs, envRef{name: name, at: at, gap: a.prev, member: true, call: call})
+		a.refs = append(a.refs, envRef{name: name, at: at, gap: a.prev, member: true, call: call, alone: alone, close: closes})
 	}
+}
+
+// closed returns the groups that close after n, the read of a property.
+func (a *envAST) closed(n js.IExpr) int {
+	if n == a.close {
+		return a.closes
+	}
+	return 0
 }
 
 func (a *envAST) ref(v *js.Var, role int) {
@@ -540,8 +630,8 @@ func (a *envAST) stmt(s js.IStmt) {
 			a.stmts(c.List)
 		}
 	case *js.ReturnStmt:
-		if a.fn != (envFn{}) && n.Value != nil && !a.second { // function getEnv() { return process.env }
-			a.walk(n.Value, a.prop(a.returned(a.fn)), envFn{}, envRoleRead)
+		if a.fn != (envFn{}) { // function getEnv() { return process.env }
+			a.into(n.Value, a.returned(a.fn))
 		}
 		a.seq(n.Value)
 	case *js.ThrowStmt:
@@ -611,6 +701,9 @@ func (a *envAST) destructure(e js.IExpr, o envOf, b js.IBinding) {
 				a.destructure(nil, step(o, envKeyName(*item.Key)), item.Value.Binding)
 			}
 		}
+		if n.Rest != nil { // const {A, ...rest} = process.env: a copy
+			a.seed(o, n.Rest)
+		}
 	case *js.BindingArray:
 		if list, ok := envUnwrap(e).(*js.ArrayExpr); ok {
 			for i, item := range n.List[:min(len(n.List), len(list.List))] {
@@ -640,8 +733,10 @@ func (a *envAST) target(e js.IExpr, o envOf, x js.IExpr) {
 		}
 	case *js.ObjectExpr:
 		for _, property := range t.List {
-			if property.Name != nil { // not ...rest
+			if property.Name != nil {
 				a.target(nil, step(o, envKeyName(*property.Name)), property.Value)
+			} else { // ({A, ...rest} = process.env): a copy
+				a.target(nil, o, property.Value)
 			}
 		}
 	case *js.ArrayExpr:
@@ -708,7 +803,11 @@ func (a *envAST) function(fn envFn, params js.Params, body js.BlockStmt) {
 }
 
 func (a *envAST) method(n *js.MethodDecl) {
-	a.function(a.member(n.Name), n.Params, n.Body)
+	fn := a.member(n.Name)
+	a.function(fn, n.Params, n.Body)
+	if n.Get { // get vars() { return process.env }: o.vars
+		a.seed(envOf{v: a.prop(a.returned(fn))}, cmp.Or(fn.v, a.prop(envProp{a.named, fn.name})))
+	}
 }
 
 // member passes the name of a class member or a method, and returns it as a
@@ -779,6 +878,9 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 			a.ref(n.Name, envRoleBind)
 		}
 		a.expr(n.Extends, envRoleRead)
+		self := a.self
+		defer func() { a.self = self }()
+		a.self = nil
 		for _, element := range n.List {
 			switch {
 			case element.StaticBlock != nil:
@@ -787,7 +889,7 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 				a.method(element.Method)
 			default:
 				fn := a.member(element.Name)
-				a.keep(a.of(element.Init), envProp{a.named, fn.name}) // this.vars, C.vars
+				a.into(element.Init, envProp{a.named, fn.name}) // this.vars, C.vars
 				a.value(element.Init, fn.v, fn)
 			}
 		}
@@ -807,14 +909,19 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 				name = envPropertyName(*property.Name)
 			}
 			if method, ok := property.Value.(*js.MethodDecl); ok {
+				self := a.self
+				if to != nil { // this in the method is the literal
+					a.self = envRoot(to)
+				}
 				a.method(method)
+				a.self = self
 			} else if role == envRoleBind {
 				a.expr(property.Value, role)
 			} else if property.Spread { // {...process.env} is a copy
 				a.value(property.Value, to, envFn{})
 			} else {
 				if to != nil { // {vars: process.env}
-					a.keep(a.of(property.Value), envProp{envRoot(to), name})
+					a.into(property.Value, envProp{envRoot(to), name})
 				}
 				a.value(property.Value, nil, envFn{name: name})
 			}
@@ -828,10 +935,17 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 		}
 		a.anchor(n.Tail)
 	case *js.DotExpr:
+		closes, x, groups := a.closed(n), n.X, 0
+		for g, ok := x.(*js.GroupExpr); ok; g, ok = x.(*js.GroupExpr) {
+			x, groups = g.X, groups+1
+		}
+		if groups > 0 { // (getEnv()).X, (o.vars).X
+			a.close, a.closes = x, groups
+		}
 		a.expr(n.X, envRoleRead)
 		if y, ok := envName(n.Y); ok && to == nil && a.second && role != envRoleBind && !envStepName(string(y)) {
 			if h := a.holder(n.X); h != nil && a.isEnv(a.lookup(envProp{h, string(y)})) { // opts.vars, not to a variable
-				a.read(string(y), a.offset(y), false)
+				a.read(string(y), a.offset(y), false, a.props[envProp{h, string(y)}] == nil, closes)
 			}
 		}
 		a.expr(n.Y, envRoleRead)
@@ -872,9 +986,18 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 			if into = into && to == nil; into {
 				to = t // the copy is t itself
 			}
+			key := envProp{}
+			if d, ok := n.Args.List[0].Value.(*js.DotExpr); ok { // Object.assign(o.vars, process.env)
+				if y, ok := envName(d.Y); ok {
+					key = envProp{a.holder(d.X), string(y)}
+				}
+			}
 			for _, arg := range n.Args.List {
 				if t != nil && arg.Value != t {
 					a.seed(a.of(arg.Value), t)
+				}
+				if key.v != nil {
+					a.into(arg.Value, key)
 				}
 				a.walk(arg.Value, to, envFn{}, role)
 			}
@@ -923,7 +1046,7 @@ func (a *envAST) binary(n *js.BinaryExpr) {
 		}
 		if y, ok := envName(x.Y); ok && op < 4 { // opts.vars = process.env
 			if h := a.holder(x.X); h != nil {
-				a.keep(a.of(n.Y), envProp{h, string(y)})
+				a.into(n.Y, envProp{h, string(y)})
 			}
 		}
 		a.expr(x, envRoleBind)
@@ -971,7 +1094,7 @@ func (a *envAST) call(n *js.CallExpr, to *js.Var) {
 	} else if envPresence[envPath(n.X)] {
 		a.key(envArg(n, 0), envArg(n, 1))
 	}
-	call := envASTCall{ref: -1, at: -1, optional: n.Optional, args: n.Args.List}
+	call, closes := envASTCall{ref: -1, at: -1, optional: n.Optional, args: n.Args.List}, a.closed(n)
 	switch x := envUnwrap(n.X).(type) {
 	case *js.Var:
 		call.fn = envFn{v: envRoot(x)}
@@ -986,9 +1109,9 @@ func (a *envAST) call(n *js.CallExpr, to *js.Var) {
 	a.expr(n.X, envRoleRead)
 	if call.fn != (envFn{}) && to == nil && a.second && a.isEnv(a.lookup(a.returned(call.fn))) { // getEnv().X
 		if call.fn.v != nil && len(a.refs) > refs {
-			a.reads, a.refs[len(a.refs)-1].call = append(a.reads, len(a.refs)-1), true
+			a.reads, a.refs[len(a.refs)-1].call, a.refs[len(a.refs)-1].close = append(a.reads, len(a.refs)-1), true, closes
 		} else if call.fn.v == nil {
-			a.read(call.fn.name, call.at, true)
+			a.read(call.fn.name, call.at, true, a.holder(envUnwrap(n.X).(*js.DotExpr).X) != a.named, closes) // o.get() matches any get by name
 		}
 	}
 	if call.places = a.helpers[call.fn]; len(call.places) > 0 {
@@ -1011,7 +1134,7 @@ func (a *envAST) constant(v *js.Var) (string, bool) {
 func (a *envAST) analyze(ast *js.AST) {
 	a.kinds, a.flows, a.steps, a.params = map[*js.Var]int{}, map[*js.Var][]*js.Var{}, map[*js.Var][]envStep{}, map[*js.Var]envParam{}
 	a.writes, a.values, a.helpers, a.imported, a.imports = map[*js.Var]int{}, map[*js.Var]string{}, map[envFn][]int{}, map[string]bool{}, map[string]int{}
-	a.top, a.ofs, a.props, a.named = &ast.Scope, map[js.IExpr]envOf{}, map[envProp]*js.Var{}, &js.Var{}
+	a.top, a.ofs, a.props, a.named, a.global = &ast.Scope, map[js.IExpr]envOf{}, map[envProp]*js.Var{}, &js.Var{}, &js.Var{}
 	a.stmts(ast.List)
 	for _, r := range a.propReads {
 		if v := a.lookup(r.key); v != nil {
@@ -1124,10 +1247,13 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 			if ref.call { // getEnv().X reads past the )
 				end, text = envCallEnd(src, end), text+"()"
 			}
+			for k := 0; k < ref.close && end >= 0; k++ { // (getEnv()).X reads past the group's )
+				end = min(envSkipForward(src, end)+1, len(src))
+			}
 			if ref.at < 0 || end < 0 {
 				dynamic.add("unsure place "+text, ref.gap)
 			} else {
-				reads = append(reads, envReceiver{start: ref.at, end: end, direct: true, positional: true, member: ref.member, text: text})
+				reads = append(reads, envReceiver{start: ref.at, end: end, direct: !ref.alone, positional: true, member: ref.member, text: text})
 			}
 		}
 		for _, k := range a.keys {
