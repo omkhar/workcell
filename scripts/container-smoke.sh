@@ -45,6 +45,7 @@ INJECTION_FIXTURE_ROOT=""
 INJECTION_BUNDLE_ROOT=""
 WORKSPACE_IMPORT_ROOT=""
 DETACHED_TTY_SMOKE_CONTAINER=""
+GEMINI_CANARY_CONTAINER=""
 DETACHED_TTY_SMOKE_SENTINEL=""
 DETACHED_TTY_ATTACH_PID=""
 declare -a WORKSPACE_IMPORT_ARGS=()
@@ -546,6 +547,9 @@ prepare_smoke_workspace() {
 }
 
 cleanup() {
+  if [[ -n "${GEMINI_CANARY_CONTAINER}" ]]; then
+    docker_cmd rm -f "${GEMINI_CANARY_CONTAINER}" >/dev/null 2>&1 || true
+  fi
   if [[ -n "${DETACHED_TTY_SMOKE_CONTAINER}" ]]; then
     docker_cmd rm -f "${DETACHED_TTY_SMOKE_CONTAINER}" >/dev/null 2>&1 || true
   fi
@@ -958,65 +962,84 @@ WORKCELL_GO_BIN="${GO_BIN}" \
 # Gemini's own loader for each place, then reports the names in process.env.
 # A planted name must not appear, and the guard must hold process.env. The
 # same runs without the guard must show each planted name, so the canary
-# still reaches the loader.
-gemini_env_canary_script="$(
+# still reaches the loader. The exec guard refuses real/node to any process
+# but the approved wrappers, so the canary holds one container open and
+# starts each node run with docker exec, which the container runtime makes
+# without the preloaded guard. Node still loads the guard, as in production.
+GEMINI_CANARY_CONTAINER="workcell-gemini-canary-smoke-$$"
+gemini_canary_dir=/tmp/workcell-gemini-canary
+gemini_canary_tree="${gemini_canary_dir}/ws/.gemini/worktrees/canary"
+gemini_canary_bundle=/opt/workcell/providers/node_modules/@google/gemini-cli/bundle
+gemini_canary_setup="$(
   cat <<'SCRIPT'
 set -euo pipefail
-c="$(mktemp -d)"
-cat >"${c}/probe.mjs"
-bundle=/opt/workcell/providers/node_modules/@google/gemini-cli/bundle
-tree="${c}/ws/.gemini/worktrees/canary"
+c="$1"
+tree="$2"
 mkdir -p "${c}/home/.gemini" "${tree}/.gemini" "${c}/plain" "${c}/empty"
+cat >"${c}/probe.mjs"
 printf '{"security":{"folderTrust":{"enabled":false}}}\n' >"${c}/home/.gemini/settings.json"
 printf 'WORKCELL_PLANTED_WS_GEMINI=1\n' >"${c}/ws/.gemini/.env"
 printf 'WORKCELL_PLANTED_WS=1\n' >"${c}/plain/.env"
 printf 'WORKCELL_PLANTED_WORKTREE=1\n' >"${tree}/.gemini/.env"
 printf 'WORKCELL_PLANTED_HOME_GEMINI=1\n' >"${c}/home/.gemini/.env"
 printf 'WORKCELL_PLANTED_HOME=1\n' >"${c}/home/.env"
-canary() {
-  local dirs="$1" guard="$2" want="$3"
+SCRIPT
+)"
+gemini_canary_filter="$(
+  cat <<'JQ'
+.guard == $guard and .kept == $guard and .written and (.fixed == true) == $guard and .loads > 0 and .errors == [] and ([.names[] | select(startswith("WORKCELL_PLANTED_"))] == ($want | sort))
+JQ
+)"
+gemini_canary() {
+  local dirs="$1" guard="$2" want="$3" log=""
+  local c="${gemini_canary_dir}"
   local -a imports=(--import "${c}/probe.mjs")
   [[ "${guard}" == false ]] || imports=(--import /usr/local/libexec/workcell/gemini-env-guard.mjs "${imports[@]}")
-  rm -f "${c}/out.json"
-  (cd "${c}/ws" && env -i PATH=/usr/bin:/bin HOME="${c}/home" \
-    WORKCELL_CANARY_BUNDLE="${bundle}" WORKCELL_CANARY_DIRS="${dirs}" \
-    WORKCELL_CANARY_OUT="${c}/out.json" WORKCELL_CANARY_SECONDS=8 \
-    GEMINI_API_KEY=canary-key GOOGLE_API_KEY= GOOGLE_GENAI_USE_GCA= \
-    GOOGLE_GENAI_USE_VERTEXAI= GOOGLE_CLOUD_PROJECT= GOOGLE_CLOUD_PROJECT_ID= \
-    GOOGLE_CLOUD_LOCATION= GOOGLE_CLOUD_REGION= CLOUD_ML_REGION= \
-    VERTEX_LOCATION= VERTEX_AI_LOCATION= GEMINI_CLI_WORKTREE_HANDLED= NODE_DEBUG= \
-    GEMINI_SYSTEM_MD= \
-    GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false \
-    /usr/local/libexec/workcell/real/node "${imports[@]}" "${bundle}/gemini.js" \
-    --approval-mode yolo -p canary >"${c}/log" 2>&1) || true
-  [[ "${guard}" == true ]] || want="${probe_names%]},${want#[}"
-  jq -e --argjson guard "${guard}" --argjson want "${want}" \
-    '.guard == $guard and .kept == $guard and .written and (.fixed == true) == $guard and .loads > 0 and .errors == [] and ([.names[] | select(startswith("WORKCELL_PLANTED_"))] == ($want | sort))' \
-    "${c}/out.json" >/dev/null || {
+  docker_cmd exec "${GEMINI_CANARY_CONTAINER}" rm -f "${c}/out.json"
+  log="$(docker_cmd exec -w "${c}/ws" \
+    -e PATH=/usr/bin:/bin -e HOME="${c}/home" \
+    -e WORKCELL_CANARY_BUNDLE="${gemini_canary_bundle}" -e WORKCELL_CANARY_DIRS="${dirs}" \
+    -e WORKCELL_CANARY_OUT="${c}/out.json" -e WORKCELL_CANARY_SECONDS=8 \
+    -e GEMINI_API_KEY=canary-key -e GOOGLE_API_KEY= -e GOOGLE_GENAI_USE_GCA= \
+    -e GOOGLE_GENAI_USE_VERTEXAI= -e GOOGLE_CLOUD_PROJECT= -e GOOGLE_CLOUD_PROJECT_ID= \
+    -e GOOGLE_CLOUD_LOCATION= -e GOOGLE_CLOUD_REGION= -e CLOUD_ML_REGION= \
+    -e VERTEX_LOCATION= -e VERTEX_AI_LOCATION= -e GEMINI_CLI_WORKTREE_HANDLED= -e NODE_DEBUG= \
+    -e GEMINI_SYSTEM_MD= \
+    -e GEMINI_CLI_NO_RELAUNCH=1 -e GEMINI_SANDBOX=false \
+    "${GEMINI_CANARY_CONTAINER}" \
+    /usr/local/libexec/workcell/real/node "${imports[@]}" "${gemini_canary_bundle}/gemini.js" \
+    --approval-mode yolo -p canary 2>&1)" || true
+  [[ "${guard}" == true ]] || want="${gemini_canary_probe_names%]},${want#[}"
+  docker_cmd exec "${GEMINI_CANARY_CONTAINER}" jq -e --argjson guard "${guard}" --argjson want "${want}" \
+    "${gemini_canary_filter}" "${c}/out.json" >/dev/null || {
     echo "Gemini env canary (guard ${guard}, ${dirs}) failed:" >&2
-    cat "${c}/out.json" "${c}/log" >&2 || true
+    docker_cmd exec "${GEMINI_CANARY_CONTAINER}" cat "${c}/out.json" >&2 || true
+    printf '%s\n' "${log}" >&2
     exit 1
   }
 }
+docker_cmd rm -f "${GEMINI_CANARY_CONTAINER}" >/dev/null 2>&1 || true
+docker_cmd run -d --name "${GEMINI_CANARY_CONTAINER}" --network none \
+  --entrypoint /bin/sleep "${IMAGE_TAG}" infinity >/dev/null
+docker_cmd exec -i "${GEMINI_CANARY_CONTAINER}" /bin/bash -c "${gemini_canary_setup}" bash \
+  "${gemini_canary_dir}" "${gemini_canary_tree}" <"${ROOT_DIR}/tests/gemini/env-canary-probe.mjs"
 # The names that the probe itself sets, which only the guard drops.
-probe_names='["WORKCELL_PLANTED_ASSIGN","WORKCELL_PLANTED_DEFINE","WORKCELL_PLANTED_LOADENVFILE","WORKCELL_PLANTED_NAMESPACE","WORKCELL_PLANTED_SET","WORKCELL_PLANTED_WORKER","WORKCELL_PLANTED_WORKER_CJS"]'
-dirs="${c}/ws:${c}/plain:${tree}:${c}/empty"
+gemini_canary_probe_names='["WORKCELL_PLANTED_ASSIGN","WORKCELL_PLANTED_DEFINE","WORKCELL_PLANTED_LOADENVFILE","WORKCELL_PLANTED_NAMESPACE","WORKCELL_PLANTED_SET","WORKCELL_PLANTED_WORKER","WORKCELL_PLANTED_WORKER_CJS"]'
+gemini_canary_dirs="${gemini_canary_dir}/ws:${gemini_canary_dir}/plain:${gemini_canary_tree}:${gemini_canary_dir}/empty"
 # The system setting advanced.ignoreLocalEnv makes Gemini skip a plain .env
 # file outside the home directory, so plain/.env loads only without it.
-want='["WORKCELL_PLANTED_HOME_GEMINI","WORKCELL_PLANTED_WORKTREE","WORKCELL_PLANTED_WS_GEMINI"]'
-if ! jq -e '.advanced.ignoreLocalEnv == true' /etc/gemini-cli/settings.json >/dev/null 2>&1; then
-  want="${want%]},\"WORKCELL_PLANTED_WS\"]"
+gemini_canary_want='["WORKCELL_PLANTED_HOME_GEMINI","WORKCELL_PLANTED_WORKTREE","WORKCELL_PLANTED_WS_GEMINI"]'
+if ! docker_cmd exec "${GEMINI_CANARY_CONTAINER}" jq -e '.advanced.ignoreLocalEnv == true' /etc/gemini-cli/settings.json >/dev/null 2>&1; then
+  gemini_canary_want="${gemini_canary_want%]},\"WORKCELL_PLANTED_WS\"]"
 fi
-canary "${dirs}" false "${want}"
-canary "${dirs}" true '[]'
+gemini_canary "${gemini_canary_dirs}" false "${gemini_canary_want}"
+gemini_canary "${gemini_canary_dirs}" true '[]'
 # ~/.env is read only when ~/.gemini/.env is not there.
-rm "${c}/home/.gemini/.env" "${c}/ws/.gemini/.env"
-canary "${c}/empty" false '["WORKCELL_PLANTED_HOME"]'
-canary "${c}/empty" true '[]'
-SCRIPT
-)"
-docker_cmd run --rm -i --network none --entrypoint /bin/bash "${IMAGE_TAG}" \
-  -c "${gemini_env_canary_script}" <"${ROOT_DIR}/tests/gemini/env-canary-probe.mjs"
+docker_cmd exec "${GEMINI_CANARY_CONTAINER}" rm "${gemini_canary_dir}/home/.gemini/.env" "${gemini_canary_dir}/ws/.gemini/.env"
+gemini_canary "${gemini_canary_dir}/empty" false '["WORKCELL_PLANTED_HOME"]'
+gemini_canary "${gemini_canary_dir}/empty" true '[]'
+docker_cmd rm -f "${GEMINI_CANARY_CONTAINER}" >/dev/null 2>&1 || true
+GEMINI_CANARY_CONTAINER=""
 
 mkdir -p "${ROOT_DIR}/tmp"
 align_path_for_mapped_runtime_user "${ROOT_DIR}/tmp" 0644 0755
