@@ -262,6 +262,50 @@ func TestParseBundleEnv(t *testing.T) {
 		{"f(`a//b`,\nprocess.env);", "dynamic / process.env )"},
 		{"/* c\n// d */ process\n.env.SECRET_NAME;", "name SECRET_NAME"},
 		{"x = \"// typeof\\\n\" +\nprocess.env;", "dynamic + process.env ;"},
+		// Round 9: every use of a process object, an alias or a "process"
+		// string is handed out but the read forms the extractor resolves: an
+		// import, a class field, a string outside require() and obj[], a long
+		// comment, a [ after any reserved word, and a template placeholder.
+		{`import p from "process"; const k = "env"; x = p[k].FOO;`, "dynamic p[...]"},
+		{`import * as p from "node:process"; g(p);`, "dynamic p handed out"},
+		{`import * as p from "node:process"; g(p.default);`, "dynamic p handed out"},
+		{`import p from "node:process"; x = p.env.SECRET_NAME;`, "name SECRET_NAME"},
+		{`import { default as p } from "process"; p[k];`, `dynamic "process" handed out`},
+		{`import("process").then(m => m.default[k]);`, `dynamic "process" handed out`},
+		{`export { process as p };`, "dynamic process handed out"},
+		{`const p = process; export { p as q };`, "dynamic p handed out"},
+		{`class C { p = process; m() { return this.p[k] } }`, "dynamic p[...]"},
+		{`class C { p = process; m() { f(this.p) } }`, "dynamic this.p handed out"},
+		{`class C { #p = process; m() { f(this.#p) } }`, "dynamic this.#p handed out"},
+		{`class C { static p = process } f(C.p);`, "dynamic C.p handed out"},
+		{`const p = require2("process"); p[k];`, `dynamic "process" handed out`},
+		{`const p = process.getBuiltinModule("process"); p[k];`, `dynamic "process" handed out`},
+		{`const p = Reflect.get(globalThis, "process"); p[k];`, `dynamic "process" handed out`},
+		{"f(require\n(\"process\"));", `dynamic "process" handed out`},
+		{`const {"process": p} = globalThis; p[k];`, `dynamic "process" handed out`},
+		{`const {["process"]: p} = globalThis; p[k];`, `dynamic "process" handed out`},
+		{`const RESOURCE = "process";`, `dynamic "process" handed out`},
+		{`require("process")?.[k];`, "dynamic process[...]"},
+		{`f(require("process").default);`, `dynamic require("process") handed out`},
+		{`globalThis["proc" + "ess"]["e" + "nv"]["FOO"];`, "dynamic globalThis[...]"},
+		{`f(globalThis);`, "dynamic globalThis handed out"},
+		{"f(process /* " + strings.Repeat("a", 1100) + " */);", "dynamic process handed out"},
+		{"f(/* " + strings.Repeat("a", 1100) + " */ process);", "dynamic process handed out"},
+		{"process // " + strings.Repeat("a", 1100) + "\n.env.FOO;", "dynamic process handed out"},
+		{"const p = process; p /* " + strings.Repeat("a", 1100) + " */ [k];", "dynamic p handed out"},
+		{"let K = \"A\"; for(;;){ break\n[K] = [\"B\"] } process.env[K];", "dynamic K"},
+		{"let K = \"A\"; for(;;){ continue\n[K] = [\"B\"] } process.env[K];", "dynamic K"},
+		{"let K = \"A\"; debugger\n[K] = [\"B\"]; process.env[K];", "dynamic K"},
+		{"tag`${process}`;", "dynamic process handed out"},
+		{"x = `${a, process}`;", "dynamic process handed out"},
+		{"f(await [process]);", "dynamic process handed out"},
+		{"f(typeof [process]);", "dynamic process handed out"},
+		{"f(new [process]);", "dynamic process handed out"},
+		{"f(`process`);", "dynamic `process` handed out"},
+		{"x = `//` //\nprocess;", "dynamic process handed out"},
+		{`import * as p from "node:process"; g(p?.default);`, "dynamic p handed out"},
+		{"o" + strings.Repeat(".a1", 120) + ".env.FOO;", "name FOO"},
+		{"let K = \"A\"; process.env[K]; x = a" + strings.Repeat(".a", 200) + "...K;", "dynamic K"},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
@@ -271,7 +315,7 @@ func TestParseBundleEnv(t *testing.T) {
 			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
 		}
 	}
-	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`} {
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`, `if (x === "process" || "process" == x) {} switch (x) { case "process": }`, `import process2 from "node:process"; x = process2.argv;`, `x = obj.process(a); this.process = null;`} {
 		if got := ParseBundleEnv(src); len(got) != 0 {
 			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
 		}
@@ -305,5 +349,36 @@ func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 			t.Fatalf("ReadBundleEnv() with %s = %v, want a symlink error", link, err)
 		}
 		os.Remove(filepath.Join(bundle, link))
+	}
+}
+
+// TestParseBundleEnvWalksInLinearWork feeds the reader shapes that once
+// rescanned a chain, a name or a list per use, and counts the bytes it walks
+// and the heap bytes it allocates for n and 4n. It warms up at 4n, and holds
+// the bytes for n to at least the text's length, so pooled buffers that a
+// small call reuses do not read as growth.
+func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
+	for name, shape := range map[string]func(int) string{
+		"a chain of .process":       func(n int) string { return "x" + strings.Repeat(".process", n) + ";" },
+		"a chain of .env":           func(n int) string { return "x" + strings.Repeat(".env", n) + ";" },
+		"a chain of an alias":       func(n int) string { return "p = process;x" + strings.Repeat(".p", n) + ";" },
+		"a long name holding ocess": func(n int) string { return "x" + strings.Repeat("ocess", n) + ";" },
+		"a long name holding env":   func(n int) string { return "x" + strings.Repeat("env", n) + ";" },
+		"a long constant name":      func(n int) string { return "process.env[K];" + strings.Repeat("K", n) + ";" },
+		"a list of a constant":      func(n int) string { return "process.env[K];f(" + strings.Repeat("K,", n) + ");" },
+		"an import list":            func(n int) string { return "process.env[K];import {" + strings.Repeat("K,", n) + "} from \"m\";" },
+		"an export list":            func(n int) string { return "process.env[K];export {" + strings.Repeat("K,", n) + "};" },
+		"a list with no brace":      func(n int) string { return "process.env[K];" + strings.Repeat("K, ", n) },
+		"a sum of .env strings":     func(n int) string { return "x" + strings.Repeat("+\".env\"", n) + ";" },
+		"a spread of a constant":    func(n int) string { return "process.env[K];x" + strings.Repeat("...K", n) + ";" },
+		"a list of process strings": func(n int) string { return "f(" + strings.Repeat("\"process\",", n) + ");" },
+	} {
+		small, large := shape(2048), shape(8192)
+		ParseBundleEnv(large)
+		a := measureShellWork(func() { ParseBundleEnv(small) })
+		b := measureShellWork(func() { ParseBundleEnv(large) })
+		if a.scanned == 0 || b.scanned > linearWorkRatio*a.scanned || !raceEnabled && b.bytes > linearWorkRatio*max(a.bytes, uint64(len(large))) {
+			t.Errorf("ParseBundleEnv with %s walked %d and %d bytes and allocated %d and %d for 2048 and 8192, want at most %d times", name, a.scanned, b.scanned, a.bytes, b.bytes, linearWorkRatio)
+		}
 	}
 }
