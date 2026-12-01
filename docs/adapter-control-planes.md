@@ -176,6 +176,56 @@ The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
 `--is-command` (`internal/providerpolicy/providerpolicy.go`).
 
+### Gemini admin policy
+
+Workcell installs a root-owned Gemini admin policy at
+`/etc/gemini-cli/policies/workcell.toml` from
+`adapters/gemini/admin-policy.toml`. Its rules outrank every user and workspace
+rule and each tool setting. While that file is present, Gemini ignores
+`adminPolicyPaths` in settings. The policy keeps the decisions of Gemini's own
+policy files, so a policy file or setting that the agent writes cannot widen
+them. Yolo mode is unchanged.
+
+In the default and autoEdit modes, Gemini asks before `run_shell_command`,
+`activate_skill` and `enter_plan_mode`. In the default mode, it also asks
+before `write_file`, `replace` and `web_fetch`. A run with no terminal turns
+each prompt into a refusal, so it cannot enter plan mode. Outside plan mode,
+`exit_plan_mode` stays refused, because it would switch such a run to yolo.
+
+Outside yolo mode, Gemini runs no subagent, since `invoke_agent` stays refused
+there. A subagent starts its own MCP servers. A prompt for `invoke_agent` would
+not guard it, because Gemini checks the subagent under its own name.
+
+In plan mode, Gemini runs no shell command and changes only plan files. It
+asks before `web_fetch`, `activate_skill` and leaving plan mode.
+
+Gemini runs no MCP tool outside yolo mode, whoever trusts or allows its server.
+
+The Gemini system settings set `security.disableAlwaysAllow`, so Gemini saves
+no "always allow" answer. They empty `tools.discoveryCommand` and
+`tools.callCommand`, so Gemini runs no tool discovery command. They also turn
+off `experimental.autoMemory` and Gemini's own sandbox.
+
+`scripts/container-smoke.sh` plants a policy file and each of these settings
+in both the user and the workspace settings. It plants `policyPaths`,
+`adminPolicyPaths`, `tools.core`, `tools.allowed` and a trusted MCP server too.
+It then checks the decision of Gemini's own policy engine for each mode. For
+each call that the policy asks about, it also checks that the tool shows a
+prompt.
+
+The policy covers tool calls only. These paths remain open:
+
+- An MCP server in Gemini's settings starts without a prompt.
+- A read-only shell command such as `ls`, `cat` or `id` on workspace files
+  runs without a prompt, as in Gemini's own policy.
+- In autoEdit mode, a file change or a web fetch shows no prompt, as upstream.
+  Gemini skips the prompt for those tools in that mode even when a policy asks.
+- `read_mcp_resource` and `list_mcp_resources` read from an MCP server without
+  a prompt in every mode, as in Gemini's own read-only policy.
+- The agent can change `trustedFolders.json` during a session.
+- In plan mode, a policy file that the agent writes can allow `write_todos`
+  and the tracker tools. Those tools change only Gemini's own task list.
+
 ### Provider trust and permissions
 
 Workcell controls permissive CLI options, saved permissions, and remote control.
