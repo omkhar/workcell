@@ -205,6 +205,8 @@ The policy covers tool calls only. These paths remain open:
   runs without a prompt, as in Gemini's own policy.
 - In autoEdit mode, a file change or a web fetch shows no prompt, as upstream.
   Gemini skips the prompt for those tools in that mode even when a policy asks.
+- `read_mcp_resource` and `list_mcp_resources` read from an MCP server without
+  a prompt in every mode, as in Gemini's own read-only policy.
 - The agent can change `trustedFolders.json` during a session.
 - In plan mode, a policy file that the agent writes can allow `write_todos`
   and the tracker tools. Those tools change only Gemini's own task list.
