@@ -2208,7 +2208,19 @@ var geminiOtelEnvPins = []string{
 	"OTEL_TRACES_SAMPLER_ARG",
 }
 
-// providerLauncherAuthorityChecks returns the one hundred seventy-nine provider-launcher-authority
+// geminiWrapperCase is the start of the gemini case in provider-wrapper.sh.
+const geminiWrapperCase = `  gemini)
+    sanitize_gemini_sandbox_env
+    pin_gemini_auth_env
+    workcell_provider_policy_check gemini "$@"
+    workcell_verify_control_plane_path "/usr/local/libexec/workcell/gemini-env-guard.mjs"
+    # Gemini CLI self-relaunch conflicts with Workcell's protected exec boundary.
+    GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false exec /usr/local/libexec/workcell/real/node \
+      --import /usr/local/libexec/workcell/gemini-env-guard.mjs \
+      "$(gemini_provider_script_path)" \
+`
+
+// providerLauncherAuthorityChecks returns the one hundred eighty-one provider-launcher-authority
 // invariants in the same order as the former inline block in
 // scripts/verify-invariants.sh (the block between the Copilot / docker-run
 // group `go_verify_citools` call and the pinned-native-Claude-exec probe at the
@@ -2347,6 +2359,22 @@ func providerLauncherAuthorityChecks() []check {
 			message:    "Expected provider wrapper to pin Gemini native sandbox off on the managed path",
 			targetFile: providerWrapperRelPath,
 		},
+		// The whole gemini case, in order: the env is set before Gemini
+		// runs, and Node loads the verified guard before the Gemini script.
+		check{
+			kind:       kindPresent,
+			pattern:    geminiWrapperCase,
+			message:    "Expected provider wrapper to pin the Gemini env, verify the env guard and load it before Gemini runs",
+			targetFile: providerWrapperRelPath,
+		},
+		// Gemini writes these two itself, so they start set and the guard
+		// lets them change.
+		check{
+			kind:       kindPresent,
+			pattern:    "export GEMINI_CLI_WORKTREE_HANDLED=\"\"\n  export NODE_DEBUG=\"\"\n",
+			message:    "Expected provider wrapper to set the env names that Gemini writes itself before Gemini runs",
+			targetFile: providerWrapperRelPath,
+		},
 		check{
 			kind:       kindPresent,
 			pattern:    `copilot_github_token="$(workcell_load_copilot_github_token)"`,
@@ -2406,7 +2434,7 @@ func providerLauncherAuthorityChecks() []check {
 	return cs
 }
 
-// CheckProviderLauncherAuthority runs the one hundred seventy-nine provider-launcher-authority
+// CheckProviderLauncherAuthority runs the one hundred eighty-one provider-launcher-authority
 // invariants against the repo rooted at rootDir, in the shell's original order.
 // It returns nil when every invariant holds (the shell's exit 0), or an error
 // whose message equals the shell's stderr for the first violated invariant (the
