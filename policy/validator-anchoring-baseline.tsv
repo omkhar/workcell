@@ -54,7 +54,7 @@ internal/metadatautil	ShellFailOpenFindings	06134532,0ddcfb6a,1084ab9c,3889c75c,
 internal/metadatautil	ShellInvocations	271020c4,309ab859,d01d658c	the comparisons find the entry guard's fixed assignment line and any use of workcell_entry_root other than its plain expansion, which the reader keeps no words for
 internal/metadatautil	TestCheckPinnedInputsRejectsBaseImageOnAnotherRepository	9b6d6e87	test fixture: the anchored pattern locates the one whole ARG line that each case rewrites
 internal/metadatautil	TestUpstreamRefreshPublishIfAndRederiveInputModel	3521f178	checks that the one publish input expression of the workflow is the reviewed rederive fallback before the test evaluates it
-internal/metadatautil	TestParseBundleEnv	a4485f7b	test fixture: reads the "!" marker that the table itself writes on an absent entry
+internal/metadatautil	TestParseBundleEnv	225a9a57,4a8870e4,a4485f7b	test fixture: reads the "!" marker that the table itself writes on an absent entry
 internal/metadatautil	claudeMentionPin	4a5debeb	test helper: finds the one pinned action reference so each test rewrites the real pin
 internal/metadatautil	TestClaudeMentionWorkflowRejectsChanges	f0b79fb3	test fixture: locates the text each negative row rewrites
 internal/metadatautil	TestClaudeMentionWorkflowShape	0087c4d7,118724b0,45cddd2f,7c7b6223	test reads decoded YAML fields: the gate expression and the claude_args value
@@ -80,9 +80,9 @@ internal/metadatautil	envObjectReceiver	55a15829,b4f4d2d6	the patterns read the 
 internal/metadatautil	envOperandEnds	0fbcd6d7,94dc7580	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envProcessKeys	0f75f548,1093403f,432c6744,5c1228e1,5c79ab26,5c7b9f9e,6a4b07fa,7ef1de41,8438d5e7,8e9e70e9,a21be5ac,a37f7a0f,bfdd5c6d,c499d5d2,c5e4d3b2,d201c3fc,db99e412,dff540fe,edc88799,f6fd6ea9	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envProcessMember	03b1d17a,1515e1db,2a5d7342,3837c632,38956b91,6af2efd3,6af2efd3,6cc0080e,74ae791a,79579baf,853480fe,93b89a4a,c43e2f18,c9c535ee	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envProtoWrites	2600e75d,29c53ded,69110e1c,9ef3c575,a5dd97ca,c0923db0	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envRoutes	1440277a,1a03b640,223a36c3,65a30927,72744297,73cb9cf1,8a3024bc,9d2a71c4,c4c9007f,c8f176b6,cb6fde6c,d42728ce,d8fbb927,f5226c8f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envSafeValue	1e81836b,9ad2cbf5,d2c3a127,ebbdddd2	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envProtoWrites	2600e75d,29c53ded,9ef3c575,a5dd97ca,c0923db0	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envRoutes	1440277a,1a03b640,61f29fc9,65a30927,72744297,73cb9cf1,8a3024bc,9d2a71c4,c4c9007f,c8f176b6,cb6fde6c,d42728ce,d8fbb927,f5226c8f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envSafeValue	1e81836b,2da02b93,95bf8f88,c6519832,d2c3a127,ebbdddd2	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSkipBack	511844e3,b40f8ea7,b8e88377,c2c8abad,e3cc3a75	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSkipForward	34b45467	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envStripComments	da561ff5	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
@@ -827,3 +827,5 @@ internal/metadatautil	DependabotInputs.review	d75374a2	the regexp checks the sha
 internal/metadatautil	DependabotInputs.scope	4456479c,ec8a9165,f09b90b8,fc71f80a	each changed line of a workflow file must match a whole-line pinned uses: pattern and pair by action, or the PR is left
 internal/metadatautil	NewDependabotInputsFromEnv	2aadbe52	the regexp checks the owner/name shape of GITHUB_REPOSITORY
 internal/metadatautil	TestDependabotInputsRun	0343a74e,11d9f8a4,a2ff483a,cba7ed62,e3b9ca28,f48c5763	a test assertion on the output and request bodies that the code under test produces
+
+internal/metadatautil	envFindAll	0b824976,6a1d2b64,9e592e4d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
