@@ -475,6 +475,7 @@ internal/metadatautil	workflowRefHits	67df4185,a8f1f86a,b5a33b9b	unreviewed debt
 internal/metadatautil	wrappedCommand	3e44657e,53923640,67f3396f,6a96b240,6c88352a,8949f85e,b0f0a35b,c83453df,cd42118c,ce48222a,e200d8a8	unreviewed debt: review the subject, then port or justify
 internal/testkit	TestCopilotReleaseCheckGuardsEachLocalOnlyBranch	6a60f3ff,b059be7d	pins the reviewed local-run guard on each skip and cache branch of verify-upstream-copilot-release.sh; the guard helpers' behaviour is tested by the TestGitHubRelease* tests
 internal/testkit	TestGitHubUnauthenticatedGetNamesTheSpentQuota	3288323f,b0624deb,c60f58bc	a test assertion on the refusal text or rendered output that the test itself produces
+internal/testkit	TestProviderWrapperPinsGeminiAuthEnv	945ec3ae	counts definitions of one function name in a shell script; bash keeps no record of a replaced definition, so no decoder sees a second one; the probe in the same test runs the one definition and checks its behaviour
 internal/testkit	TestToolPinImageConsumersRejectOtherRepositories	55750ef1	a test assertion on the refusal text that the script under test prints
 internal/testkit	TestUninstallRefusesSymlinkedScript	d2735c1b	the search checks the output of an uninstall run through a symlink, not script text
 internal/testkit	TestEntryScriptsCarryTheGuard	1066927e,12420dcc,2df9475b,434e08a4,752130ca,7780a891,7780a891,8466149b,8cf3431e,adec2185,b074a35d,c024b1d1,d9718b27,e4434337,e4f56ad9,e5cf8918,e614513e,f07ffd4e	the checks read a git ls-files mode field, a script's shebang line and its leading lines, and the launcher's guard block, which are the subject of the entry-script rule, not a command search
@@ -543,6 +544,7 @@ internal/testkit	TestFastPrePushSkipsDocGatesWithoutMarkdown	b59bb502	unreviewed
 internal/testkit	TestFastPrePushSkipsGoGatesWithoutGo	0d8be8c4,61f93494,8580c2d1,d741ef77	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestFastPrePushSpellchecksOnlyCIDocFiles	d6cae77f	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestFastPrePushSpellchecksOptionLikePath	b188c11e	unreviewed debt in a test: review the subject, then port or justify
+internal/testkit	TestGeminiAuthEnvListsAgree	8fb04405,af69dcdb,b683ada7,ec794bfa	compares one name list across a JavaScript module and two shell scripts, which share no decoder; the guard, wrapper and auth-file tests check each list in use
 internal/testkit	TestGenerateHomebrewFormulaPinsExplicitVersion	edd9e5ee	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestGitHubWorkflowsVerifyHostedInstallEvidence	31afe176,5d022c72,a577f919,c8be93e3	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestGoHostutilCachedBinary	9327b2df,a72ab7bc,e8fd8c52,e8fd8c52,e8fd8c52	unreviewed debt in a test: review the subject, then port or justify
@@ -610,10 +612,10 @@ internal/testkit	TestUpstreamRefreshOverlapStep	30ee2c4a,ef7903e0	unreviewed deb
 internal/testkit	TestUpstreamRefreshPublishBodyIgnoresArtifactText	4df42406,7f89ddc5	a test assertion on the rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshPublishFailedRederiveHoldsOnlyToolchain	465cf9af,817bb320,efaec9b3	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshPublishLocalChecks	4fbe5eab,bdc0220f,bdc0220f,fd7decae	unreviewed debt in a test: review the subject, then port or justify
-internal/testkit	TestUpstreamRefreshPublishToolchainCandidate	00c15fc2,0cb3d25a,8e84b10b,95bce94b,9e46d87a,aa33a174,aa33a174	a test assertion on the refusal text or rendered output that the test itself produces
+internal/testkit	TestUpstreamRefreshPublishToolchainCandidate	00c15fc2,0cb3d25a,49345d18,8e84b10b,95bce94b,9e46d87a,aa33a174,aa33a174	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshRederive	28e8b686,84192fd0,cfac3310	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshScopeGuard	5d2dcbca	unreviewed debt in a test: review the subject, then port or justify
-internal/testkit	TestUpstreamRefreshSplitDryRun	09b8f877,10eec93a,4561edc6,5f4bee45,70d8c1a9,809ad8df,84d882d1,84d882d1,b12cdf05,b8f34d1a,b8f34d1a,f1d02810,fbdcbbb8	unreviewed debt in a test: review the subject, then port or justify
+internal/testkit	TestUpstreamRefreshSplitDryRun	10eec93a,3ff6c3d6,4561edc6,5f4bee45,70d8c1a9,809ad8df,84d882d1,84d882d1,b12cdf05,b8f34d1a,b8f34d1a,c6f5afd3,f1d02810,fbdcbbb8	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestUpstreamRefreshToolchainScopeGuardScript	d48af49d,d6ea62d5,edd8763b	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestValidateRepoExecutesPublicContractHistoryGate	4e0b3a69	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestValidateRepoRejectsStaleMarkdownlintInstall	bef5cf72,e6974c0f	unreviewed debt in a test: review the subject, then port or justify

@@ -211,8 +211,8 @@ The workflow makes two candidates. Each candidate starts from the same `main` co
 
 | Candidate | Updater | Contents | Result |
 | --- | --- | --- | --- |
-| `provider` | `update-provider-pins.sh --apply` | Provider pins only | Scope guard, then auto-merge after approval |
-| `toolchain` | `update-upstream-pins.sh --apply --toolchain-only` | All other pins | Toolchain scope guard and re-derivation, then human review |
+| `provider` | `update-provider-pins.sh --apply` | Provider pins only | Scope guard, then `bot-merge.yml` |
+| `toolchain` | `update-upstream-pins.sh --apply --toolchain-only` | All other pins | Toolchain scope guard and re-derivation, then `bot-merge.yml` |
 
 The `provider` candidate contains only these changes:
 
@@ -247,7 +247,7 @@ No person classifies such an option, and the certified policy passes it to the C
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |
 | `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read` | Builds the candidates and updates the tracking issue. |
-| `scope-guard` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-scope-guard.sh` on the `provider` patch, and with `--toolchain` on the `toolchain` patch, each as a non-blocking step: its result decides whether the PR may auto-merge, and its failure does not fail the job. |
+| `scope-guard` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-scope-guard.sh` on the `provider` patch, and with `--toolchain` on the `toolchain` patch, each as a non-blocking step: its result decides whether the PR waits for a person, and its failure does not fail the job. |
 | `rederive` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-rederive.sh` on the `toolchain` candidate as a non-blocking step: its failure holds the toolchain candidate and does not fail the job. |
 | `publish` | `upstream-refresh` | GitHub App token | Opens the PRs with `scripts/ci/upstream-refresh-publish.sh`. |
 | `report` | none | none | Fails the run when a kind failed. |
@@ -373,13 +373,13 @@ The provider scope guard allows only these changes:
 
 A lockfile change to any other package, for example a new transitive dependency, fails the guard.
 
-If the guard passes, `publish` runs `gh pr merge --auto --merge --match-head-commit` on the signed `provider` commit.
+`publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).
+If the guard passes, it leaves the PR for `bot-merge.yml`, which runs the guard again.
 Every provider waits for `cooloff_hours = 48` in [`policy/provider-bumps.toml`](../policy/provider-bumps.toml) before a bump is eligible.
-The required checks and a person's approval still gate the merge.
 
 The `refresh` job creates the `needs-human-review` label, because the App token cannot create labels.
-If the guard fails, `publish` adds the `needs-human-review` label and does not enable auto-merge.
-A `toolchain` PR always gets the `needs-human-review` label, and `publish` never enables auto-merge on it.
+If the guard fails, `publish` adds the `needs-human-review` label (`scripts/ci/upstream-refresh-publish.sh`), and bot merge does not merge the PR.
+`publish` opens a `toolchain` PR only when its guard and its re-derivation passed, so the PR has no label.
 Its PR body and the audit comment list each pin line it changes, the old line and then the new line.
 
 The toolchain scope guard applies the patch to the base commit in a private index.
@@ -417,17 +417,11 @@ So a change of the digest alone, and any other value, publishes only when the re
 `publish` posts an audit comment on the tracking issue.
 The comment lists each PR, its commit, the merge decision, the cool-off policy, and the bumped versions.
 
-### Accepted risk: writer push after auto-merge
+### Writer push to a bump branch
 
-A repository writer can push to the bump branch after `publish` arms auto-merge.
-A `pull_request` job cannot stop a writer who can rewrite that job.
-The base-trusted fix is `pull_request_target`.
-That fix would widen a repository security contract.
-
-The repository has one writer, so the owner accepted this risk.
-The `--match-head-commit` flag checks the head only when `publish` arms auto-merge.
-The flag does not pin the head after that point.
-Revisit this risk when a second maintainer gets write access.
+`branch-writers` excludes `codex/upstream-refresh-*`, so a repository writer can push to a bump branch.
+`publish` arms no auto-merge, so that push alone merges nothing.
+`bot-merge.yml` holds a bump PR until a ruleset keeps writers off its branch.
 
 ### Upstream refresh administrator steps
 

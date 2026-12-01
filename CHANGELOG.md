@@ -23,6 +23,9 @@ The GitHub Releases page contains old details that are not in this file.
   pins for bot branches (`policy/github-hosted-controls.toml`).
   Bot merge trusts a pin only after that audit passed on the head of `main`
   (`internal/metadatautil/hostedcontrols_audit_gate.go`).
+- `bot_merge_rulesets` pins the `upstream-refresh-writers` and
+  `dependabot-writers` rulesets, so bot merge can merge green bot PRs
+  (`policy/github-hosted-controls.toml`).
 - `--target apple-container` selects the preview-only
   `local_vm/apple-container/per-session-vm` target. On Apple Silicon macOS 27
   or later, `--dry-run` prints a reviewed plan and `--doctor` prints
@@ -178,6 +181,14 @@ The GitHub Releases page contains old details that are not in this file.
   It first snapshots the worktree and prints that id as
   `pre_restore_snapshot_id`. It appends a `session_restore` audit record and
   signs the audit head again.
+- Gemini now runs with `gemini-env-guard.mjs`. A `.env` file can no longer set
+  a variable that the wrapper did not set, even when Gemini reads it again.
+  Node's `process.loadEnvFile` goes through the guard, and a worker thread
+  cannot share the environment.
+  The wrapper sets each Gemini auth variable from the auth env mount, or to an
+  empty value, and never from `~/.gemini/.env`. Container smoke plants `.env` files and
+  checks that none of their variables reaches Gemini
+  (`tests/gemini/env-canary-probe.mjs`).
 
 ### Security hardening
 

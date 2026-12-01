@@ -298,7 +298,11 @@ host, the Git index, or the container view holds it.
 
 The `.gemini/` mask does not copy a tracked `.gemini/.env` file. The Gemini
 system settings at `/etc/gemini-cli/settings.json` have precedence over
-workspace settings. They disable Gemini hooks and ignore the workspace `.env` file.
+workspace settings. They disable Gemini hooks and set `advanced.ignoreLocalEnv`,
+which skips only a plain `.env` file: Gemini still reads
+`/workspace/.gemini/.env`. That file is harmless because the provider wrapper
+loads an env guard. No `.env` file can set a variable through `process.env`
+that the wrapper did not set.
 
 Workcell also masks Git execution-control paths for the workspace repository and
 its submodules. These paths are `hooks`, `config`, `config.worktree`, and
@@ -925,8 +929,11 @@ depth:
 
 - Codex requirements at `/etc/codex/requirements.toml`, and Codex rules
 - Claude managed settings and Bash hook
-- Gemini system settings at `/etc/gemini-cli/settings.json`, managed user
-  settings, and trusted-folder seed
+
+Gemini has no such control yet. The agent can write `~/.gemini`, and a policy
+file or a setting there can turn off the confirmations that Gemini asks for.
+The Gemini system settings and env guard do not stop that. A root-owned Gemini
+admin policy that those files cannot override is the planned fix.
 
 The session seed verifies each root-owned file against the control-plane
 manifest before the provider starts.
