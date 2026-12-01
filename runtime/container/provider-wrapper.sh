@@ -305,10 +305,12 @@ sanitize_gemini_sandbox_env() {
   local env_name=""
 
   # Gemini copies each key of the first .env file it finds (.gemini/.env in
-  # the workspace or a parent, ~/.gemini/.env, ~/.env) into its environment
-  # unless the variable is already set, and the agent can write those files.
-  # So each variable below is set to an empty value, which every Gemini read
-  # treats as unset, and a .env file cannot set it again. The exec sets
+  # the workspace, a parent or a worktree, ~/.gemini/.env, ~/.env) into its
+  # environment unless the variable is already set, at start and again when
+  # it reloads its settings, and the agent can write those files.
+  # gemini-env-guard.mjs keeps any variable that is not set at start from
+  # being set. Each variable below is set to an empty value, which every
+  # Gemini read treats as unset, and the guard keeps it empty. The exec sets
   # GEMINI_SANDBOX=false.
   unset GEMINI_SANDBOX
   export GEMINI_SANDBOX_IMAGE=""
@@ -464,6 +466,34 @@ sanitize_gemini_sandbox_env() {
   export GCE_METADATA_HOST=""
   export GCE_METADATA_IP=""
   export METADATA_SERVER_DETECTION=""
+  # Gemini sets these two itself, so they start empty and stay writable.
+  export GEMINI_CLI_WORKTREE_HANDLED=""
+  export NODE_DEBUG=""
+}
+
+# Gemini also reads its auth variables from a .env file, and ~/.gemini/.env,
+# the session copy of the auth env file, is the agent's to write. So each
+# auth variable comes from the root-owned mount, or is empty, and the guard
+# keeps it. These are the names that workcell_gemini_env_key_is_supported
+# accepts. workcell_export_egress_ca_cert has already refused an injection
+# manifest other than the session bundle.
+pin_gemini_auth_env() {
+  local env_path=""
+  local name=""
+  local value=""
+
+  env_path="$(workcell_manifest_direct_mount_path '.credentials["gemini_env"].mount_path // empty' || true)"
+  for name in GEMINI_API_KEY GOOGLE_API_KEY GOOGLE_GENAI_USE_GCA \
+    GOOGLE_GENAI_USE_VERTEXAI GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_PROJECT_ID \
+    GOOGLE_CLOUD_LOCATION GOOGLE_CLOUD_REGION CLOUD_ML_REGION VERTEX_LOCATION \
+    VERTEX_AI_LOCATION; do
+    value=""
+    if [[ -n "${env_path}" ]] && workcell_env_file_has_assignment_key "${env_path}" "${name}"; then
+      value="$(workcell_env_file_assignment_value "${env_path}" "${name}")" ||
+        workcell_die "Workcell cannot read ${name} from the Gemini auth env file ${env_path}."
+    fi
+    export "${name}=${value}"
+  done
 }
 
 gemini_provider_script_path() {
@@ -667,9 +697,12 @@ case "${AGENT_NAME}" in
     ;;
   gemini)
     sanitize_gemini_sandbox_env
+    pin_gemini_auth_env
     workcell_provider_policy_check gemini "$@"
+    workcell_verify_control_plane_path "/usr/local/libexec/workcell/gemini-env-guard.mjs"
     # Gemini CLI self-relaunch conflicts with Workcell's protected exec boundary.
     GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false exec /usr/local/libexec/workcell/real/node \
+      --import /usr/local/libexec/workcell/gemini-env-guard.mjs \
       "$(gemini_provider_script_path)" \
       "${MANAGED_AUTONOMY_ARGS[@]}" \
       "$@"
