@@ -79,8 +79,8 @@ func TestParseBundleEnv(t *testing.T) {
 		{`x = process.\u0065nv.ESCAPED_NAME;`, "name ESCAPED_NAME"},
 		{`x = process_1.env;`, "dynamic = process_.env ;"},
 		{`x = process.\u{0000065}nv.LONG_ESCAPE;`, "name LONG_ESCAPE"},
-		// Round 6: escapes, regular expressions and templates near a binding, member calls,
-		// long comments, unclosed strings, and a helper call inside a string.
+		// Rounds 6 and 7: escapes, regular expressions, templates and long comments near
+		// a binding, member calls, __proto__, unclosed strings, a helper call in a string.
 		{`const KEY = "K_NAME"; function f(KEY, q = "\"") { g(";"); return process.env[KEY]; }`, "dynamic KEY"},
 		{`const KEY = "K_NAME"; [KEY, y = "\";"] = arr; process.env[KEY];`, "dynamic KEY"},
 		{`const KEY = "K_NAME"; for (const [KEY, s = "\";"] of xs) process.env[KEY];`, "dynamic KEY"},
@@ -101,6 +101,23 @@ func TestParseBundleEnv(t *testing.T) {
 		{"x = getEnv(\"a fooEnv('B_NAME') b\");", "!name B_NAME"},
 		{`const KEY = "K_NAME"; [KEY, s = "` + strings.Repeat("s", 300) + `"] = q; process.env[KEY];`, "dynamic KEY"},
 		{`x = process.env[T.k]; const T = { k: "A_NAME", s: "x }`, "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f)(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f))(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f) )(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f)`x`; process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; x = (T.f) (); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f\n)(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f /*" + strings.Repeat("c", 1100) + "*/)(); process.env[T.k];", "dynamic T.k"},
+		{`const T = { __proto__: { get x() { this.k = q; } }, k: "A_NAME" }; T.x; process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", __proto__: P }; process.env[T.k];`, "dynamic T.k"},
+		{"const KEY = \"K_NAME\"; KEY /*" + strings.Repeat("c", 1100) + "*/ = q; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; KEY //" + strings.Repeat("c", 1100) + "\n = q; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; [KEY] /*" + strings.Repeat("c", 1100) + "*/ = arr; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; for (const KEY /*" + strings.Repeat("c", 1100) + "*/ of xs); process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; f = KEY /*" + strings.Repeat("c", 1100) + "*/ => 1; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; KEY /*" + strings.Repeat("c", 1100) + "*/ ++; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; function f(KEY /*" + strings.Repeat("c", 1100) + "*/) { return process.env[KEY]; } process.env[KEY];", "dynamic KEY"},
+		{"const T = { k: \"A_NAME\" }; T.k /*" + strings.Repeat("c", 1100) + "*/ = q; process.env[T.k];", "dynamic T.k"},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {

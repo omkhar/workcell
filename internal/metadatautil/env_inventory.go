@@ -809,15 +809,15 @@ func indexEnvAssignments(src string, lookups []envLookup) envAssignments {
 
 // addMembers adds the literal members of the object that opens at open under
 // key. It reports false on a member that may define any name: a shorthand,
-// quoted, computed, spread, method or repeated member, or a value with a / or
-// a backquote, which may open a regular expression or template that hides
-// where the value ends.
+// quoted, computed, spread, method, __proto__ or repeated member, or a value
+// with a / or a backquote, which may open a regular expression or template
+// that hides where the value ends.
 func (index envAssignments) addMembers(src, key string, open int) bool {
 	seen := map[string]bool{}
 	for i := envSkipForward(src, open+1); i < len(src) && src[i] != '}'; i = envSkipForward(src, i+1) {
 		end := envIdentAfter(src, i)
 		member := key + "." + src[i:end]
-		if colon := envSkipForward(src, end); end == i || colon >= len(src) || src[colon] != ':' || seen[member] {
+		if colon := envSkipForward(src, end); end == i || colon >= len(src) || src[colon] != ':' || seen[member] || src[i:end] == "__proto__" {
 			return false
 		} else if value, stop := envLiteral(src, envSkipForward(src, colon+1)); stop > 0 {
 			index.values[member] = append(index.values[member], value)
@@ -845,11 +845,11 @@ func (index envAssignments) addMembers(src, key string, open int) bool {
 	return true
 }
 
-// envCalled reports whether a call follows i, as in obj.f() or obj.f?.(),
-// which may change obj through this.
+// envCalled reports whether a call follows i, as in obj.f(), obj.f?.() or
+// (obj.f)(), which may change obj through this.
 func envCalled(src string, i int) bool {
-	next := envSkipForwardText(strings.TrimPrefix(envSkipForwardText(src[i:min(len(src), i+envCommentReach)]), "?."))
-	return strings.HasPrefix(next, "(") || strings.HasPrefix(next, "`")
+	next := envSkipForwardText(strings.TrimPrefix(strings.TrimLeft(envSkipForwardText(src[i:min(len(src), i+envCommentReach)]), ") \t\r\n"), "?."))
+	return next != "" && strings.IndexByte("(`", next[0]) >= 0
 }
 
 // envStringEnd returns the index of the quote that closes the string that
@@ -886,9 +886,9 @@ func envLiteral(src string, v int) (string, int) {
 // written: the token after it, or after each group that it closes, is an
 // assignment, an update, =>, of, from, in after a group or in a for head, or
 // the body after a ). It fails closed past the 300 bytes it reads, and on a /
-// or \ outside a string, or a template placeholder. The key of a member,
-// as in obj[NAME] = v, and a name in an export list or an import list from a
-// bundle file, is not bound.
+// or \ outside a string, a template placeholder, or a long comment. The key
+// of a member, as in obj[NAME] = v, and a name in an export list or an import
+// list from a bundle file, is not bound.
 func envBinds(src string, i int) bool {
 	const reach = 300
 	atEnd, b := true, i
@@ -920,6 +920,8 @@ func envBinds(src string, i int) bool {
 		case k >= i+reach:
 			return true
 		case atEnd && (strings.HasPrefix(op, "=") && !strings.HasPrefix(op, "==") || word == "of" || word == "from" || word == "in" && (forHead || k > envSkipForward(src, i)) || slices.ContainsFunc(envUpdates, func(u string) bool { return strings.HasPrefix(op, u) })):
+			return true
+		case strings.HasPrefix(op, "/*") || strings.HasPrefix(op, "//"):
 			return true
 		case atEnd && strings.IndexByte(",)]}", c) < 0, c == ';' && depth == 0:
 			return false

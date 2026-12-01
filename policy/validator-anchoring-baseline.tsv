@@ -65,8 +65,8 @@ internal/metadatautil	countToolchainPrefix	b69b9526	counts whole lines of a git 
 internal/metadatautil	decodeEnvEscapes	c5dbcd6c	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envAliasKeys	9a2cabea	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envAssignments.addMembers	b7542fcd,fc50a045	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envBinds	0e3ab353,135c6afd,1a83cac8,34db1919,3f6d9774,65a4f3df,6e34235b,88f55658,896f7003,97640929,97640929,aa4bc75e,b73976fd,ca6ac75b,cd0d8a5f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envCalled	5e54e276,c442381c	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envBinds	0e3ab353,135c6afd,1a2206a6,1a83cac8,1e31147a,34db1919,3f6d9774,65a4f3df,6e34235b,88f55658,896f7003,97640929,97640929,aa4bc75e,b73976fd,ca6ac75b,cd0d8a5f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envCalled	4c126052	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envComputedKey	7ac98892,a4a1f5c8,bd2c5347,d0558546,e9172278	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envDestructuredFrom	1fe952d8,40aa73f7,676129b7,9853a8a5,af1cd2c5,b5a3297f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envLiteral	70663f38,a064c4ca	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
