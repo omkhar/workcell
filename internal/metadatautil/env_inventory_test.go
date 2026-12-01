@@ -19,6 +19,7 @@ func TestParseBundleEnv(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ src, want string }{
+		// One case per read form and per fail-closed rule.
 		{`const a = process.env.DIRECT_DOT;`, "name DIRECT_DOT"},
 		{`const b = process2.env["DIRECT_BRACKET"];`, "name DIRECT_BRACKET"},
 		{`if ("IN_CHECK" in process.env) {}`, "name IN_CHECK"},
@@ -132,8 +133,8 @@ func TestParseBundleEnv(t *testing.T) {
 		{`const T = {k: "B_NAME"}; T.k += s; x = env[T.k];`, "!name B_NAME"},
 		{`const {"env": e} = process;`, "dynamic {env} = process"},
 		{`const {["env"]: e} = process;`, "dynamic {env} = process"},
-		{`x = Reflect.get(process, "env");`, `dynamic process, "env"`},
-		{`x = Object.getOwnPropertyDescriptor(process, "env");`, `dynamic process, "env"`},
+		{`x = Reflect.get(process, "env");`, "dynamic process handed out"},
+		{`x = Object.getOwnPropertyDescriptor(process, "env");`, "dynamic process handed out"},
 		{`import {"env" as e} from "process";`, "dynamic import {env} from process"},
 		{`const {env = {}} = process;`, "dynamic {env} = process"},
 		{`const {env: e = {}} = process;`, "dynamic {env} = process"},
@@ -191,8 +192,8 @@ func TestParseBundleEnv(t *testing.T) {
 		{`const p = require("node:process"); x = p[k];`, "dynamic p[...]"},
 		{`const p = globalThis.process; x = p[k];`, "dynamic p[...]"},
 		{`const p = c ? process : q;` + strings.Repeat(" ", 5000) + `x = p[k];`, "dynamic p[...]"},
-		{`x = get(process, "env.GOT_NAME");`, `dynamic process, "env"`},
-		{`x = get(process, ["env", "GOT_NAME"]);`, `dynamic process, "env"`},
+		{`x = get(process, "env.GOT_NAME");`, "dynamic process handed out"},
+		{`x = get(process, ["env", "GOT_NAME"]);`, "dynamic process handed out"},
 		{`x = process.env["_" + a];`, `dynamic "_" + a`},
 		{`x = getEnv("__" + a);`, `dynamic getEnv("__" + ...)`},
 		// Round 5: aliases in import and export lists, member values, rest, function and class.
@@ -212,6 +213,72 @@ func TestParseBundleEnv(t *testing.T) {
 		{"x = /\\/\\//.test(s) && f(a)\n  .env;", "dynamic ).env"},
 		{`const p = process; x = p?.[k];`, "dynamic p[...]"},
 		{`if ('SINGLE_IN' in process.env) {}`, "name SINGLE_IN"},
+		// Round 8: each class fails closed. A call after any ), ?., space or
+		// comment; an object literal that is not a whole operand; a pattern after
+		// a keyword; a destructuring assignment whose value is used; a pattern
+		// with a comment; a // after a string or regular expression; a process
+		// object or alias handed out; an update after a space.
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f)/**/?.(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f)/**/)(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f)\n// c\n)(); process.env[T.k];", "dynamic T.k"},
+		{`const T = { k: "A_NAME" }[q]; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" } && U; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" } ? U : V; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" } || U, W = 1; x = process.env[T.k];`, "dynamic T.k"},
+		{"const T = {\n k: \"A_NAME\"\n}\n.constructor(U); x = process.env[T.k];", "dynamic T.k"},
+		{`var KEY = "K_NAME"; if (c) g(); else [KEY] = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; function f(){ return [KEY] = q; } f(); x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; do [KEY] = q; while (0); x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; function* f(){ yield [KEY] = q; } x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; switch (1) { case [KEY] = q: } x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; if (c) [KEY] = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`let A_NAME; x = ({A_NAME} = process.env).SECRET_NAME;`, "dynamic {...} = process.env )"},
+		{`let A_NAME; x = ({A_NAME} = process.env)[k];`, "dynamic {...} = process.env )"},
+		{`let A_NAME; y = {A_NAME} = process.env; z = y.X;`, "dynamic {...} = process.env ;"},
+		{`let A_NAME; f({A_NAME} = process.env);`, "dynamic {...} = process.env )"},
+		{`f = function () { return ({A_NAME} = process.env); };`, "dynamic {...} = process.env )"},
+		{"const { SECRET_NAME, // the {\n B_NAME } = process.env;", "dynamic {...} = process.env ;"},
+		{`const { SECRET_NAME /*{*/, B_NAME } = process.env;`, "!name B_NAME"},
+		{"f(\"\\\"typeof//\",\nprocess.env);", "dynamic , process.env )"},
+		{"x = \"a\\\"b//c\" + process\n.env.SECRET_NAME;", "name SECRET_NAME"},
+		{"x = /ab//2 + process\n.env[k];", "dynamic k"},
+		{`x = Reflect.get(process, k).SECRET_NAME;`, "dynamic process handed out"},
+		{`x = Object.getOwnPropertyDescriptor(process, k).value;`, "dynamic process handed out"},
+		{`x = Object.entries(process);`, "dynamic process handed out"},
+		{`const {[k]: e} = process; x = e.SECRET_NAME;`, "dynamic process handed out"},
+		{`x = {...process};`, "dynamic process handed out"},
+		{`x = Reflect.get(require("process"), "env");`, `dynamic require("process") handed out`},
+		{`x = Reflect.get(globalThis["process"], "env");`, `dynamic globalThis["process"] handed out`},
+		{`function f() { return process; }`, "dynamic process handed out"},
+		{`f(a, process);`, "dynamic process handed out"},
+		{`x = f(node_process);`, "dynamic node_process handed out"},
+		{`x = f(PROCESS);`, "dynamic PROCESS handed out"},
+		{`const {process: p} = globalThis; x = p[k];`, "dynamic process handed out"},
+		{`const {p} = {p: process}; x = p[k];`, "dynamic process handed out"},
+		{"const p = process\nconst x = p[k];", "dynamic p[...]"},
+		{"const p = process; x = f(p);", "dynamic p handed out"},
+		{"const p = process; x = p /* c */ .env.SECRET_NAME;", "name SECRET_NAME"},
+		{"const p = process; x = p\n['env'];", "dynamic = p[\"env\"] ;"},
+		{`const KEY = "K_NAME"; ++ KEY; x = process.env[KEY];`, "dynamic KEY"},
+		{`const T = { k: "A_NAME" }; ++ T.k; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" }; delete T.k; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", r: /"/, k: "B_NAME", t: /"/ }; x = process.env[T.k];`, "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", r: `\"`, k: \"B_NAME\", t: `\"` }; x = process.env[T.k];", "dynamic T.k"},
+		// Each layer of the round 8 rules on its own: a throw before [, a used
+		// value after a whole statement, a pattern at the start of what is read, a
+		// comment, regular expression or // in a pattern, and a line that the
+		// comment scan cannot read for certain.
+		{`var KEY = "K_NAME"; function f(){ throw [KEY] = q; } x = process.env[KEY];`, "dynamic KEY"},
+		{`let A_NAME; ({A_NAME} = process.env).SECRET_NAME;`, "dynamic {...} = process.env )"},
+		{`let A_NAME; x;` + strings.Repeat(" ", 500) + `({A_NAME} = process.env);`, "dynamic {...} = process.env )"},
+		{`const { A_NAME /* , B */ } = process.env;`, "name A_NAME"},
+		{`const { A_NAME = /x/, B_NAME } = process.env;`, "dynamic {...} = process.env ;"},
+		{"const { SECRET_NAME, // let {\n B_NAME } = process.env;", "dynamic {...} = process.env ;"},
+		{"x = a / b // typeof\nprocess.env;", "dynamic / process.env ;"},
+		{"x = `a\n\\x // typeof\nprocess.env`;", "dynamic / process.env `"},
+		{"f(`a//b`,\nprocess.env);", "dynamic / process.env )"},
+		{"/* c\n// d */ process\n.env.SECRET_NAME;", "name SECRET_NAME"},
+		{"x = \"// typeof\\\n\" +\nprocess.env;", "dynamic + process.env ;"},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
@@ -221,7 +288,7 @@ func TestParseBundleEnv(t *testing.T) {
 			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
 		}
 	}
-	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;"} {
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`} {
 		if got := ParseBundleEnv(src); len(got) != 0 {
 			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
 		}
@@ -234,7 +301,7 @@ func TestParseBundleEnv(t *testing.T) {
 	for _, entry := range ParseBundleEnv(uses + envFileSeparator + uses + envFileSeparator + strings.ReplaceAll(uses, "; ", "; again; ")) {
 		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
 	}
-	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,p[...] 2,process.env.has 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
+	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,p[...] 2,process handed out 2,process.env.has 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
 		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
 	}
 }
@@ -282,7 +349,8 @@ func TestReadBundleEnvFixture(t *testing.T) {
 		"name LOG_TOKENS", "name LRU_CACHE_IGNORE_AC_WARNING", "name NO_PROXY", "name SEATBELT_PROFILE",
 		"name __MINIMATCH_TESTING_PLATFORM__", "name https_proxy",
 		"family OTEL_EXPORTER_OTLP_*_HEADERS",
-		"dynamic ... process.env ,", "dynamic = process.env ;", "dynamic Object.keys(process.env)", "dynamic {env} = process",
+		"dynamic ... process.env ,", "dynamic = process.env ;", "dynamic Object.keys(process.env)", "dynamic process handed out",
+		"dynamic {env} = process",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("ReadBundleEnv() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

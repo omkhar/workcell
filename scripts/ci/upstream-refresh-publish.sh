@@ -8,15 +8,15 @@
 # toolchain candidate directory, and either one can be absent. Each candidate
 # is published alone from base_sha, so one cannot block or change the other.
 # SCOPE_GUARD_RESULT is the guard result for the provider candidate. Only a
-# provider candidate with a "passed" result gets auto-merge. Every other PR
-# gets the needs-human-review label. The refresh job creates that label.
+# provider candidate without a "passed" result gets the needs-human-review
+# label, which the refresh job creates. Other PRs wait for bot merge.
 # TOOLCHAIN_GUARD_VERDICT is passed:<base sha>:<tree oid> when the toolchain
 # scope guard passed. TOOLCHAIN_REDERIVE_VERDICT is rederived:<base sha>:<tree
 # oid> when a separate job ran the toolchain updater from the base again and
 # got the same tree. The guard checks that each changed line is a pin line; the
 # re-derivation checks that the pins are the ones upstream publishes. The App
 # publishes the toolchain candidate only when both passed, and only when both
-# name the candidate's base and tree. A toolchain PR never gets auto-merge. A
+# name the candidate's base and tree. No PR gets auto-merge. A
 # candidate that changes .github/workflows/ is not published, because the App
 # has no Workflows permission. A person publishes a held candidate from a host.
 # AUDIT_FILE receives the tracking-issue audit text.
@@ -332,20 +332,16 @@ if [[ "${resume}" == 0 ]]; then
   pr_url="$(gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "${branch}" --title "${title}" --body-file "${body_file}")" || fail "gh pr create failed"
 fi
 
-# Only a provider candidate that passed its guard gets auto-merge. A toolchain
-# PR always waits for a person, even when its guard passed.
-if [[ "${kind}" == provider && "${scope_result}" == passed ]]; then
-  # Enable auto-merge only for the commit that passed the scope guard and tree check.
-  # The head match applies at arming time only; a later writer push is an accepted risk.
-  gh pr merge --repo "${GITHUB_REPOSITORY}" --auto --merge --match-head-commit "${commit_oid}" "${pr_url}"
-  merge_line="auto-merge enabled (scope guard passed)"
+# A PR whose guard passed has no label: bot-merge.yml checks it again and
+# merges it. A toolchain candidate gets here only when its guard and its
+# re-derivation passed.
+if [[ "${kind}" == toolchain ]]; then
+  merge_line="left for bot merge (toolchain scope guard and re-derivation passed on this tree)"
+elif [[ "${scope_result}" == passed ]]; then
+  merge_line="left for bot merge (scope guard passed)"
 else
   gh pr edit "${pr_url}" --repo "${GITHUB_REPOSITORY}" --add-label needs-human-review >/dev/null
-  if [[ "${kind}" == toolchain ]]; then
-    merge_line="labeled needs-human-review, no auto-merge (toolchain scope guard passed on this tree)"
-  else
-    merge_line="labeled needs-human-review (scope guard did not pass)"
-  fi
+  merge_line="labeled needs-human-review (scope guard did not pass)"
 fi
 
 cooloff_hours="$(awk -F= '/^cooloff_hours[[:space:]]*=/ {gsub(/[[:space:]]/, "", $2); print $2}' policy/provider-bumps.toml)"
