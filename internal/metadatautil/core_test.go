@@ -307,6 +307,7 @@ func TestControlPlaneParityRowsIncludePrivilegedAndDetachedWrappers(t *testing.T
 		"path\tcodex-requirements\t/etc/codex/requirements.toml",
 		"path\tgemini-system-settings\t/etc/gemini-cli/settings.json",
 		"path\tgemini-env-guard\t/usr/local/libexec/workcell/gemini-env-guard.mjs",
+		"path\tgemini-admin-policy\t/etc/gemini-cli/policies/workcell.toml",
 	} {
 		found := false
 		for _, row := range rows {

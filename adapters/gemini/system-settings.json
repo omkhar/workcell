@@ -13,5 +13,16 @@
   },
   "advanced": {
     "ignoreLocalEnv": true
+  },
+  "tools": {
+    "sandbox": false,
+    "discoveryCommand": "",
+    "callCommand": ""
+  },
+  "security": {
+    "disableAlwaysAllow": true
+  },
+  "experimental": {
+    "autoMemory": false
   }
 }

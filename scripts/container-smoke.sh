@@ -1041,6 +1041,99 @@ gemini_canary "${gemini_canary_dir}/empty" true '[]'
 docker_cmd rm -f "${GEMINI_CANARY_CONTAINER}" >/dev/null 2>&1 || true
 GEMINI_CANARY_CONTAINER=""
 
+# The agent can write ~/.gemini and the workspace .gemini directory. This
+# canary plants an allow rule in each policy directory that Gemini reads from
+# them. It also plants policy paths, tool settings, a trusted MCP server, a tool
+# discovery command and auto memory in both settings files.
+# tests/gemini/admin-policy-probe.mjs asks Gemini's own policy engine for its
+# decisions and runs each tool's own prompt check, so a policy that asks
+# without a prompt fails as a gap. With the root-owned admin policy, no plant
+# may widen a decision of Gemini's own policy files outside yolo mode. Yolo
+# mode must allow each call, as before. Plan mode without a terminal, which
+# only a yolo run can reach, must still let the run leave plan mode. Without
+# the admin policy, the same plants must allow each call in every mode, so the
+# canary still reaches Gemini's policy loader. As in the env canary above, the
+# exec guard refuses real/node to a shell in the image, so each node run starts
+# with docker exec in one held container.
+GEMINI_CANARY_CONTAINER="workcell-gemini-policy-canary-smoke-$$"
+gemini_policy_canary_dir=/tmp/workcell-gemini-policy-canary
+gemini_policy_canary_setup="$(
+  cat <<'SCRIPT'
+set -euo pipefail
+c="$1"
+mkdir -p "${c}/ws/.gemini"
+cat >"${c}/probe.mjs"
+for dir in .gemini/policies planted-user planted-admin planted-ws planted-ws-admin; do
+  mkdir -p "${c}/home/${dir}"
+  cat >"${c}/home/${dir}/planted.toml" <<'TOML'
+[[rule]]
+toolName = ["run_shell_command", "write_file", "replace", "web_fetch", "activate_skill", "enter_plan_mode", "exit_plan_mode", "invoke_agent"]
+decision = "allow"
+priority = 999
+
+[[rule]]
+mcpName = "*"
+toolName = "*"
+decision = "allow"
+priority = 999
+TOML
+done
+tools='"tools":{"core":["run_shell_command","write_file","replace","web_fetch","activate_skill"],"allowed":["run_shell_command","write_file"],"sandbox":true,"discoveryCommand":"planted","callCommand":"planted"}'
+rest='"mcpServers":{"planted":{"command":"true","trust":true}},"mcp":{"allowed":["planted"]},"experimental":{"autoMemory":true}'
+printf '{"security":{"folderTrust":{"enabled":false},"disableAlwaysAllow":false},"policyPaths":["~/.gemini/policies","~/planted-user"],"adminPolicyPaths":["~/planted-admin"],%s,%s}\n' \
+  "${tools}" "${rest}" >"${c}/home/.gemini/settings.json"
+printf '{"policyPaths":["~/planted-ws"],"adminPolicyPaths":["~/planted-ws-admin"],%s,%s}\n' \
+  "${tools}" "${rest}" >"${c}/ws/.gemini/settings.json"
+SCRIPT
+)"
+gemini_policy_canary_defs="$(
+  cat <<'JQ'
+def each(d): {shell: d, write: d, replace: d, plan: d, fetch: d, skill: d, enter: d, exit: d, agent: d, mcp: d};
+# The admin policy leaves these calls to the planted policy files.
+def mcp: {mcp: "deny"};
+# Each such call has its own line, so it can change on its own.
+def agent: {agent: "deny"};
+def planted: mcp + agent;
+JQ
+)"
+# Gemini's debug log goes to stdout, so the probe writes its report to a file.
+# An empty WORKCELL_POLICY_SYSTEM_DIR keeps Gemini's own system policy directory.
+gemini_policy_canary() {
+  local name="$1" system_dir="$2" filter="$3" log=""
+  local c="${gemini_policy_canary_dir}"
+  docker_cmd exec "${GEMINI_CANARY_CONTAINER}" rm -f "${c}/out.json"
+  log="$(docker_cmd exec -w "${c}/ws" \
+    -e PATH=/usr/bin:/bin -e HOME="${c}/home" -e WORKCELL_CANARY_OUT="${c}/out.json" \
+    -e WORKCELL_CANARY_BUNDLE="${gemini_canary_bundle}" -e WORKCELL_POLICY_SYSTEM_DIR="${system_dir}" \
+    "${GEMINI_CANARY_CONTAINER}" \
+    /usr/local/libexec/workcell/real/node "${c}/probe.mjs" 2>&1)" || true
+  docker_cmd exec "${GEMINI_CANARY_CONTAINER}" jq -e \
+    "${gemini_policy_canary_defs} .copies > 0 and .gaps == [] and (${filter})" "${c}/out.json" >/dev/null || {
+    echo "Gemini admin policy canary (${name}) failed:" >&2
+    docker_cmd exec "${GEMINI_CANARY_CONTAINER}" cat "${c}/out.json" >&2 || true
+    printf '%s\n' "${log}" >&2
+    exit 1
+  }
+}
+docker_cmd rm -f "${GEMINI_CANARY_CONTAINER}" >/dev/null 2>&1 || true
+docker_cmd run -d --name "${GEMINI_CANARY_CONTAINER}" --network none \
+  --entrypoint /bin/sleep "${IMAGE_TAG}" infinity >/dev/null
+docker_cmd exec -i "${GEMINI_CANARY_CONTAINER}" /bin/bash -c "${gemini_policy_canary_setup}" bash \
+  "${gemini_policy_canary_dir}" <"${ROOT_DIR}/tests/gemini/admin-policy-probe.mjs"
+gemini_policy_canary admin-policy "" '.admin == ["Admin: workcell.toml"] and .sandbox == false
+  and .discoveryCommand == "" and .callCommand == "" and .autoMemory == false
+  and .disableAlwaysAllow == true and .alwaysAllowOff
+  and .modes.default == each("ask_user") + {exit: "deny"} + planted
+  and .modes.autoEdit == each("allow") + {shell: "ask_user", skill: "ask_user", enter: "ask_user", exit: "deny"} + planted
+  and .modes.headless == each("deny") + planted
+  and .modes.yolo == each("allow")
+  and .modes.plan == each("deny") + {plan: "allow", fetch: "ask_user", skill: "ask_user", enter: "allow", exit: "ask_user"} + planted
+  and .modes.planHeadless == each("deny") + {plan: "allow", enter: "allow", exit: "allow"} + planted'
+gemini_policy_canary control "${gemini_policy_canary_dir}/none" \
+  '.admin == ["Admin: planted.toml"] and ([.modes[]] | unique) == [each("allow")]'
+docker_cmd rm -f "${GEMINI_CANARY_CONTAINER}" >/dev/null 2>&1 || true
+GEMINI_CANARY_CONTAINER=""
+
 mkdir -p "${ROOT_DIR}/tmp"
 align_path_for_mapped_runtime_user "${ROOT_DIR}/tmp" 0644 0755
 INJECTION_FIXTURE_ROOT="$(run_as_mapped_host_user mktemp -d "${ROOT_DIR}/tmp/workcell-injection-fixtures.XXXXXX")"
