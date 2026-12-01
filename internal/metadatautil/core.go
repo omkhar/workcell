@@ -609,6 +609,7 @@ func GenerateControlPlaneManifest(rootDir, outputPath string) error {
 		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/.gemini/settings.json", RuntimePath: "/opt/workcell/adapters/gemini/.gemini/settings.json"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/GEMINI.md", RuntimePath: "/opt/workcell/adapters/gemini/GEMINI.md"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/system-settings.json", RuntimePath: "/opt/workcell/adapters/gemini/system-settings.json"},
+		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/admin-policy.toml", RuntimePath: "/opt/workcell/adapters/gemini/admin-policy.toml"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/opencode/README.md", RuntimePath: "/opt/workcell/adapters/opencode/README.md"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/amp/README.md", RuntimePath: "/opt/workcell/adapters/amp/README.md"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/goose/README.md", RuntimePath: "/opt/workcell/adapters/goose/README.md"},
@@ -630,6 +631,7 @@ func GenerateControlPlaneManifest(rootDir, outputPath string) error {
 		{Kind: "runtime-control-plane", RepoPath: "adapters/claude/managed-settings.json", RuntimePath: "/etc/claude-code/managed-settings.json"},
 		{Kind: "runtime-control-plane", RepoPath: "adapters/codex/requirements.toml", RuntimePath: "/etc/codex/requirements.toml"},
 		{Kind: "runtime-control-plane", RepoPath: "adapters/gemini/system-settings.json", RuntimePath: "/etc/gemini-cli/settings.json"},
+		{Kind: "runtime-control-plane", RepoPath: "adapters/gemini/admin-policy.toml", RuntimePath: "/etc/gemini-cli/policies/workcell.toml"},
 	}
 
 	renderedHost := make([]map[string]any, 0, len(hostArtifacts))
@@ -792,6 +794,7 @@ func ControlPlaneParityRows(manifestPath string) ([]string, error) {
 		{label: "codex-requirements", runtimePath: "/etc/codex/requirements.toml"},
 		{label: "gemini-system-settings", runtimePath: "/etc/gemini-cli/settings.json"},
 		{label: "gemini-env-guard", runtimePath: "/usr/local/libexec/workcell/gemini-env-guard.mjs"},
+		{label: "gemini-admin-policy", runtimePath: "/etc/gemini-cli/policies/workcell.toml"},
 		{label: "development-wrapper", runtimePath: "/usr/local/libexec/workcell/development-wrapper.sh"},
 		{label: "detached-stdin-wrapper", runtimePath: "/usr/local/libexec/workcell/detached-stdin-wrapper.sh"},
 		{label: "sudo-wrapper", runtimePath: "/usr/local/libexec/workcell/sudo-wrapper.sh"},

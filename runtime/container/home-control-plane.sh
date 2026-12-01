@@ -1637,6 +1637,7 @@ seed_gemini_home() {
 
   workcell_verify_control_plane_prefix "${ADAPTER_ROOT}/gemini/"
   workcell_verify_control_plane_path "/etc/gemini-cli/settings.json"
+  workcell_verify_control_plane_path "/etc/gemini-cli/policies/workcell.toml"
   workcell_prepare_session_directory "${HOME}/.gemini" "Gemini home"
   workcell_reset_session_target "${HOME}/.gemini/settings.json" "Gemini settings"
   cp "${ADAPTER_ROOT}/gemini/.gemini/settings.json" "${HOME}/.gemini/settings.json"
