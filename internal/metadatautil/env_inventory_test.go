@@ -521,7 +521,7 @@ func TestParseBundleEnv(t *testing.T) {
 		{"t = `\n\"${\"pro\\\ncess\"}`;", `dynamic \<newline>`},
 		{"process.cwd = function () { " + strings.Repeat("f(); ", 80) + "};", "dynamic process handed out"},
 		{"process.cwd = function () { `${a}` };", "dynamic process handed out"},
-		{"process.title = \"x\"; process.foo = -1; process.exit = (c) => c; process.exitCode = 1\n[process.argv[0]] = a; a[process.pid] = {}; ({ b = process.execPath, c } = o); process.title = void 0; a()[process.pid] = 1; [process.argv.length] = a; [a = f(process.pid) + 1] = y; process.exitCode = true; process.title = 'x'; process.exitCode = () => f(a) + b;", "!dynamic process handed out"},
+		{"process.title = \"x\"; process.foo = -1; process.exit = (c) => c; process.exitCode = 1\n/* c */ x = 2; process.on(\"x\", null\n); [process.argv[0]] = a; f(process.cwd = 0); a[process.cwd = 0] = 1; process.title = 0, process.exitCode = 1; a[process.pid] = {}; ({ b = process.execPath, c } = o); process.title = void 0; a()[process.pid] = 1; [process.argv.length] = a; [a = f(process.pid) + 1] = y; process.exitCode = true; process.title = 'x'; process.exitCode = () => f(a) + b;", "!dynamic process handed out"},
 		// A write that puts a getter or method on a prototype that process reads.
 		{`Object.prototype.x = 1;`, "dynamic prototype written"},
 		{`Object.prototype["x"] = f;`, "dynamic prototype written"},
@@ -565,11 +565,14 @@ func TestParseBundleEnv(t *testing.T) {
 		want string
 		srcs []string
 	}{
-		{"require(...)", []string{`require?.("x")`, `require/**/("x")`, `require.call(null, "x")`, `require.apply(null, ["x"])`, `module.require.call(m, "x")`, `__require?.("x")`, `require["call"](null, "x")`}},
+		{"require(...)", []string{`require?.("x")`, `require/**/("x")`, `require.call(null, "x")`, `require.apply(null, ["x"])`, `module.require.call(m, "x")`, `__require?.("x")`, `require["call"](null, "x")`, `typeof require(x)`, "typeof\u00a0require\ufeff(x)"}},
+		{"process[...]", []string{"process\u00a0[k]", "process\ufeff[k]", "process\u3000[k]", "process\v[k]", "process\u2000[k]", "process\u2001[k]", "process\u2002[k]", "process\u2003[k]", "process\u2004[k]", "process\u2005[k]", "process\u2006[k]", "process\u2007[k]", "process\u2008[k]", "process\u2009[k]", "process\u200a[k]", "process\u202f[k]", "process\u1680[k]", "process\u205f[k]", "x = process\f[k]"}},
 		{"require(...)", []string{`Reflect.apply(require, null, ["x"])`, `require("module")._load?.("x")`, `require("module").createRequire(u)?.("x")`, "require\n?.(\"x\" + y)", `f(require, "x")`, "y = require\nx = 1"}},
 		{"process handed out", []string{`process.argv = function () {}; process.argv()`, `process.execPath()`, `process.cwd &&= function () {}`, `process.cwd ??= f`, `[process.cwd] = [f]`, `[a, process.cwd] = [0, f]`, `({a: process.cwd} = {a: f})`, `process.argv()`, `[...process.cwd] = [f]`, `[process.cwd, a] = [f]`, `[process.cwd, "]"] = [f]`, `[process.cwd, a = () => { b; c }] = [f]`, `[process.cwd, a = f(b) + 1] = [f]`}},
 		{"process handed out", []string{`for (process.title in o);`, `;process.exitCode = x`, `process.exitCode = f.bind(a, b)`, `process.exitCode = () => a / b;`, "process.exitCode = () => `x`;", `process.exitCode = () => {} + x;`, `process.exitCode = () => f(a, this)`, `process.exitCode++`, `process.exitCode = a, 1`, `process.exitCode = 1 + a`, "process.exitCode = () => f(\"" + strings.Repeat("a", 400) + "\");"}},
-		{"process handed out", []string{`for (process.cwd of [f]);`, `process.cwd = 0 || function () {}`, `process.cwd = 1 ? f : 0`, `process.cwd = new Proxy(f, h)`, `process.cwd = [f][0]`, `process.cwd = "x" && f`, `process.cwd = void 0 ?? f`, `process.exitCode = code`}},
+		{"process handed out", []string{`for (process.cwd of [f]);`, `process.cwd = 0 || function () {}`, `process.cwd = 1 ? f : 0`, `process.cwd = new Proxy(f, h)`, `process.cwd = [f][0]`, `process.cwd = "x" && f`, `process.cwd = void 0 ?? f`, `process.exitCode = code`, `[process.cwd = 0, x] = [f]`, `({a: process.cwd = 0} = {a: f})`, `for ([process.cwd = 0] of [[f]]);`}},
+		{"process handed out", []string{"process.cwd = undefined\n?? f", "process.cwd = null\n|| f", "process.cwd = 1\n[0];", "process.cwd = \"a\"\n.concat(f);", "process.cwd = () => 0\n|| f;", "process.cwd = 0\nin f;", "process.on(\"exit\", h.bind(h)\n|| f)", "process.cwd\u00a0= 0\u3000|| f;"}},
+		{"process handed out", []string{"process.cwd = 0\n&& f", "c ? process.cwd = 0\n: f", "process.cwd = f.bind(f)\n(g);", "process.cwd = 0\n, f;", "process.cwd = 0\n+ f;", "process.cwd = 0\n- f;", "process.cwd = 0\n* f;", "process.cwd = 0\n/ f;", "process.cwd = 0\n% f;", "process.cwd = 0\n< f;", "process.cwd = 0\n> f;", "process.cwd = 0\n== f;", "process.cwd = 0\n^ f;", "process.cwd = f.bind(f)\n`x`;", "process.cwd = 0\ninstanceof f;", "process.cwd = 0\n/* c */ || f;"}},
 		{"process handed out", []string{`process.on("exit", null || f)`, `process.on("exit", [f][0])`, `process.on("exit", {f() {}}.f)`, `process.on("exit", new Proxy(f, h))`, `process.on("x", async function () {})`, `process.on("y", () => this)`, `process.on("x", this.f.bind(this))`}},
 		{"prototype written", []string{`require("events").prototype.on = f`, `Object.prototype.getuid ||= f`, `({}).__proto__.getuid = f`, `Object["prototype"].getuid = f`, `Object.getPrototypeOf({}).getuid = f`, `require("events").EventEmitter.prototype.emit = f`, `X.prototype.emit = f; Y.prototype["on"] = g`}},
 		{"prototype written", []string{`const E = require("events").EventEmitter.prototype, emit = E.emit;`, `Object.defineProperty(util.EventEmitter.prototype, "x", d)`, `require("events").prototype.x = f`, `Object.getPrototypeOf(p).x = f`, `a.__proto__.x = f`, "y = Object.getPrototypeOf(`p`)", `X.prototype.__proto__ = y`, `Object.assign(require("events").prototype, m)`}},
@@ -585,21 +588,31 @@ func TestParseBundleEnv(t *testing.T) {
 			}
 		}
 	}
-	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`, `if (x === "process" || "process" == x) {} switch (x) { case "process": }`, `import process2 from "node:process"; x = process2.argv;`, `x = obj.process(a); this.process = null;`} {
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`, `if (x === "process" || "process" == x) {} switch (x) { case "process": }`, `import process2 from "node:process"; x = process2.argv;`, `x = obj.process(a); this.process = null;`, "process.title = 1\n"} {
 		if got := ParseBundleEnv(src); len(got) != 0 {
 			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
 		}
 	}
-	// Each use counts, so a new use behind a dynamic key changes its entry, but
-	// a continuation counts once for each text of its line.
+	// Each use counts, so a new use behind a dynamic key, or a continuation
+	// line again, changes its entry.
 	// A copy of the same file, as a bundle repeats a chunk, does not.
 	uses := "t = `\\\n`; " + `a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(` + "`${k}`" + `); p = process; p[k]; process.env.has(n); `
 	var counts []string
 	for _, entry := range ParseBundleEnv(uses + envFileSeparator + uses + envFileSeparator + strings.ReplaceAll(uses, "; ", "; again; ") + envFileSeparator + "more; " + strings.ReplaceAll(uses, "; ", "; more; ")) {
 		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
 	}
-	if want := "= process.env ; 3,Object.keys(process.env) 3,\\<newline> 2,getEnv(`${k}`) 3,in process.env 3,p[...] 3,process handed out 3,process.env.has 3,process[...] 3,x.y 3,{env} = process 3"; strings.Join(counts, ",") != want {
+	if want := "= process.env ; 3,Object.keys(process.env) 3,\\<newline> 3,getEnv(`${k}`) 3,in process.env 3,p[...] 3,process handed out 3,process.env.has 3,process[...] 3,x.y 3,{env} = process 3"; strings.Join(counts, ",") != want {
 		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
+	}
+	// The same unsure continuation line at a new place counts again.
+	line := "a = 1 / 2 + \"x\\\ny\";\n"
+	if one, two := ParseBundleEnv(line), ParseBundleEnv(line+"f(1);\n"+line); len(one) != 1 || len(two) != 1 || two[0].Count != one[0].Count+1 {
+		t.Errorf("ParseBundleEnv() = %v then %v, want one more use", one, two)
+	}
+	// envFindAll finds what a search of the whole text finds.
+	text := strings.Join([]string{"eval(x)", "y = __require;", "import(y)q", strings.Repeat("w", 127), `"constr" + "uctor"`, strings.Repeat("w;", 64), "`${" + strings.Repeat("w", 200) + "}uctor`", strings.Repeat(" ", 300), "x = Object.defineProperty(\n" + strings.Repeat(" ", 12) + "Object.prototype, d)", "Object.getPrototypeOf(async (" + strings.Repeat("a, ", 30) + ") => 0)", `require("vm")q`, "module\n.register(u)", strings.Repeat("w", 127), "Object.prototype.x = 1;", `a["prototype"].b = 1`, strings.Repeat(" ", 300), "x.__proto__.y = 1", `a + "uctor"`, `a + 'uctor'`, "a + `uctor`", `a + "ction"`, `a + 'ction'`, "a + `ction`", "`${a}ction`", `x = "vm"`, `x = 'vm'`, "x = `vm`", `x = "node:vm"`, `x = "inspector"`, `x = "worker_threads"`}, strings.Repeat(" ", 130))
+	if got, want := fmt.Sprint(envFindAll(envEvalRE, text, envEvalPieces), envFindAll(envProtoRE, text, envProtoPieces)), fmt.Sprint(envEvalRE.FindAllStringSubmatchIndex(text, -1), envProtoRE.FindAllStringSubmatchIndex(text, -1)); got != want {
+		t.Errorf("envFindAll() = %s, want %s", got, want)
 	}
 }
 

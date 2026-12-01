@@ -45,6 +45,7 @@ const (
 	// envCommentReach bounds a comment, envReach any other walk: past it, fail closed.
 	envCommentReach = 1 << 10
 	envReach        = 300
+	envFindReach    = 128
 )
 
 var (
@@ -90,12 +91,50 @@ var (
 	envProtoRE   = regexp.MustCompile(`(getPrototypeOf\s*\()|\.\s*prototype\b|\[\s*["'\x60]prototype["'\x60]\s*\]|\.\s*(__proto__)\b`)
 	envRiskyRE   = regexp.MustCompile(`(?:\bObject|EventEmitter[\w$]*|events["'\x60]\s*\))$`)
 	envLineEnds  = strings.NewReplacer("\r", "\n", "\u2028", "  \n", "\u2029", "  \n")
+	envSpaces    = strings.NewReplacer("\v", " ", "\f", " ", "\u00a0", "  ", "\u1680", "   ", "\u2000", "   ", "\u2001", "   ", "\u2002", "   ", "\u2003", "   ", "\u2004", "   ", "\u2005", "   ", "\u2006", "   ", "\u2007", "   ", "\u2008", "   ", "\u2009", "   ", "\u200a", "   ", "\u202f", "   ", "\u205f", "   ", "\u3000", "   ", "\ufeff", "   ") // the other white space, byte for byte
 	envImportRE  = regexp.MustCompile(`(?:^|[^\w$.])import\s+(?:\*\s*as\s+)?([\w$]+)\s+from\s*$`)
 	envDefaultRE = regexp.MustCompile("^(?:default\\b|\\[\\s*(?:\"default\"|'default'|`default`)\\s*\\])")
+	// A piece of each match of envEvalRE and of envProtoRE (envFindAll).
+	envEvalPieces  = strings.Fields("eval Func runIn Script SourceTextModule _compile register setTimeout setInterval setImmediate import require _load createRequire __defineGetter__ Object.prototype getPrototypeOf constr }uctor }ction \"uctor 'uctor `uctor \"ction 'ction `ction \"vm 'vm `vm :vm inspector worker_threads")
+	envProtoPieces = []string{"getPrototypeOf", "prototype", "__proto__"}
 	// envFileSeparator ends each bundle file, so no window reaches the next.
 	envFileSeparator = "\n" + strings.Repeat(";", 2*envCommentReach) + "\n"
 	envCommentEnds   = map[string]string{"//": "\n", "/*": "*/"}
 )
+
+// envFindAll returns re.FindAllStringSubmatchIndex(src, -1) for an re whose
+// every match holds one of pieces less than envFindReach from each of its
+// ends. As re is slow on a whole bundle, it runs only around each piece, from
+// a space or ; that starts no match.
+func envFindAll(re *regexp.Regexp, src string, pieces []string) (matches [][]int) {
+	var hits []int
+	for _, piece := range pieces {
+		for at, i := 0, strings.Index(src, piece); i >= 0; i = strings.Index(src[at:], piece) {
+			hits, at = append(hits, at+i), at+i+1
+		}
+	}
+	slices.Sort(hits)
+	for k := 0; k < len(hits); {
+		start, end := max(0, hits[k]-envFindReach), hits[k]
+		for start > max(0, hits[k]-2*envFindReach) && !isEnvSpace(src[start]) && src[start] != ';' {
+			start--
+		}
+		for ; k < len(hits) && hits[k] <= end+envFindReach; k++ {
+			end = hits[k]
+		}
+		for _, m := range re.FindAllStringSubmatchIndex(src[start:min(len(src), end+envFindReach)], -1) {
+			for i := range m {
+				if m[i] >= 0 {
+					m[i] += start
+				}
+			}
+			if len(matches) == 0 || m[0] >= matches[len(matches)-1][1] {
+				matches = append(matches, m)
+			}
+		}
+	}
+	return matches
+}
 
 // firstGroup returns the group that matched: each pattern holds one per alternative.
 func firstGroup(match []string) string { return strings.Join(match[1:], "") }
@@ -575,8 +614,9 @@ func envProcessMember(src string, begin, n int) bool {
 	q := envSkipBack(src, max(0, p-1))
 	pattern := p > 0 && strings.IndexByte("[(,:.", src[p-1]) >= 0 && (src[p-1] != '[' || q == 0 || !isEnvIdentByte(src[q-1]) && strings.IndexByte(")]", src[q-1]) < 0)
 	switch call := src[rest:min(len(src), rest+2)]; {
-	case envWrite(src, rest) > 0:
-		return envSafeValue(src, rest+envWrite(src, rest))
+	case envWrite(src, rest) > 0: // and no destructuring default
+		end := envSafeValue(src, rest+envWrite(src, rest))
+		return end >= 0 && !(pattern && envTarget(src, end))
 	case strings.HasPrefix(call, "(") && strings.Contains(envProcessData, " "+name+" ") || pattern && envTarget(src, rest):
 		return false
 	case strings.Contains(envChainers, " "+name+" "):
@@ -590,11 +630,12 @@ func envProcessMember(src string, begin, n int) bool {
 	return name != "" && strings.Contains(envProcessMembers, " "+name+" ")
 }
 
-// envSafeValue reports whether the value at at gets no caller's this and is
-// all that a ;, ,, ), } or line break ends: a plain number, string, true,
-// false, null or undefined, name.bind(a name or plain string), or an arrow
-// whose body closes within envReach with no this (envArrowEnd).
-func envSafeValue(src string, at int) bool {
+// envSafeValue returns the end of the value at at, or -1 unless it gets no
+// caller's this and is all that a ;, ,, ), ], } or a line break before a token
+// that cannot go on with it ends: a plain number, string, true, false, null
+// or undefined, name.bind(a name or plain string), or an arrow whose body
+// closes within envReach with no this (envArrowEnd).
+func envSafeValue(src string, at int) int {
 	at = envSkipForward(src, at)
 	head, end := src[at:min(len(src), at+envReach)], -1
 	if fn := envFunctionRE.FindString(head); fn != "" && !strings.Contains(fn, "function") {
@@ -602,8 +643,14 @@ func envSafeValue(src string, at int) bool {
 	} else if value := envSafeRE.FindString(head); value != "" {
 		end = at + len(value)
 	}
-	rest := strings.TrimLeft(src[max(0, end):], " \t")
-	return end >= 0 && (rest == "" || strings.IndexByte(";,)}\n\r", rest[0]) >= 0)
+	rest, next := strings.TrimLeft(src[max(0, end):], " \t"), src[envSkipForward(src, max(0, end)):]
+	if word := next[:envIdentAfter(next, 0)]; strings.HasPrefix(rest, "\n") && next != "" && (strings.IndexByte("?|&:.[(,+-*/%<>=^`", next[0]) >= 0 || word == "in" || word == "instanceof") {
+		return -1 // the next line goes on with it
+	}
+	if rest != "" && strings.IndexByte(";,)]}\n", rest[0]) < 0 {
+		return -1
+	}
+	return end
 }
 
 // envArrowEnd returns the end of the arrow body, a block or an expression, at
@@ -694,7 +741,7 @@ func envChained(src string, end int) (int, bool) {
 			return end, !moved || next == "" || strings.IndexByte(".[(`", next[0]) < 0 && next != "?."
 		}
 		closed, comma := envClose(src, open, envReach)
-		if closed < 0 || comma > 0 && strings.Contains(envListeners, " "+src[name:envIdentAfter(src, name)]+" ") && !envSafeValue(src, comma+1) {
+		if closed < 0 || comma > 0 && strings.Contains(envListeners, " "+src[name:envIdentAfter(src, name)]+" ") && envSafeValue(src, comma+1) < 0 {
 			return end, false // or a listener that may get process as this
 		}
 		end = closed
@@ -744,7 +791,7 @@ func envComputedKey(src string, k int) bool {
 func decodeEnvEscapes(src string, use func(string, int)) string {
 	shellScanned.Add(uint64(2 * len(src)))
 	var joined strings.Builder
-	last, quote, prev, open, seen := 0, byte(0), 0, false, map[string]bool{}
+	last, quote, prev, open := 0, byte(0), 0, false
 	for _, m := range envContinuationRE.FindAllStringIndex(src, -1) {
 		lo := max(last, m[0]-envCommentReach)
 		line := strings.LastIndexAny(src[lo:m[0]], "\n\r\u2028\u2029")
@@ -757,8 +804,7 @@ func decodeEnvEscapes(src string, use func(string, int)) string {
 		open, prev = c > e, lo
 		shellScanned.Add(uint64(m[0] - from))
 		var escaped, known bool
-		if quote, escaped, known = envLineQuote(src[lo:m[0]], quote); (!sure || !known || open) && !seen[src[lo:m[0]]] {
-			seen[src[lo:m[0]]] = true
+		if quote, escaped, known = envLineQuote(src[lo:m[0]], quote); !sure || !known || open {
 			use(`\<newline>`, joined.Len()+m[0]-last)
 		}
 		if quote == 0 || escaped || line < 0 && lo != last {
@@ -882,7 +928,11 @@ type envLookup struct {
 // envEnumerators read every name of the object they are given.
 var envEnumerators = []string{"Object.keys(", "Object.entries(", "Object.values(", "Object.getOwnPropertyNames(", "Object.getOwnPropertyDescriptors("}
 
-// ParseBundleEnv returns the inventory entries of JavaScript source src.
+// ParseBundleEnv returns the inventory entries of JavaScript source src. It
+// detects env reads in honest bundler output. A bundle written to hide reads
+// (names split or encoded, prototype poisoning, internal bindings, code run
+// through a REPL or child process) is out of scope: the runtime allowlist is
+// the control for that.
 func ParseBundleEnv(src string) []EnvInventoryEntry {
 	entries, _ := parseBundleEnv(src)
 	return entries
@@ -901,7 +951,7 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 	}
 	aliases, lookups := map[string]bool{}, []envLookup(nil)
 	use, continued := dynamic.add, envUses{}
-	src = envLineEnds.Replace(decodeEnvEscapes(src, continued.add))
+	src = envLineEnds.Replace(decodeEnvEscapes(envSpaces.Replace(src), continued.add))
 	for _, at := range continued[`\<newline>`] {
 		use(`\<newline>`, min(at, len(src))) // escapes decoded after it
 	}
@@ -1093,7 +1143,7 @@ func parseBundleEnv(src string) ([]EnvInventoryEntry, int) {
 // load no module.
 func envRoutes(src string, use func(string, int)) {
 	envProtoWrites(src, use)
-	for _, m := range envEvalRE.FindAllStringSubmatchIndex(src, -1) {
+	for _, m := range envFindAll(envEvalRE, src, envEvalPieces) {
 		g := 2
 		for m[g] < 0 {
 			g += 2
@@ -1116,7 +1166,7 @@ func envRoutes(src string, use func(string, int)) {
 			if literal = open < len(src) && src[open] == '('; literal {
 				_, literal = envLiteralArgument(src, open+1)
 			}
-			if !literal && before != "typeof" && before != "function" && !(ws != "" && isEnvIdentByte(ws[0]) && !strings.ContainsAny(src[m[g+1]:open], "\r\n")) {
+			if !literal && (before != "typeof" || strings.HasPrefix(src[open:], "(")) && before != "function" && !(ws != "" && isEnvIdentByte(ws[0]) && !strings.ContainsAny(src[m[g+1]:open], "\r\n")) {
 				use("require(...)", m[0])
 			}
 		case g == 10:
@@ -1165,7 +1215,7 @@ func envRoutes(src string, use func(string, int)) {
 // process's own or __proto__ of any other; and each EventEmitter prototype
 // that leaves, to be written elsewhere.
 func envProtoWrites(src string, use func(string, int)) {
-	for _, m := range envProtoRE.FindAllStringSubmatchIndex(src, -1) {
+	for _, m := range envFindAll(envProtoRE, src, envProtoPieces) {
 		k, risky := m[1], m[2] >= 0 || m[4] >= 0 || envRiskyRE.MatchString(src[max(0, m[0]-envReach):m[0]])
 		if m[2] >= 0 {
 			if k, _ = envClose(src, m[3]-1, envReach); k < 0 {
@@ -1291,10 +1341,14 @@ const (
 // so a new copy changes neither the count nor the fingerprint of an entry.
 // Code that changes around a use, or a new use, changes them.
 func envContexts(src string, sites []int) []string {
-	contexts := make([]string, 0, len(sites))
+	contexts, known := make([]string, 0, len(sites)), map[[2]string]bool{}
 	for _, at := range sites {
-		before := envContextTokens(src[max(0, at-envContextReach):at])
-		after := envContextTokens(src[at:min(len(src), at+envContextReach)])
+		window := [2]string{src[max(0, at-envContextReach):at], src[at:min(len(src), at+envContextReach)]}
+		if known[window] { // the same text reads the same
+			continue
+		}
+		known[window] = true
+		before, after := envContextTokens(window[0]), envContextTokens(window[1])
 		// The source starts and ends as a file separator does, so the first
 		// and the last file read like a copy of either in between.
 		if at < envContextReach {
@@ -1345,9 +1399,7 @@ func envContextTokens(text string) []string {
 				}
 				end++
 			}
-			end = min(len(text), end+1)
-			tokens = append(tokens, text[i:end])
-			i = end
+			tokens, i = append(tokens, text[i:min(len(text), end+1)]), min(len(text), end+1)
 		case isEnvIdentByte(c):
 			end := envIdentAfter(text, i)
 			word := text[i:end]
@@ -1359,11 +1411,9 @@ func envContextTokens(text string) []string {
 			default:
 				word = trimmed
 			}
-			tokens = append(tokens, word)
-			i = end
+			tokens, i = append(tokens, word), end
 		default:
-			tokens = append(tokens, text[i:i+1])
-			i++
+			tokens, i = append(tokens, text[i:i+1]), i+1
 		}
 	}
 	return tokens
