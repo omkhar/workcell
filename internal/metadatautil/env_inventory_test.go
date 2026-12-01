@@ -4,6 +4,8 @@
 package metadatautil
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -668,7 +670,14 @@ func TestParseBundleEnvAliases(t *testing.T) {
 		{"function get(k) { return process.env[k]; }\n" + far + "get(...xs); get?.(\"OPTIONAL_CALL\"); (0, get)(\"COMMA_CALL\"); get(" + strings.Repeat("a.b + ", 30) + "c); function of(k) { return process.env[k]; } for (const x of of(z)) {}", []string{"name COMMA_CALL", "name OPTIONAL_CALL", "dynamic get(...) 2", "dynamic k 2", "dynamic unsure place of 1", "dynamic z 1"}},
 		{"import K from \"m\"; var K = \"IMPORTED\"; export const vars = process.env; function get(k) { return process.env[k]; } var v = process.env; var env2 = process.env;\n" + far + "get(K); vars.EXPORTED; f(v /* v */, 1); g(v // v\n, 2); h(v, \"v\"); { const { ...v } = o; } x = v.AFTER_REST; try {} catch (v) {} y = v.AFTER_CATCH; spawn(c, { env: env2 }); if (x === env2 || typeof env2) {}", []string{"name AFTER_CATCH", "name AFTER_REST", "name EXPORTED", "dynamic ( v , 3", "dynamic : env } 1", "dynamic K 1", "dynamic k 1"}},
 		{"var p1 = require(\"node:process\").env, p2 = foo.process.env, p3 = global[\"process\"].env, p4 = foo[\"process\"].env, p5 = need(\"process\").env, p6 = process[\"env\"], p7 = process[\"other\"], p8 = process.argv, e = process.env, a = e && x, c = y ? {} : e, o = e || {}, m = (0, e), f2 = e, f3 = f2, f4 = f3, n; n ??= process.env; o1.get = function (k) { return process.env[k]; }; class C { read = (k) => process.env[k] } q = { look(k) { return process.env[k]; } };\n" + far + "p1.NODE; p2.NOT_FOO; p3.GLOBAL_INDEX; p4.NOT_FOO_INDEX; p5.NOT_NEED; p6.INDEX_ENV; p7.NOT_OTHER; p8.NOT_ENV; a.NOT_AND; c.COND_ELSE; o.OR_VAR; m.COMMA_VAR; f4.CHAIN4; n.NULLISH_ASSIGN; o1.get(\"DOT_ASSIGN\"); r.read(\"CLASS_FIELD\"); q.look(\"OBJ_METHOD\");", []string{"name CHAIN4", "name CLASS_FIELD", "name COMMA_VAR", "name COND_ELSE", "name DOT_ASSIGN", "name GLOBAL_INDEX", "name INDEX_ENV", "name NODE", "name NULLISH_ASSIGN", "name OBJ_METHOD", "name OR_VAR", "dynamic \"process\" handed out 1", "dynamic ).env 2", "dynamic = e & 1", "dynamic = process[\"env\"] , 1", "dynamic ].env 2", "dynamic k 3", "dynamic process handed out 1"}},
-		{"x = process.env.BEFORE_ERROR; (", []string{"name BEFORE_ERROR", "dynamic unsure parse-error 1 1"}},
+		{"class P { #read(k) { return process.env[k]; } static #s(k) { return process.env[k]; } #f = (k) => process.env[k]; #vars = process.env; #w; load() {\n" + far + "return [this.#read(\"PRIV_M\"), P.#s(\"PRIV_S\"), this.#f(\"PRIV_F\"), this.#vars.PRIV_V, this.#read(x.y), #read in o]; } set() { this.#w = process.env; this.#w.PRIV_W; } }", []string{"name PRIV_F", "name PRIV_M", "name PRIV_S", "name PRIV_V", "name PRIV_W", "dynamic k 3", "dynamic x.y 1"}},
+		{"import proc from \"node:process\"; import process$2 from 'process'; import * as ns from 'process'; import {env, env as ev, argv} from \"node:process\"; import other from \"processes\"; import {default as dp} from \"process\"; import {default as nd} from \"m\"; const dv = dp.env, nv = nd.env, vars = proc.env, n1 = ns.env, o1 = other.env; function readSetting(key) { return process$2.env[key]; }\n" + far + "vars.IMPORTED; process$2.env.ROLLUP; readSetting('ROLLUP_HELPER'); n1.NS; env.IMP_ENV; ev.IMP_ENV_AS; argv.NOT_ENV; o1.NOT_PROCESS; dv.DEFAULT_AS; nv.NOT_DEFAULT;", []string{"name DEFAULT_AS", "name IMPORTED", "name IMP_ENV", "name IMP_ENV_AS", "name NS", "name ROLLUP", "name ROLLUP_HELPER", "dynamic \"node:process\" handed out 1", "dynamic \"process\" handed out 1", "dynamic = ns.env , 1", "dynamic = proc.env , 1", "dynamic dp.env 1", "dynamic import {env} from node:process 2", "dynamic key 1", "dynamic nd.env 1", "dynamic other.env 1"}},
+		{"const g = typeof globalThis !== \"undefined\" ? globalThis : global, vars = g.process.env, p = process, e = p.env, w = __webpack_require__.g.process.env, proc = typeof process !== \"undefined\" ? process : undefined, v2 = proc?.env ?? {}, sv = self.process.env, nv = x ?? process.env, q = p.argv;\n" + far + "vars.GLOBAL_ALIAS; e.PROC_ALIAS; w.WEBPACK; v2.TYPEOF_PROC; sv.SELF; nv.NULLISH; q.NOT_ENV;", []string{"name GLOBAL_ALIAS", "name NULLISH", "name PROC_ALIAS", "name SELF", "name TYPEOF_PROC", "name WEBPACK", "dynamic = p.env , 1", "dynamic global handed out 1", "dynamic globalThis handed out 1", "dynamic proc?.env 1", "dynamic process handed out 1"}},
+		{"var __name = (target, value) => __defProp(target, \"name\", { value }); var readSetting = /* @__PURE__ */ __name((name) => process.env[name], \"readSetting\"), get = __name2(function (k) { return process.env[k]; }, \"get\"); function has(n) { return Reflect.has(process.env, n) }\n" + far + "readSetting(\"KEEPNAMES\"); get(\"KEEPNAMES_FN\"); has(\"REFLECT_HAS\");", []string{"name KEEPNAMES", "name KEEPNAMES_FN", "name REFLECT_HAS", "dynamic k 1", "dynamic name 1"}},
+		{"function get(k) { return process.env[k]; } var K = \"FOR_OF_BOUND\"; for (K of xs); class S { static { sb = process.env } } lbl: { l = process.env } new F(n2 = process.env); (tg = process.env).f`x`; switch (x) { case 1: sw = process.env }\n" + far + "get(K); sb.STATIC_BLOCK; l.LABELLED; n2.NEW_ARG; tg.TAG; sw.SWITCH_CASE;", []string{"name LABELLED", "name NEW_ARG", "name STATIC_BLOCK", "name SWITCH_CASE", "name TAG", "dynamic K 1", "dynamic k 1"}},
+		{"const g2 = window, w2 = window.env, ge = globalThis.env, e0 = process.env; function hw(n) { return g2.env[n]; } function hp(n) { return process[n]; } function hr(n) { const pv = process; return pv.process.env[n]; } class V { #v = e0; static { y = new V().#v.PRIV_FIELD; } } { const v = process.env;\n" + far + "v.SCOPED_ENV; } { const v = process;\n" + far + "v.NOT_A_KEY; } hw(\"WIN_HELPER\"); hp(\"PROC_HELPER\"); hr(\"PROC_PROC\"); w2.WIN_ENV; ge.GLOBAL_ENV;", []string{"name PRIV_FIELD", "name SCOPED_ENV", "dynamic globalThis.env 1", "dynamic n 2", "dynamic process[...] 1", "dynamic pv handed out 1", "dynamic v handed out 2", "dynamic window.env 1"}},
+		{"with (o) { wv = process.env }\n" + far + "wv.WITH_BODY;", []string{"name WITH_BODY"}},
+		{"x = process.env.BEFORE_ERROR; (", []string{"name BEFORE_ERROR", "dynamic unsure parse-error 1 c3fc96ecca78 1"}},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
@@ -681,6 +690,28 @@ func TestParseBundleEnvAliases(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
 		}
+	}
+}
+
+// A file past the parser, as a chain of over 1000 calls, is unsure by a hash
+// of its text, so any change to it is a new entry. A use is placed only while
+// its anchors come in order.
+func TestParseBundleEnvUnsureFiles(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"OLD", "NEW"} {
+		src := "v = process.env; v." + key + "; yargs()" + strings.Repeat(".option(\"o\")", 1001) + ";"
+		sum := sha256.Sum256([]byte(src))
+		if want := "unsure parse-error 1 " + hex.EncodeToString(sum[:6]); !slices.ContainsFunc(ParseBundleEnv(src), func(e EnvInventoryEntry) bool { return e.Key == want }) {
+			t.Errorf("ParseBundleEnv(%s chain) has no %q", key, want)
+		}
+	}
+	a, ok := envASTFile("v = process.env; v.X; v[k];", 0)
+	if a.bad = true; !ok || len(a.refs) == 0 {
+		t.Fatalf("envASTFile = %v, %v", a, ok)
+	}
+	if a.settle(0); slices.ContainsFunc(a.refs, func(ref envRef) bool { return ref.at >= 0 }) {
+		t.Errorf("refs out of order = %+v, want no place", a.refs)
 	}
 }
 
@@ -774,7 +805,7 @@ func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 	bundle := t.TempDir()
 	mustWriteText(t, filepath.Join(bundle, "a.js"), `x = "SPLIT_NAME"`)
 	mustWriteText(t, filepath.Join(bundle, "b.js"), `in process.env;`)
-	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "unsure parse-error b.js" }) {
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "unsure parse-error b.js 118c129df609" }) {
 		t.Fatalf("ReadBundleEnv() = %v, %v; want no name across files", entries, err)
 	}
 	for _, link := range []string{"link.js", "link.txt", "dir"} {
