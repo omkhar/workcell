@@ -493,7 +493,7 @@ func TestParseBundleEnv(t *testing.T) {
 		{"/* a\n*/ var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
 		{"x = \"\\u0050\\u0041\\u0054\\u0048\"; y = `\\\n`;", `dynamic \<newline>`},
 		{"var s = \"" + strings.Repeat("a", 1100) + "\"; var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
-		{"x = \"pro\\\ncess\"; y = \"a\\\nb\\\nc\"; f(a, // c /\\\nprocess); g(\"a\", /* \\\n*/ b);", `!dynamic \<newline>`},
+		{"x = \"pro\\\ncess\"; y = \"a\\\nb\\\nc\"; f(a, // c /\\\nprocess);", `!dynamic \<newline>`},
 		// Node's own members of process, and prose after a word that is no keyword.
 		{`x = process.send;`, "dynamic process handed out"},
 		{`x = process.browser.y;`, "dynamic process handed out"},
@@ -506,7 +506,7 @@ func TestParseBundleEnv(t *testing.T) {
 		{`process.prependListener("exit", handler);`, "dynamic process handed out"},
 		{`process.on("exit", function () { return a / b });`, "dynamic process handed out"},
 		{`process.on("exit", function () { f("}") }, ` + strings.Repeat("a, ", 100) + `);`, "dynamic process handed out"},
-		{`process.once("x", h.bind(null)).on("y", () => this).on("z", async function () { f("a}", {b: 1}) });`, "!dynamic process handed out"},
+		{`process.once("x", h.bind(null)).on("y", () => f({b: 1}, "a}")).on("z", () => { "this"; thisArg(); athis() });`, "!dynamic process handed out"},
 		{`process.cwd = function () { return this.y };`, "dynamic process handed out"},
 		{`process.emit = processEmit;`, "dynamic process handed out"},
 		{`process.kill = f;`, "dynamic process handed out"},
@@ -517,19 +517,19 @@ func TestParseBundleEnv(t *testing.T) {
 		{`process.foo = function () { return /}/.test(y) || this.z; };`, "dynamic process handed out"},
 		{`process.on("x", function () { if (a) { f(); } return this; });`, "dynamic process handed out"},
 		{`process.on("x", function () { f("}"); this.x });`, "dynamic process handed out"},
-		{`process.on = function () { "this"; thisArg(); athis() }; process.on(e(a, b), () => f()).on("x", () => f(), g);`, "!dynamic process handed out"},
+		{`process.on(e(a, b), () => f()).on("x", () => f(), g);`, "!dynamic process handed out"},
 		{"t = `\n\"${\"pro\\\ncess\"}`;", `dynamic \<newline>`},
 		{"process.cwd = function () { " + strings.Repeat("f(); ", 80) + "};", "dynamic process handed out"},
 		{"process.cwd = function () { `${a}` };", "dynamic process handed out"},
-		{`process.cwd = function () { return orig() }; process.exitCode = code; process.title = "x"; process.foo = -1; process.exit = (c) => c;`, "!dynamic process handed out"},
-		// A write that puts a getter or method on Object.prototype.
-		{`Object.prototype.x = 1;`, "dynamic Object.prototype written"},
-		{`Object.prototype["x"] = f;`, "dynamic Object.prototype written"},
-		{`Object.defineProperty(Object.prototype, "x", {get() {}});`, "dynamic Object.prototype written"},
-		{`Reflect.defineProperties(Object.prototype, d);`, "dynamic Object.prototype written"},
-		{`Object.assign(Object.prototype, d);`, "dynamic Object.prototype written"},
-		{`o.__defineGetter__("x", g);`, "dynamic Object.prototype written"},
-		{`Object.prototype.hasOwnProperty.call(a, b); ReflectionObject.prototype.x = f; if (Object.prototype.x == y) {}`, "!dynamic Object.prototype written"},
+		{"process.title = \"x\"; process.foo = -1; process.exit = (c) => c; process.exitCode = 1\n[process.argv[0]] = a; a[process.pid] = {}; ({ b = process.execPath, c } = o); process.title = void 0; a()[process.pid] = 1; [process.argv.length] = a; [a = f(process.pid) + 1] = y; process.exitCode = true; process.title = 'x'; process.exitCode = () => f(a) + b;", "!dynamic process handed out"},
+		// A write that puts a getter or method on a prototype that process reads.
+		{`Object.prototype.x = 1;`, "dynamic prototype written"},
+		{`Object.prototype["x"] = f;`, "dynamic prototype written"},
+		{`Object.defineProperty(Object.prototype, "x", {get() {}});`, "dynamic prototype written"},
+		{`Reflect.defineProperties(Object.prototype, d);`, "dynamic prototype written"},
+		{`Object.assign(Object.prototype, d);`, "dynamic prototype written"},
+		{`o.__defineGetter__("x", g);`, "dynamic prototype written"},
+		{`Object.prototype.hasOwnProperty.call(a, b); ReflectionObject.prototype.x = f; if (Object.prototype.x == y) {} Object.getPrototypeOf(x) === y;`, "!dynamic prototype written"},
 		// A module load of anything but one plain string literal.
 		{`require("pro" + "cess");`, "dynamic require(...)"},
 		{`module.require(x);`, "dynamic require(...)"},
@@ -540,7 +540,7 @@ func TestParseBundleEnv(t *testing.T) {
 		{`createRequire(u)(x);`, "dynamic require(...)"},
 		{`createRequire(import.meta.url) /* c */ ("a" + b);`, "dynamic require(...)"},
 		{"createRequire(" + strings.Repeat("a, ", 120) + ");", "dynamic require(...)"},
-		{`require("fs"); __require('x'); r = createRequire(import.meta.url); createRequire(u)("x"); function require(id) {}`, "!dynamic require(...)"},
+		{"require(\"fs\"); __require('x'); require.resolve(\"y\"); typeof require; function require(id) {} x = require$1; // require the x", "!dynamic require(...)"},
 		// An import of data:, file: or an absolute path, _compile, inspector and worker_threads.
 		{`import("data:text/javascript,1");`, "dynamic import(...)"},
 		{`import("file:///x.mjs");`, "dynamic import(...)"},
@@ -549,6 +549,8 @@ func TestParseBundleEnv(t *testing.T) {
 		{`m._compile(c, f);`, "dynamic _compile(...)"},
 		{`require("inspector");`, "dynamic inspector(...)"},
 		{`require("node:worker_threads");`, "dynamic worker_threads(...)"},
+		{`Object.prototype.toString.call(x); X.prototype.y = f; X.prototype[k] = f; d.__proto__ = b; f(Object.prototype);`, "!dynamic prototype written"},
+		{"x = require.resolve; require\n(\"x\");", "dynamic require(...)"},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
@@ -558,20 +560,45 @@ func TestParseBundleEnv(t *testing.T) {
 			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
 		}
 	}
+	// Only a known-good form escapes: each of these yields its entry.
+	for _, tc := range []struct {
+		want string
+		srcs []string
+	}{
+		{"require(...)", []string{`require?.("x")`, `require/**/("x")`, `require.call(null, "x")`, `require.apply(null, ["x"])`, `module.require.call(m, "x")`, `__require?.("x")`, `require["call"](null, "x")`}},
+		{"require(...)", []string{`Reflect.apply(require, null, ["x"])`, `require("module")._load?.("x")`, `require("module").createRequire(u)?.("x")`, "require\n?.(\"x\" + y)", `f(require, "x")`, "y = require\nx = 1"}},
+		{"process handed out", []string{`process.argv = function () {}; process.argv()`, `process.execPath()`, `process.cwd &&= function () {}`, `process.cwd ??= f`, `[process.cwd] = [f]`, `[a, process.cwd] = [0, f]`, `({a: process.cwd} = {a: f})`, `process.argv()`, `[...process.cwd] = [f]`, `[process.cwd, a] = [f]`, `[process.cwd, "]"] = [f]`, `[process.cwd, a = () => { b; c }] = [f]`, `[process.cwd, a = f(b) + 1] = [f]`}},
+		{"process handed out", []string{`for (process.title in o);`, `;process.exitCode = x`, `process.exitCode = f.bind(a, b)`, `process.exitCode = () => a / b;`, "process.exitCode = () => `x`;", `process.exitCode = () => {} + x;`, `process.exitCode = () => f(a, this)`, `process.exitCode++`, `process.exitCode = a, 1`, `process.exitCode = 1 + a`, "process.exitCode = () => f(\"" + strings.Repeat("a", 400) + "\");"}},
+		{"process handed out", []string{`for (process.cwd of [f]);`, `process.cwd = 0 || function () {}`, `process.cwd = 1 ? f : 0`, `process.cwd = new Proxy(f, h)`, `process.cwd = [f][0]`, `process.cwd = "x" && f`, `process.cwd = void 0 ?? f`, `process.exitCode = code`}},
+		{"process handed out", []string{`process.on("exit", null || f)`, `process.on("exit", [f][0])`, `process.on("exit", {f() {}}.f)`, `process.on("exit", new Proxy(f, h))`, `process.on("x", async function () {})`, `process.on("y", () => this)`, `process.on("x", this.f.bind(this))`}},
+		{"prototype written", []string{`require("events").prototype.on = f`, `Object.prototype.getuid ||= f`, `({}).__proto__.getuid = f`, `Object["prototype"].getuid = f`, `Object.getPrototypeOf({}).getuid = f`, `require("events").EventEmitter.prototype.emit = f`, `X.prototype.emit = f; Y.prototype["on"] = g`}},
+		{"prototype written", []string{`const E = require("events").EventEmitter.prototype, emit = E.emit;`, `Object.defineProperty(util.EventEmitter.prototype, "x", d)`, `require("events").prototype.x = f`, `Object.getPrototypeOf(p).x = f`, `a.__proto__.x = f`, "y = Object.getPrototypeOf(`p`)", `X.prototype.__proto__ = y`, `Object.assign(require("events").prototype, m)`}},
+		{"constructor(...)", []string{`[].filter["constr"+"uctor"]`, "[].filter[`constr${\"\"}uctor`]", `F = fns.find(d => d.name === "Fun"+"ction")`, `Object.getOwnPropertyDescriptors(Object.getPrototypeOf(() => 0))`, `"constr" + x`, `"Func" + x`, "`constr${x}`", "`${x}uctor`", `Object.getPrototypeOf(function* () {})`}},
+		{"inspector(...)", []string{`require("node:inspector/promises")`, `require("inspector/promises")`, `await import("node:inspector/promises")`}},
+		{"registerHooks(...)", []string{`require("module").registerHooks({})`}},
+		{"register(...)", []string{`require("module").register("data:x")`, `Module.register(u)`}},
+		{"\\<newline>", []string{"/*\n\" */ import p from \"pro\\\ncess\";", "/*\nx = \"pro\\\ncess\";", "g(\"a\", /* \\\n*/ b);", "x = \"*/ a\\\nb\";", "/* " + strings.Repeat("a", 20) + "\nx = \"a\\\nb\";"}},
+	} {
+		for _, src := range tc.srcs {
+			if got := ParseBundleEnv(src); !slices.ContainsFunc(got, func(e EnvInventoryEntry) bool { return e.Kind == "dynamic" && e.Key == tc.want }) {
+				t.Errorf("ParseBundleEnv(%q) = %v, want dynamic %q", src, got, tc.want)
+			}
+		}
+	}
 	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`, `if (x === "process" || "process" == x) {} switch (x) { case "process": }`, `import process2 from "node:process"; x = process2.argv;`, `x = obj.process(a); this.process = null;`} {
 		if got := ParseBundleEnv(src); len(got) != 0 {
 			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
 		}
 	}
-	// Each use in new code counts, so a new use behind a dynamic key changes
-	// its entry. A copy of the same file, as a bundle repeats a chunk, does
-	// not.
-	uses := `a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(` + "`${k}`" + `); p = process; p[k]; process.env.has(n); `
+	// Each use counts, so a new use behind a dynamic key changes its entry, but
+	// a continuation counts once for each text of its line.
+	// A copy of the same file, as a bundle repeats a chunk, does not.
+	uses := "t = `\\\n`; " + `a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(` + "`${k}`" + `); p = process; p[k]; process.env.has(n); `
 	var counts []string
-	for _, entry := range ParseBundleEnv(uses + envFileSeparator + uses + envFileSeparator + strings.ReplaceAll(uses, "; ", "; again; ")) {
+	for _, entry := range ParseBundleEnv(uses + envFileSeparator + uses + envFileSeparator + strings.ReplaceAll(uses, "; ", "; again; ") + envFileSeparator + "more; " + strings.ReplaceAll(uses, "; ", "; more; ")) {
 		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
 	}
-	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,p[...] 2,process handed out 2,process.env.has 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
+	if want := "= process.env ; 3,Object.keys(process.env) 3,\\<newline> 2,getEnv(`${k}`) 3,in process.env 3,p[...] 3,process handed out 3,process.env.has 3,process[...] 3,x.y 3,{env} = process 3"; strings.Join(counts, ",") != want {
 		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
 	}
 }
@@ -714,6 +741,10 @@ func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
 		"a run of module loads":     func(n int) string { return strings.Repeat("createRequire(", n) },
 		"a run of unread lines":     func(n int) string { return strings.Repeat("a = /x/ \"\\\n", n) },
 		"a chain of listeners":      func(n int) string { return "process" + strings.Repeat(".on(\"x\", function () {})", n) },
+		"a run of member targets":   func(n int) string { return strings.Repeat("[process.env, (", n) },
+		"a run of arrows":           func(n int) string { return strings.Repeat("process.on(\"x\", () => (", n) },
+		"a run of prototypes":       func(n int) string { return strings.Repeat("getPrototypeOf(x.prototype[", n) },
+		"a run of comment lines":    func(n int) string { return strings.Repeat("/* \"\\\n", n) },
 	} {
 		small, large := shape(2048), shape(8192)
 		ParseBundleEnv(large)
