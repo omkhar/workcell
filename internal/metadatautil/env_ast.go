@@ -167,10 +167,15 @@ func envPropertyName(name js.PropertyName) string {
 }
 
 // of returns what e holds: the global object (global, globalThis, window,
-// self, webpack's __webpack_require__.g), process (process,
-// require("process")), their .process and .env, or a variable's.
+// self, webpack's __webpack_require__.g), process (process, a require or an
+// import of "process" and its .default, through await and the interop
+// wrappers), their .process and .env, or a variable's, a private one too.
 func (a *envAST) of(e js.IExpr) envOf {
 	switch n := envUnwrap(e).(type) {
+	case *js.UnaryExpr:
+		if n.Op == js.AwaitToken {
+			return a.of(n.X)
+		}
 	case *js.Var:
 		if isEnvProcessObject(string(n.Data), nil) {
 			return envOf{k: envKindProcess}
@@ -182,33 +187,70 @@ func (a *envAST) of(e js.IExpr) envOf {
 		y, _ := envName(n.Y)
 		if x, ok := n.X.(*js.Var); ok && string(x.Data) == "__webpack_require__" && string(y) == "g" {
 			return envOf{k: envKindGlobal}
+		} else if p, ok := n.Y.(*js.Var); ok { // this.#p
+			return envOf{v: envRoot(p)}
+		} else if o := a.of(n.X); string(y) != "default" {
+			return step(o, string(y))
+		} else if o.k == envKindProcess && o.v == nil || o.v != nil && o.steps == 0 {
+			return o // a module's default, as __toESM(require("process")).default
 		}
-		return a.step(n.X, string(y))
 	case *js.IndexExpr:
 		y, _ := envLiteralString(n.Y)
-		return a.step(n.X, y)
+		return step(a.of(n.X), y)
 	case *js.CallExpr:
-		x, ok := n.X.(*js.Var)
 		y, _ := envLiteralString(envArg(n, 0))
-		if ok && string(x.Data) == "require" && strings.TrimPrefix(y, "node:") == "process" {
+		if envCallee(n) == "require" && strings.TrimPrefix(y, "node:") == "process" {
 			return envOf{k: envKindProcess}
+		} else if envInterop[envCallee(n)] && len(n.Args.List) > 0 {
+			return a.of(n.Args.List[0].Value)
 		}
 	}
 	return envOf{}
 }
 
-// step returns what the member y of x holds.
-func (a *envAST) step(x js.IExpr, y string) envOf {
+// envInterop are the wrappers a bundler puts around a required module.
+var envInterop = map[string]bool{"toESM": true, "importStar": true, "importDefault": true, "interopRequireDefault": true, "interopRequireWildcard": true}
+
+// envRequires are the module loaders bundlers name, with their marks off.
+var envRequires = map[string]bool{"require": true, "webpack_require": true, "nccwpck_require": true}
+
+// envCallee returns the name of the function a call calls, with the marks of
+// a bundler's shim taken off: "require" for require, __require,
+// __webpack_require__ or require$1, and for import(...).
+func envCallee(n *js.CallExpr) string {
+	if x, ok := n.X.(*js.LiteralExpr); ok && x.TokenType == js.ImportToken {
+		return "require"
+	} else if x, ok := n.X.(*js.Var); ok && envRequires[strings.Trim(string(x.Data), "_$0123456789")] {
+		return "require"
+	} else if ok {
+		return strings.Trim(string(x.Data), "_$0123456789")
+	}
+	return ""
+}
+
+// step returns what the member y of what o holds holds.
+func step(o envOf, y string) envOf {
 	from := envKindGlobal
 	if y == "env" {
 		from = envKindProcess
 	} else if !isEnvProcessName(y) {
 		return envOf{}
 	}
-	if o := a.of(x); o.k == from || o.v != nil && o.steps == 0 {
+	if o.k == from || o.v != nil && o.steps == 0 {
 		return envOf{from + 1, o.steps + 1, o.v}
 	}
 	return envOf{}
+}
+
+// seed records that to gets what o holds.
+func (a *envAST) seed(o envOf, to *js.Var) {
+	if to != nil && o.k > 0 && !a.second {
+		if o.v == nil {
+			a.kinds[envRoot(to)] |= 1 << o.k
+		} else {
+			a.steps[o.v] = append(a.steps[o.v], envStep{o.k - o.steps, o.k, envRoot(to)})
+		}
+	}
 }
 
 // is reports whether o holds kind k.
@@ -358,6 +400,7 @@ func (a *envAST) stmt(s js.IStmt) {
 				a.imports[string(alias.Binding)] |= 1 << k
 			}
 		}
+		a.anchor(n.Module) // past the names it binds
 	case *js.ExportStmt:
 		a.value(n.Decl, nil, envFn{})
 	}
@@ -378,6 +421,14 @@ func (a *envAST) seq(nodes ...js.INode) {
 func (a *envAST) element(element js.BindingElement, decl bool) {
 	a.binding(element.Binding)
 	v, ok := element.Binding.(*js.Var)
+	if pattern, isObject := element.Binding.(*js.BindingObject); isObject && decl {
+		o := a.of(element.Default) // const {env: e} = process
+		for _, item := range pattern.List {
+			if p, ok := item.Value.Binding.(*js.Var); ok && item.Key != nil {
+				a.seed(step(o, envPropertyName(*item.Key)), p)
+			}
+		}
+	}
 	if !ok {
 		a.expr(element.Default, envRoleRead)
 		return
@@ -453,13 +504,7 @@ func (a *envAST) expr(e js.IExpr, role int) { a.walk(e, nil, envFn{}, role) }
 func (a *envAST) value(e js.IExpr, to *js.Var, fn envFn) { a.walk(e, to, fn, envRoleRead) }
 
 func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
-	if o := a.of(e); to != nil && o.k > 0 && !a.second {
-		if o.v == nil {
-			a.kinds[envRoot(to)] |= 1 << o.k
-		} else {
-			a.steps[o.v] = append(a.steps[o.v], envStep{o.k - o.steps, o.k, envRoot(to)})
-		}
-	}
+	a.seed(a.of(e), to)
 	switch n := e.(type) {
 	case *js.Var:
 		if to != nil {
@@ -579,6 +624,11 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 			a.walk(n.Args.List[0].Value, to, fn, role)
 			a.expr(n.Args.List[1].Value, envRoleRead)
 			return
+		} else if envInterop[envCallee(n)] && len(n.Args.List) > 0 { // __toESM(m)
+			a.expr(n.X, envRoleRead)
+			a.walk(n.Args.List[0].Value, to, fn, role)
+			a.args(n.Args.List[1:])
+			return
 		}
 		a.call(n)
 	case *js.UnaryExpr:
@@ -626,6 +676,17 @@ func (a *envAST) binary(n *js.BinaryExpr) {
 			a.value(n.Y, nil, envFn{name: string(y)})
 			return
 		}
+	case *js.ObjectExpr:
+		for _, property := range x.List { // ({env} = process)
+			if v, ok := property.Value.(*js.Var); ok && op == 0 && !property.Spread {
+				name := string(v.Data)
+				if property.Name != nil {
+					name = envPropertyName(*property.Name)
+				}
+				a.seed(step(a.of(n.Y), name), v)
+			}
+		}
+		a.expr(x, envRoleBind)
 	default:
 		a.expr(x, envRoleBind)
 	}

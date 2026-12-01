@@ -1053,6 +1053,9 @@ func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int) {
 		}
 		start, end, direct, text := receiver.start, receiver.end, receiver.direct, receiver.text
 		beforeEnd := envSkipBack(src, start)
+		if b := envSkipBack(src, max(0, beforeEnd-1)); text[0] == '#' && beforeEnd > 0 && src[beforeEnd-1] == '.' && envIdentBefore(src, b) < b {
+			beforeEnd = envSkipBack(src, envIdentBefore(src, b)) // this.#p reads as #p
+		}
 		before := src[max(0, beforeEnd-420):beforeEnd]
 		if beforeEnd <= 420 {
 			before = ";" + before
