@@ -48,6 +48,7 @@ GO_BIN="$(resolve_go_bin)"
 MANIFEST="${ROOT_DIR}/runtime/container/control-plane-manifest.json"
 CONTROL_PLANE="${ROOT_DIR}/runtime/container/home-control-plane.sh"
 ENTRYPOINT="${ROOT_DIR}/runtime/container/entrypoint.sh"
+PROVIDER_WRAPPER="${ROOT_DIR}/runtime/container/provider-wrapper.sh"
 
 missing=0
 
@@ -65,7 +66,8 @@ while IFS=$'\t' read -r requirement_type label value; do
     path)
       expected_call="workcell_verify_control_plane_path \"${value}\""
       if ! grep -Fq "${expected_call}" "${CONTROL_PLANE}" &&
-        ! grep -Fq "${expected_call}" "${ENTRYPOINT}"; then
+        ! grep -Fq "${expected_call}" "${ENTRYPOINT}" &&
+        ! grep -Fq "${expected_call}" "${PROVIDER_WRAPPER}"; then
         echo "missing control-plane verification path for ${label}: ${expected_call}" >&2
         missing=$((missing + 1))
       fi
@@ -80,7 +82,7 @@ done < <(
 )
 
 if [[ "${missing}" -gt 0 ]]; then
-  echo "${missing} control-plane verification gap(s) found in home-control-plane.sh." >&2
+  echo "${missing} control-plane verification gap(s) found in home-control-plane.sh, entrypoint.sh and provider-wrapper.sh." >&2
   exit 1
 fi
 

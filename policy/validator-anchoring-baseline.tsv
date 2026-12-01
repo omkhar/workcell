@@ -65,24 +65,26 @@ internal/metadatautil	countToolchainPrefix	b69b9526	counts whole lines of a git 
 internal/metadatautil	decodeEnvEscapes	c5dbcd6c	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envAliasKeys	9a2cabea	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envAssignments.addMembers	b7542fcd,fc50a045	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envBinds	0e3ab353,135c6afd,1a2206a6,1a83cac8,1e31147a,34db1919,3f6d9774,65a4f3df,6e34235b,88f55658,896f7003,97640929,97640929,aa4bc75e,b73976fd,ca6ac75b,cd0d8a5f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envBinds	0e3ab353,135c6afd,1a2206a6,1a83cac8,1e31147a,34db1919,3f6d9774,65a4f3df,6e34235b,88f55658,97640929,97640929,aa4bc75e,b73976fd,ca6ac75b,cd0d8a5f,dc2cef2e	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envCalled	4c126052	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envComputedKey	7ac98892,a4a1f5c8,bd2c5347,d0558546,e9172278	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envDestructuredFrom	1fe952d8,40aa73f7,676129b7,9853a8a5,af1cd2c5,b5a3297f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envLiteral	70663f38,a064c4ca	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envHandedOut	04be6a00,069acdf9,1e857ee8,46ffaa34,4ac9605e,551d1ba9,65224868,a6eb69b1,af0f9d37,bcda9720,c32c6c9a,d1a007a5,dfb6f01b,ead2a6f6,f0bbab7e,f27fb2f2,fc508772,fee8e544,ff0db1f4	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envMemberReceiver	e07e9c21	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envObjectReceiver	55a15829,b4f4d2d6,b9298b56	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envProcessKeys	5c1228e1,8438d5e7,a21be5ac,bf6d50d7,c5e4d3b2,c989ccf0,caf32139,db99e412,dc991177,edc88799	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envQuotedEscape	6d230fd3,770c1261	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envQuotesClosed	0ba7d2ca,b1f043b6,cf19e7d1	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envSkipBack	511844e3,b40f8ea7,b8e88377,c2c8abad	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envObjectReceiver	55a15829,b4f4d2d6	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envOperandEnds	0fbcd6d7,94dc7580	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envProcessKeys	04df586d,0f75f548,5c1228e1,5c7b9f9e,8438d5e7,a21be5ac,c5e4d3b2,c989ccf0,db99e412,dc991177,dff540fe,edc88799	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envSkipBack	511844e3,b40f8ea7,b8e88377,c2c8abad,e3cc3a75	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSkipForward	34b45467	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envStripComments	da561ff5	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envToken	01f77df3,772cfafb	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envWindows	bc25fafc	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	evalUpstreamRefreshPublishIf	409b8dd6	splits a job condition that the workflow verifier already pins exactly into its context == literal terms, to evaluate each scenario
 internal/metadatautil	findEnvReceivers	3c5a7e5d,f74ed94a,f922f966	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	indexEnvAssignments	1c97589e,28a4efff,53fec59f,8eb51b40,9cd384b6,b33841f1,da464aad	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	isEnvProcess	cacd49a8	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	isEnvProcessName	900643d4,b5359468	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	isEnvProcessObject	5150ea6e	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	matchToolchainPin	2e58db5e,8ac9e14b,fa3ea43f	matches the value of one whole git blob line, after its exact key prefix and before its exact suffix, against a format anchored at both ends
 internal/metadatautil	normalizeClaudeMentionNode	04f5fe0b,ac3399b8	picks the action reference in the decoded uses value; the digest covers the rest
 internal/metadatautil	TestCheckPinnedInputsRejectsToolPinImageFromAnotherRepository	30d03cdc	a test builds the expected error text from the repository it mutates in the fixture policy file
@@ -91,7 +93,7 @@ internal/metadatautil	TestCheckPinnedInputsRequiresToolPinLoaderAgreement	d308b9
 internal/metadatautil	TestToolPinLoaderAcceptsExactlyTheGoFormats	5c86da12,f7ed5bd5	a test skips candidate values one key = "value" line cannot hold and checks the Go format on the value it wrote
 internal/metadatautil	containsToolPinValue	e7172b96	the index finds a policy/tool-pins.toml value inside a decoded workflow YAML scalar; it only denies, so text a comment holds cannot satisfy it
 internal/metadatautil	fixtureToolPin	740c4107,abc18589,b91a13db	a test reads one key = "value" line of the fixture policy file it is about to mutate
-internal/metadatautil	parseBundleEnv	06692bae,073df656,0a09c849,1032c74a,14cbde84,14ff0b50,1eb3c2f5,21df2fce,2667fc1a,2ae98a81,4c652a2e,5c3b1a9a,674e7fb1,67fcfd0e,699e67fd,6a7607fc,772c0bcb,9d5b6695,a05af8c8,a7d10f1b,bd1202d4,bd1202d4,c42ed1aa,ca15c00a,cd2a6f24,d19ab68e,d94199ab,df5d6aff,f49a9b1f,faa9c945,fee5f94e	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	parseBundleEnv	06692bae,08bd237b,0a09c849,102a5766,1032c74a,14cbde84,14e7eb67,14ff0b50,1bfbfc96,1eb3c2f5,21df2fce,2ae98a81,44dec6dd,4c652a2e,5c3b1a9a,674e7fb1,67fcfd0e,6a7607fc,6af51c71,772c0bcb,9487e3bc,9d5b6695,a05af8c8,a7d10f1b,b2a3bf1c,bd1202d4,bd1202d4,c42ed1aa,ca15c00a,cd2a6f24,d01454e8,d19ab68e,d94199ab,df5d6aff,e899fab3,f49a9b1f,faa9c945,fee5f94e	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	parseEnvKey	0d95a1ee,101451ac,3c28fe4e,43332e57,6499fa73,97bd4c1a,ca77366c,de8050d9,fbc2e60f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	parseToolPins	81e0f0b1	the pattern checks a decoded policy/tool-pins.toml value against its key format
 internal/metadatautil	rejectInlineToolPins	ce23d36a	the substring finds a tool-pin image repository inside a decoded workflow YAML scalar; it only denies
@@ -475,6 +477,7 @@ internal/metadatautil	workflowRefHits	67df4185,a8f1f86a,b5a33b9b	unreviewed debt
 internal/metadatautil	wrappedCommand	3e44657e,53923640,67f3396f,6a96b240,6c88352a,8949f85e,b0f0a35b,c83453df,cd42118c,ce48222a,e200d8a8	unreviewed debt: review the subject, then port or justify
 internal/testkit	TestCopilotReleaseCheckGuardsEachLocalOnlyBranch	6a60f3ff,b059be7d	pins the reviewed local-run guard on each skip and cache branch of verify-upstream-copilot-release.sh; the guard helpers' behaviour is tested by the TestGitHubRelease* tests
 internal/testkit	TestGitHubUnauthenticatedGetNamesTheSpentQuota	3288323f,b0624deb,c60f58bc	a test assertion on the refusal text or rendered output that the test itself produces
+internal/testkit	TestProviderWrapperPinsGeminiAuthEnv	945ec3ae	counts definitions of one function name in a shell script; bash keeps no record of a replaced definition, so no decoder sees a second one; the probe in the same test runs the one definition and checks its behaviour
 internal/testkit	TestToolPinImageConsumersRejectOtherRepositories	55750ef1	a test assertion on the refusal text that the script under test prints
 internal/testkit	TestUninstallRefusesSymlinkedScript	d2735c1b	the search checks the output of an uninstall run through a symlink, not script text
 internal/testkit	TestEntryScriptsCarryTheGuard	1066927e,12420dcc,2df9475b,434e08a4,752130ca,7780a891,7780a891,8466149b,8cf3431e,adec2185,b074a35d,c024b1d1,d9718b27,e4434337,e4f56ad9,e5cf8918,e614513e,f07ffd4e	the checks read a git ls-files mode field, a script's shebang line and its leading lines, and the launcher's guard block, which are the subject of the entry-script rule, not a command search
@@ -543,6 +546,7 @@ internal/testkit	TestFastPrePushSkipsDocGatesWithoutMarkdown	b59bb502	unreviewed
 internal/testkit	TestFastPrePushSkipsGoGatesWithoutGo	0d8be8c4,61f93494,8580c2d1,d741ef77	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestFastPrePushSpellchecksOnlyCIDocFiles	d6cae77f	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestFastPrePushSpellchecksOptionLikePath	b188c11e	unreviewed debt in a test: review the subject, then port or justify
+internal/testkit	TestGeminiAuthEnvListsAgree	8fb04405,af69dcdb,b683ada7,ec794bfa	compares one name list across a JavaScript module and two shell scripts, which share no decoder; the guard, wrapper and auth-file tests check each list in use
 internal/testkit	TestGenerateHomebrewFormulaPinsExplicitVersion	edd9e5ee	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestGitHubWorkflowsVerifyHostedInstallEvidence	31afe176,5d022c72,a577f919,c8be93e3	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestGoHostutilCachedBinary	9327b2df,a72ab7bc,e8fd8c52,e8fd8c52,e8fd8c52	unreviewed debt in a test: review the subject, then port or justify
@@ -610,10 +614,10 @@ internal/testkit	TestUpstreamRefreshOverlapStep	30ee2c4a,ef7903e0	unreviewed deb
 internal/testkit	TestUpstreamRefreshPublishBodyIgnoresArtifactText	4df42406,7f89ddc5	a test assertion on the rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshPublishFailedRederiveHoldsOnlyToolchain	465cf9af,817bb320,efaec9b3	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshPublishLocalChecks	4fbe5eab,bdc0220f,bdc0220f,fd7decae	unreviewed debt in a test: review the subject, then port or justify
-internal/testkit	TestUpstreamRefreshPublishToolchainCandidate	00c15fc2,0cb3d25a,8e84b10b,95bce94b,9e46d87a,aa33a174,aa33a174	a test assertion on the refusal text or rendered output that the test itself produces
+internal/testkit	TestUpstreamRefreshPublishToolchainCandidate	00c15fc2,0cb3d25a,49345d18,8e84b10b,95bce94b,9e46d87a,aa33a174,aa33a174	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshRederive	28e8b686,84192fd0,cfac3310	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestUpstreamRefreshScopeGuard	5d2dcbca	unreviewed debt in a test: review the subject, then port or justify
-internal/testkit	TestUpstreamRefreshSplitDryRun	09b8f877,10eec93a,4561edc6,5f4bee45,70d8c1a9,809ad8df,84d882d1,84d882d1,b12cdf05,b8f34d1a,b8f34d1a,f1d02810,fbdcbbb8	unreviewed debt in a test: review the subject, then port or justify
+internal/testkit	TestUpstreamRefreshSplitDryRun	10eec93a,3ff6c3d6,4561edc6,5f4bee45,70d8c1a9,809ad8df,84d882d1,84d882d1,b12cdf05,b8f34d1a,b8f34d1a,c6f5afd3,f1d02810,fbdcbbb8	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestUpstreamRefreshToolchainScopeGuardScript	d48af49d,d6ea62d5,edd8763b	a test assertion on the refusal text or rendered output that the test itself produces
 internal/testkit	TestValidateRepoExecutesPublicContractHistoryGate	4e0b3a69	unreviewed debt in a test: review the subject, then port or justify
 internal/testkit	TestValidateRepoRejectsStaleMarkdownlintInstall	bef5cf72,e6974c0f	unreviewed debt in a test: review the subject, then port or justify

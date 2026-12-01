@@ -255,14 +255,14 @@ func TestUpstreamRefreshPublishLocalChecks(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "stale base skips without writing", moved: true, forbid: []string{"git/refs", "pr create"}},
-		{name: "passed guard pins auto-merge to the published commit", env: []string{"FAKE_ALLOW_WRITES=1", "FAKE_COMMIT=" + commit},
-			want: []string{"pr merge --repo o/r --auto --merge --match-head-commit " + commit + " "}},
+		{name: "passed guard leaves the PR unlabeled for bot merge", env: []string{"FAKE_ALLOW_WRITES=1", "FAKE_COMMIT=" + commit},
+			want: []string{"api repos/o/r/git/commits/" + commit, "pr create"}, forbid: []string{"pr merge", "pr edit"}},
 		{name: "rerun resumes the PR this run opened even when main moved", moved: true, env: []string{"FAKE_ALLOW_WRITES=1", "FAKE_EXISTING_PR=" + fmt.Sprintf(prFmt, "42", resumed)},
-			want: []string{"--match-head-commit " + resumed + " https://example.invalid/pr/9"}, forbid: []string{"pr create", "git/refs", "graphql"}},
+			want: []string{"api repos/o/r/git/commits/" + resumed}, forbid: []string{"pr create", "git/refs", "graphql", "pr merge"}},
 		{name: "resumed PR on another parent fails closed", moved: true, env: []string{"FAKE_ALLOW_WRITES=1", "FAKE_PARENT=" + resumed, "FAKE_EXISTING_PR=" + fmt.Sprintf(prFmt, "42", resumed)}, wantErr: true, forbid: []string{"pr merge"}},
 		{name: "PR from another run skips", env: []string{"FAKE_EXISTING_PR=" + fmt.Sprintf(prFmt, "7", resumed)}, forbid: []string{"pr merge", "pr create"}},
 		{name: "orphan branch from a killed attempt is replaced", env: []string{"FAKE_ALLOW_WRITES=1", "FAKE_COMMIT=" + commit, "FAKE_ORPHAN=1"},
-			want: []string{"api -X DELETE repos/o/r/git/refs/heads/codex/upstream-refresh-provider-42", "pr merge"}},
+			want: []string{"api -X DELETE repos/o/r/git/refs/heads/codex/upstream-refresh-provider-42", "pr create"}},
 		{name: "ref lookup error fails closed", env: []string{"FAKE_ALLOW_WRITES=1", "FAKE_COMMIT=" + commit, "FAKE_REF_ERROR=gh: HTTP 502"}, wantErr: true, forbid: []string{"git/refs ", "pr create"}},
 		{name: "failed guard labels without creating the label", env: []string{"SCOPE=failed", "FAKE_ALLOW_WRITES=1", "FAKE_COMMIT=" + commit},
 			want: []string{"--add-label needs-human-review"}, forbid: []string{"label create", "pr merge"}},
@@ -298,8 +298,8 @@ func TestUpstreamRefreshPublishLocalChecks(t *testing.T) {
 
 // TestUpstreamRefreshPublishToolchainCandidate proves the App publishes a
 // toolchain candidate only under a passed toolchain guard verdict and a
-// rederive verdict, each for that candidate's base and tree. It labels the PR
-// for a person, never arms auto-merge, and lists the pin lines in the PR body
+// rederive verdict, each for that candidate's base and tree. It leaves the PR
+// for bot merge, never arms auto-merge, and lists the pin lines in the PR body
 // and the audit.
 func TestUpstreamRefreshPublishToolchainCandidate(t *testing.T) {
 	t.Parallel()
@@ -394,13 +394,13 @@ func TestUpstreamRefreshPublishToolchainCandidate(t *testing.T) {
 		}
 		logPath := filepath.Join(filepath.Dir(f.path), "gh.log")
 		log, _ := os.ReadFile(logPath)
-		for _, w := range []string{"pr create --repo o/r --base main --head codex/upstream-refresh-toolchain-42 --title Refresh pinned upstreams (toolchain)", "pr edit https://example.invalid/pr/1 --repo o/r --add-label needs-human-review"} {
+		for _, w := range []string{"pr create --repo o/r --base main --head codex/upstream-refresh-toolchain-42 --title Refresh pinned upstreams (toolchain)"} {
 			if !strings.Contains(string(log), w) {
 				t.Fatalf("gh calls = %q, want %q", log, w)
 			}
 		}
-		if strings.Contains(string(log), "pr merge") {
-			t.Fatalf("publish armed auto-merge on a toolchain PR:\n%s", log)
+		if strings.Contains(string(log), "pr merge") || strings.Contains(string(log), "pr edit") {
+			t.Fatalf("publish armed auto-merge on or labeled a toolchain PR:\n%s", log)
 		}
 		pins := "```diff\nplain.txt\n-one\n+two\n```"
 		body, _ := os.ReadFile(logPath + ".bodies")
@@ -410,7 +410,7 @@ func TestUpstreamRefreshPublishToolchainCandidate(t *testing.T) {
 			}
 		}
 		audit, _ := os.ReadFile(f.audit)
-		for _, w := range []string{"labeled needs-human-review, no auto-merge (toolchain scope guard passed on this tree)", "- pins, each old line then its new line:\n\n" + pins} {
+		for _, w := range []string{"left for bot merge (toolchain scope guard and re-derivation passed on this tree)", "- pins, each old line then its new line:\n\n" + pins} {
 			if !strings.Contains(string(audit), w) {
 				t.Fatalf("audit = %q, want %q", audit, w)
 			}
@@ -471,7 +471,7 @@ func TestUpstreamRefreshPublishFailedRederiveHoldsOnlyToolchain(t *testing.T) {
 		t.Fatalf("publish failed: %v\n%s", err, out)
 	}
 	log, _ := os.ReadFile(filepath.Join(filepath.Dir(f.path), "gh.log"))
-	for _, w := range []string{"--head codex/upstream-refresh-provider-42", "pr merge --repo o/r --auto"} {
+	for _, w := range []string{"--head codex/upstream-refresh-provider-42"} {
 		if !strings.Contains(string(log), w) {
 			t.Fatalf("gh calls = %q, want %q", log, w)
 		}

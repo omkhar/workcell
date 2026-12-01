@@ -132,8 +132,8 @@ func TestParseBundleEnv(t *testing.T) {
 		{`const T = {k: "B_NAME"}; T.k += s; x = env[T.k];`, "!name B_NAME"},
 		{`const {"env": e} = process;`, "dynamic {env} = process"},
 		{`const {["env"]: e} = process;`, "dynamic {env} = process"},
-		{`x = Reflect.get(process, "env");`, `dynamic process, "env"`},
-		{`x = Object.getOwnPropertyDescriptor(process, "env");`, `dynamic process, "env"`},
+		{`x = Reflect.get(process, "env");`, "dynamic process handed out"},
+		{`x = Object.getOwnPropertyDescriptor(process, "env");`, "dynamic process handed out"},
 		{`import {"env" as e} from "process";`, "dynamic import {env} from process"},
 		{`const {env = {}} = process;`, "dynamic {env} = process"},
 		{`const {env: e = {}} = process;`, "dynamic {env} = process"},
@@ -191,8 +191,8 @@ func TestParseBundleEnv(t *testing.T) {
 		{`const p = require("node:process"); x = p[k];`, "dynamic p[...]"},
 		{`const p = globalThis.process; x = p[k];`, "dynamic p[...]"},
 		{`const p = c ? process : q;` + strings.Repeat(" ", 5000) + `x = p[k];`, "dynamic p[...]"},
-		{`x = get(process, "env.GOT_NAME");`, `dynamic process, "env"`},
-		{`x = get(process, ["env", "GOT_NAME"]);`, `dynamic process, "env"`},
+		{`x = get(process, "env.GOT_NAME");`, "dynamic process handed out"},
+		{`x = get(process, ["env", "GOT_NAME"]);`, "dynamic process handed out"},
 		{`x = process.env["_" + a];`, `dynamic "_" + a`},
 		{`x = getEnv("__" + a);`, `dynamic getEnv("__" + ...)`},
 	} {
@@ -204,7 +204,7 @@ func TestParseBundleEnv(t *testing.T) {
 			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
 		}
 	}
-	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;"} {
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`} {
 		if got := ParseBundleEnv(src); len(got) != 0 {
 			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
 		}
@@ -214,7 +214,7 @@ func TestParseBundleEnv(t *testing.T) {
 	for _, entry := range ParseBundleEnv(strings.Repeat(`a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(`+"`${k}`"+`); p = process; p[k]; process.env.has(n); `, 2)) {
 		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
 	}
-	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,p[...] 2,process.env.has 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
+	if want := "= process.env ; 2,Object.keys(process.env) 2,getEnv(`${k}`) 2,in process.env 2,p[...] 2,process handed out 2,process.env.has 2,process[...] 2,x.y 2,{env} = process 2"; strings.Join(counts, ",") != want {
 		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
 	}
 }
