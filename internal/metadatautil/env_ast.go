@@ -198,7 +198,11 @@ func (a *envAST) of(e js.IExpr) envOf {
 			return a.memo(n, n.X, string(y))
 		}
 	case *js.IndexExpr:
-		if y, _ := envLiteralString(n.Y); envStepName(y) {
+		y, _ := envLiteralString(n.Y)
+		if k, ok := n.Y.(*js.Var); ok { // globalThis[name], name a constant
+			y, _ = a.constant(k)
+		}
+		if envStepName(y) {
 			return a.memo(n, n.X, y)
 		}
 	case *js.CallExpr:
@@ -268,9 +272,12 @@ func step(o envOf, y string) envOf {
 	return envOf{}
 }
 
-// seed records that to gets what o holds.
+// seed records that to gets what o holds: a variable itself, as a module's
+// default, flows to it.
 func (a *envAST) seed(o envOf, to *js.Var) {
-	if to != nil && o.k > 0 && !a.second {
+	if to != nil && o.k == 0 && o.v != nil && !a.second {
+		a.flows[o.v] = append(a.flows[o.v], envRoot(to))
+	} else if to != nil && o.k > 0 && !a.second {
 		if o.v == nil {
 			a.kinds[envRoot(to)] |= 1 << o.k
 		} else {
@@ -447,7 +454,15 @@ func (a *envAST) seq(nodes ...js.INode) {
 func (a *envAST) element(element js.BindingElement, decl bool) {
 	a.binding(element.Binding)
 	v, ok := element.Binding.(*js.Var)
-	if decl {
+	if list, ok := envUnwrap(element.Default).(*js.ArrayExpr); ok && decl { // const [e] = [process.env]
+		if array, ok := element.Binding.(*js.BindingArray); ok {
+			for i, item := range array.List[:min(len(array.List), len(list.List))] {
+				if !slices.ContainsFunc(list.List[:i+1], func(e js.Element) bool { return e.Spread }) {
+					a.pattern(a.of(list.List[i].Value), item.Binding)
+				}
+			}
+		}
+	} else if _, ok := element.Binding.(*js.BindingObject); ok && decl {
 		a.pattern(a.of(element.Default), element.Binding) // const {env: e} = process
 	}
 	if !ok {
@@ -462,11 +477,12 @@ func (a *envAST) element(element js.BindingElement, decl bool) {
 
 // pattern gives each name of a pattern what its key of o holds.
 func (a *envAST) pattern(o envOf, b js.IBinding) {
-	if object, ok := b.(*js.BindingObject); ok {
-		for _, item := range object.List {
-			if p, ok := item.Value.Binding.(*js.Var); ok && item.Key != nil {
-				a.seed(step(o, envKeyName(*item.Key)), p)
-			} else if item.Key != nil {
+	switch n := b.(type) {
+	case *js.Var:
+		a.seed(o, n)
+	case *js.BindingObject:
+		for _, item := range n.List {
+			if item.Key != nil {
 				a.pattern(step(o, envKeyName(*item.Key)), item.Value.Binding)
 			}
 		}
@@ -548,7 +564,7 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 	switch n := e.(type) {
 	case *js.Var:
 		if to != nil {
-			if !a.second {
+			if a.of(n).v == nil && !a.second { // seed made any other n flow to to
 				a.flows[envRoot(n)] = append(a.flows[envRoot(n)], envRoot(to))
 			}
 			role = envRoleFlow
@@ -717,20 +733,32 @@ func (a *envAST) binary(n *js.BinaryExpr) {
 			return
 		}
 	case *js.ObjectExpr:
-		for _, property := range x.List { // ({env} = process)
-			if v, ok := property.Value.(*js.Var); ok && op == 0 && !property.Spread {
-				name := string(v.Data)
-				if property.Name != nil {
-					name = envKeyName(*property.Name)
-				}
-				a.seed(step(a.of(n.Y), name), v)
-			}
-		}
+		a.assigned(a.of(n.Y), x) // ({env} = process)
 		a.expr(x, envRoleBind)
 	default:
 		a.expr(x, envRoleBind)
 	}
 	a.expr(n.Y, envRoleRead)
+}
+
+// assigned gives each name of an object assignment pattern what its key of o
+// holds.
+func (a *envAST) assigned(o envOf, x *js.ObjectExpr) {
+	for _, property := range x.List {
+		if property.Name == nil { // ...rest
+			continue
+		}
+		v := property.Value
+		if b, ok := v.(*js.BinaryExpr); ok && b.Op == js.EqToken { // {env: e = {}}
+			v = b.X
+		}
+		switch p := v.(type) {
+		case *js.Var:
+			a.seed(step(o, envKeyName(*property.Name)), p)
+		case *js.ObjectExpr:
+			a.assigned(step(o, envKeyName(*property.Name)), p)
+		}
+	}
 }
 
 // key notes in pass one that k may be a key of object, and returns what the
