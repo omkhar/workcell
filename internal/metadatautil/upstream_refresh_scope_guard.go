@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -108,7 +109,7 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 	var lockBlocks []scopeGuardLockBlock
 	var changedBefore, flagFixture bool
 	var prevLine string
-	env := scopeGuardEnvChange{removed: map[string]string{}}
+	env := scopeGuardEnvChange{removed: map[string][]string{}}
 	closeSection := func() {
 		switch {
 		case file == "":
@@ -315,9 +316,9 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 // tests/.
 type scopeGuardEnvChange struct {
 	restamped, wrapper, manifest bool
-	pins                         []string
-	added                        [][]string        // kind, key, class and the rest of an added entry
-	removed                      map[string]string // the class of a removed entry, by kind and key
+	pins, removedReasons         []string
+	added                        [][]string          // kind, key, class and the rest of an added entry
+	removed                      map[string][]string // the fields of a removed entry, by kind and key
 }
 
 func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
@@ -332,22 +333,29 @@ func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
 	case file == scopeGuardEnvFixture && stamp:
 		c.restamped = true // the section check wants one added stamp line
 	case file == scopeGuardEnvFixture:
-		if fields := strings.Split(line[1:], "\t"); len(fields) >= 3 && fields[0] != "reason" && line[0] == '+' {
+		switch fields := strings.Split(line[1:], "\t"); {
+		case len(fields) < 3:
+		case fields[0] == "reason" && line[0] == '-':
+			c.removedReasons = append(c.removedReasons, fields[1])
+		case fields[0] == "reason":
+		case line[0] == '+':
 			c.added = append(c.added, fields)
-		} else if len(fields) >= 3 && fields[0] != "reason" {
-			c.removed[fields[0]+"\t"+fields[1]] = fields[2]
+		default:
+			c.removed[fields[0]+"\t"+fields[1]] = fields
 		}
 	}
 }
 
 // problems returns what an honest reconcile cannot write. A new pin must be
 // a new name that the fixture adds as pinned, and not a standard name that an
-// empty value breaks. A name keeps its class, and a family stays pinned at a
-// new fingerprint only if it was pinned; any other changed family or dynamic
-// entry is recorded. The wrapper and its digest change together, and only
-// with a restamp of the fixture. env-inventory check then fails on a pin of a
-// name that the wrapper sets, and container smoke on a name that the bundle
-// does not read.
+// empty value breaks or a name that bash, the loader or glibc reads. An entry
+// keeps its class at the same count and fingerprint, and a family stays
+// pinned at a new fingerprint only if it was pinned; any other changed family
+// or dynamic entry is recorded. A reason goes only with the last of its users,
+// which the patch removes. The wrapper and its digest change together, and
+// only with a restamp of the fixture. env-inventory check then fails on a pin
+// of a name that the wrapper or the runtime sets, and container smoke on a
+// name that the bundle does not read.
 func (c *scopeGuardEnvChange) problems() []string {
 	var problems []string
 	if (c.wrapper || c.manifest) && !c.restamped || c.wrapper != c.manifest {
@@ -355,13 +363,19 @@ func (c *scopeGuardEnvChange) problems() []string {
 	}
 	for _, fields := range c.added {
 		old, removed := c.removed[fields[0]+"\t"+fields[1]]
-		if fields[0] == "name" && removed && old != fields[2] || fields[0] == "family" && fields[2] == envClassPinned && old != envClassPinned {
+		if removed && slices.Equal(old[3:], fields[3:]) && old[2] != fields[2] || fields[0] == "family" && fields[2] == envClassPinned && (!removed || old[2] != envClassPinned) {
 			problems = append(problems, fmt.Sprintf("%s: %s %s becomes %s; the reconcile keeps the class of an entry", scopeGuardEnvFixture, fields[0], fields[1], fields[2]))
+		}
+	}
+	for _, id := range c.removedReasons {
+		users := func(entries []string) bool { return len(entries) > 2 && entries[2] == id }
+		if slices.ContainsFunc(c.added, users) || !slices.ContainsFunc(slices.Collect(maps.Values(c.removed)), users) {
+			problems = append(problems, fmt.Sprintf("%s: reason %s goes, but no entry that the patch removes used it, or an entry that it adds uses it", scopeGuardEnvFixture, id))
 		}
 	}
 	for _, name := range c.pins {
 		_, removed := c.removed["name\t"+name]
-		if envSystemNames[name] != "" || removed || !slices.ContainsFunc(c.added, func(fields []string) bool {
+		if envSystemNames[name] != "" || envHeldName(name) || removed || !slices.ContainsFunc(c.added, func(fields []string) bool {
 			return slices.Equal(fields, []string{"name", name, envClassPinned})
 		}) {
 			problems = append(problems, fmt.Sprintf("%s: the pin of %s needs a new name %s that %s adds as pinned", scopeGuardWrapperPath, name, name, scopeGuardEnvFixture))

@@ -381,9 +381,12 @@ A lockfile change to any other package, for example a new transitive dependency,
 
 The guard in `internal/metadatautil/upstream_refresh_scope_guard.go` reads the env changes of the whole patch together.
 Each new pin needs a new `name NAME pinned` entry, and a standard name such as `HOME` or `LANG` fails.
+So does a name that bash, the loader or glibc reads.
 The wrapper and its digest change only together, with a restamp of the fixture.
-A name keeps its class, and a family stays pinned at a new fingerprint only if it was pinned.
-`env-inventory check` in `internal/metadatautil/env_inventory_check.go` then fails on a pin of a name that the wrapper sets.
+
+An entry keeps its class at the same count and fingerprint, and a family stays pinned at a new fingerprint only if it was pinned.
+A reason goes only when the patch removes one of its users and adds none.
+`env-inventory check` in `internal/metadatautil/env_inventory_check.go` then fails on a pin of a name that the wrapper or the runtime sets.
 Container smoke in `scripts/container-smoke.sh` fails on an entry that the bundle does not read.
 
 `publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).

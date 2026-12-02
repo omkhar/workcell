@@ -48,9 +48,8 @@ var envRuntimeNames = []string{
 // an empty value would break Gemini or its children, or, for "_", because bash
 // sets it for each command it runs, so a pin has no effect. Each takes the class
 // given here when the wrapper sets it or the fixture defines the reason, and
-// otherwise waits for a review. The fixture defines no reason "shell": a pin
-// of a bash or loader name would change the rest of the wrapper, so each
-// waits for a review.
+// otherwise waits for a review. A name that envHeldName gives or the runtime
+// sets waits for a review too.
 var envSystemNames = map[string]string{
 	"COLORTERM": "terminal", "COLUMNS": "terminal", "DISPLAY": "terminal", "LANG": "terminal", "LANGUAGE": "terminal",
 	"LC_ALL": "terminal", "LC_CTYPE": "terminal", "LC_MESSAGES": "terminal", "LC_NUMERIC": "terminal", "LC_TIME": "terminal",
@@ -60,8 +59,6 @@ var envSystemNames = map[string]string{
 	"XDG_RUNTIME_DIR": "agent-reach", "XDG_STATE_HOME": "agent-reach",
 	"GOOGLE_SDK_NODE_LOGGING": "debug", "NODE_DEBUG": "debug", "NODE_EXTRA_CA_CERTS": "node-start", "NODE_PATH": "node-start",
 	"UV_THREADPOOL_SIZE": "runtime", "_": "runtime", "HOME": envClassSet, "PATH": envClassSet, "TMPDIR": envClassSet,
-	"BASHOPTS": "shell", "BASH_ENV": "shell", "CDPATH": "shell", "ENV": "shell", "GLOBIGNORE": "shell", "IFS": "shell",
-	"LD_AUDIT": "shell", "LD_LIBRARY_PATH": "shell", "PS4": "shell", "SHELLOPTS": "shell",
 }
 
 // envWrapperMarker is the line of sanitize_gemini_sandbox_env under which the
@@ -408,8 +405,10 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 // ReconcileEnvInventory writes the fixture for the bundle in dir, as write
 // does, and classifies each new name without a review. A name that the
 // wrapper pins or sets takes that class, and a standard name its class in
-// envSystemNames. Any other name is denied: the reconcile adds unset -v NAME
-// to sanitize_gemini_sandbox_env and classes it pinned. It records a new or
+// envSystemNames. A name that bash, the loader or glibc reads (envHeldName)
+// or that the runtime sets (EnvRuntimeNames) waits for a review. Any other
+// name is denied: the reconcile adds unset -v NAME to
+// sanitize_gemini_sandbox_env and classes it pinned. It records a new or
 // changed family or dynamic entry, which runtime/container/gemini-env-guard.mjs
 // covers, and returns the names that it cannot pin, which need a review.
 func ReconcileEnvInventory(root, dir string) ([]string, error) {
@@ -424,6 +423,10 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 		return nil, err
 	}
 	pinned, set, err := GeminiWrapperEnv(root)
+	if err != nil {
+		return nil, err
+	}
+	runtime, err := EnvRuntimeNames(root)
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +447,7 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 			if inv.Reasons[system] != "" {
 				class = system
 			}
-		case isEnvName(entry.Key):
+		case isEnvName(entry.Key) && !envHeldName(entry.Key) && !runtime[entry.Key]:
 			class = envClassPinned
 			deny = append(deny, entry.Key)
 		}
@@ -555,10 +558,21 @@ func CheckEnvInventory(root string) error {
 	if err != nil {
 		return err
 	}
-	// An empty pin would blank a value that the wrapper sets before it.
+	runtime, err := EnvRuntimeNames(root)
+	if err != nil {
+		return err
+	}
+	// An empty pin would blank a value that the wrapper or the runtime sets
+	// before it, or change bash, the loader or glibc for the rest of the
+	// wrapper.
 	for name := range pinned {
-		if set[name] {
+		switch {
+		case set[name]:
 			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which the wrapper sets", path, name))
+		case runtime[name]:
+			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which the runtime sets", path, name))
+		case envHeldName(name):
+			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which bash, the loader or glibc reads", path, name))
 		}
 	}
 	used := map[string]bool{}

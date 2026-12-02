@@ -280,10 +280,19 @@ The fixes are below.
   and classes a new or changed dynamic entry `recorded`. A pinned family stays
   pinned while the wrapper still pins it. A name that the refresh cannot pin
   waits for a person, with `needs-human-review`.
+- The refresh also holds a new Gemini env name that bash, the loader or glibc
+  reads, such as `POSIXLY_CORRECT` or `UID`. It holds a name that the runtime
+  sets, too. That is an `ENV` of the image, a `-e` of the launcher or an
+  export of the entrypoint or its libraries.
 - The scope guard admits a new pin only with a new pinned name in the fixture
   and a Gemini restamp. The env check in
   `internal/metadatautil/env_inventory_check.go` fails on a pin of a name that
-  the wrapper sets, such as `HOME` or `LD_PRELOAD`.
+  the wrapper or the runtime sets, such as `HOME` or `LD_PRELOAD`. It also fails
+  on a pin of a name that bash reads.
+- The scope guard refuses an env entry that changes class at the same count
+  and fingerprint, and a reason that goes with no user. Container smoke in
+  `scripts/container-smoke.sh` fails when the Gemini package holds more than
+  `bundle/` and its package files.
 
 ### Fixed
 

@@ -4,7 +4,9 @@
 package metadatautil
 
 import (
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -209,13 +211,14 @@ func TestReconcileEnvInventory(t *testing.T) {
 	if err := os.Mkdir(bundle, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM; process.env.NEW_ONE; process.env.new_two; process.env.PINNED_ONE; process.env.SET_ONE; process.env.LOOP_LOGS_HEADERS; process.env._; process.env.LANG; process.env.PAGER; process.env.LD_PRELOAD; process.env.IFS; process.env["A-B"]; process.env[key];`)
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM; process.env.NEW_ONE; process.env.new_two; process.env.PINNED_ONE; process.env.SET_ONE; process.env.LOOP_LOGS_HEADERS; process.env._; process.env.LANG; process.env.PAGER; process.env.LD_PRELOAD; process.env.IFS; process.env.POSIXLY_CORRECT; process.env.UID; process.env.LD_BIND_NOW; process.env.LIB_ONE; process.env.IMAGE_ONE; process.env["A-B"]; process.env[key];`)
 	held, err := ReconcileEnvInventory(root, bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The test wrapper does not set TMPDIR, so it waits too.
-	if want := []string{"name A-B", "name IFS", "name TMPDIR"}; !slices.Equal(held, want) {
+	// The test wrapper does not set TMPDIR, so it waits too. A bash, loader
+	// or glibc name waits, and so does a name that the runtime sets.
+	if want := []string{"name A-B", "name IFS", "name IMAGE_ONE", "name LD_BIND_NOW", "name LIB_ONE", "name POSIXLY_CORRECT", "name TMPDIR", "name UID"}; !slices.Equal(held, want) {
 		t.Errorf("held = %q, want %q", held, want)
 	}
 	wrapper, err := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh"))
@@ -227,7 +230,7 @@ func TestReconcileEnvInventory(t *testing.T) {
 			t.Errorf("wrapper lacks %q:\n%s", want, wrapper)
 		}
 	}
-	if strings.Contains(string(wrapper), "UV_THREADPOOL_SIZE") || strings.Contains(string(wrapper), "unset -v _") || strings.Contains(string(wrapper), "unset -v LD_PRELOAD") {
+	if strings.Contains(string(wrapper), "UV_THREADPOOL_SIZE") || strings.Contains(string(wrapper), "unset -v _") || strings.Contains(string(wrapper), "unset -v LD_PRELOAD") || strings.Contains(string(wrapper), "unset -v UID") || strings.Contains(string(wrapper), "unset -v LIB_ONE") {
 		t.Errorf("the reconcile pinned a standard name:\n%s", wrapper)
 	}
 	if info, err := os.Stat(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); err != nil || info.Mode().Perm() != 0o644 {
@@ -328,7 +331,111 @@ func writeEnvCheckRepo(t *testing.T, fixture string) string {
 	t.Helper()
 	root := writeEnvInventoryRepo(t, fixture)
 	mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), envInventoryWrapper)
+	for path, text := range envRuntimeSources {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWriteText(t, filepath.Join(root, path), text)
+	}
 	return root
+}
+
+// envRuntimeSources are the files that EnvRuntimeNames reads, with one name
+// that each way of setting a name sets, and names that it must not take.
+var envRuntimeSources = map[string]string{
+	"runtime/container/Dockerfile": "FROM node AS base\nENV IMAGE_ONE=1 IMAGE_TWO=\"a b\"\nFROM golang AS builder\nENV BUILDER_ONLY=1\nFROM base AS runtime\nENV LEGACY_ONE value\n" +
+		"RUN x \\\n  ENV=no\nFROM runtime AS runtime-extra\nENV \\\n  EXTRA_ONE=1\nFROM base AS sibling\nENV SIBLING_ONLY=1\n",
+	"scripts/workcell":                                "#!/bin/bash\nDOCKER_RUN_BASE+=(\n  -e LAUNCH_ONE=\"${X}\"\n  -e \"LAUNCH_TWO=1\"\n)\n[[ -e NOT_A_NAME ]]\ngrep -e pattern file\n",
+	"scripts/lib/launcher/egress.sh":                  "args=(\n    -e LAUNCH_THREE\n)\n",
+	"runtime/container/rust/src/bin/launcher.rs":      "fn main() { launcher_common::set_env_var(\"RUST_ONE\", \"1\"); }\n#[cfg(test)]\nmod tests { fn t() { set_var(\"RUST_TEST_ONLY\", \"1\"); } }\n",
+	"runtime/container/rust/src/bin/common/common.rs": "pub fn f() { unsafe { env::set_var(\"RUST_TWO\", \"x\") }; }\n",
+	"runtime/container/entrypoint.sh":                 "#!/bin/bash\nsource /usr/local/libexec/workcell/lib.sh\nexport ENTRY_ONE=1\n# export COMMENT_ONLY=1\n",
+	"runtime/container/lib.sh":                        "f() {\n  if true; then\n    export LIB_ONE=1 LIB_TWO\n  fi\n  export \"${name}=x\"\n}\n",
+}
+
+func TestEnvRuntimeNames(t *testing.T) {
+	t.Parallel()
+
+	root := writeEnvCheckRepo(t, envInventoryFixture)
+	names, err := EnvRuntimeNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The wrapper exports PATH, HOME and LD_PRELOAD outside
+	// sanitize_gemini_sandbox_env; its pins are no runtime names.
+	want := []string{"ENTRY_ONE", "EXTRA_ONE", "HOME", "IMAGE_ONE", "IMAGE_TWO", "LAUNCH_ONE", "LAUNCH_THREE", "LAUNCH_TWO", "LD_PRELOAD", "LEGACY_ONE", "LIB_ONE", "LIB_TWO", "NODE_VERSION", "PATH", "RUST_ONE", "RUST_TWO", "YARN_VERSION"}
+	if got := slices.Sorted(maps.Keys(names)); !slices.Equal(got, want) {
+		t.Errorf("EnvRuntimeNames() = %q, want %q", got, want)
+	}
+	// Each source must be there, and the Dockerfile must have a runtime stage.
+	for path := range envRuntimeSources {
+		root := writeEnvCheckRepo(t, envInventoryFixture)
+		text := ""
+		if strings.HasSuffix(path, "Dockerfile") {
+			text = strings.ReplaceAll(envRuntimeSources[path], " AS runtime\n", " AS other\n")
+		}
+		if err := os.Remove(filepath.Join(root, path)); err != nil {
+			t.Fatal(err)
+		} else if text != "" {
+			mustWriteText(t, filepath.Join(root, path), text)
+		}
+		if _, err := EnvRuntimeNames(root); err == nil {
+			t.Errorf("EnvRuntimeNames() without %s = nil, want an error", path)
+		}
+		bundle := filepath.Join(root, "bundle")
+		if err := os.Mkdir(bundle, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM;")
+		if _, err := ReconcileEnvInventory(root, bundle); err == nil || !strings.Contains(err.Error(), filepath.Dir(path)) || CheckEnvInventory(root) == nil {
+			t.Errorf("reconcile or check without %s = nil, want an error", path)
+		}
+	}
+}
+
+// The reconcile pins no name that bash, the loader or glibc reads, and
+// envHeldNames holds each name that a clean bash sets.
+func TestEnvHeldNamesCoverBash(t *testing.T) {
+	t.Parallel()
+
+	if !slices.IsSorted(envHeldNames) {
+		t.Error("envHeldNames is not sorted")
+	}
+	for _, name := range []string{"POSIXLY_CORRECT", "UID", "EUID", "PPID", "BASH_VERSINFO", "BASH_ARGV0", "OPTIND", "SECONDS", "RANDOM", "BASH_COMPAT", "BASH_XTRACEFD", "EXECIGNORE", "HISTFILE", "HISTFILESIZE", "PROMPT_COMMAND", "TMOUT", "BASH_ENV", "LD_PRELOAD", "LD_BIND_NOW", "GLIBC_TUNABLES", "MALLOC_ARENA_MAX", "LOCALDOMAIN", "GCONV_PATH", "SSL_CERT_FILE", "OPENSSL_CONF", "GIT_DIR"} {
+		if !envHeldName(name) {
+			t.Errorf("envHeldName(%s) = false", name)
+		}
+	}
+	for _, name := range []string{"LC_COLLATE", "NODE_OPTIONS", "GEMINI_X", "BAS", "XLD_", "GITHUB_TOKEN"} {
+		if envHeldName(name) {
+			t.Errorf("envHeldName(%s) = true", name)
+		}
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	cmd := exec.Command(bash, "--norc", "--noprofile", "-c", "compgen -v; readonly -p")
+	cmd.Env = []string{}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == "declare" {
+			line, _, _ = strings.Cut(fields[len(fields)-1], "=")
+		}
+		if isEnvName(line) {
+			names++
+			if !envHeldName(line) {
+				t.Errorf("a clean bash sets %s, but envHeldNames lacks it", line)
+			}
+		}
+	}
+	if names < 30 {
+		t.Errorf("read %d bash names, want the clean bash listing", names)
+	}
 }
 
 func TestCheckEnvInventory(t *testing.T) {
@@ -366,11 +473,12 @@ func TestCheckEnvInventory(t *testing.T) {
 	if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "does not pin LOOP_TRACES_HEADERS") {
 		t.Errorf("CheckEnvInventory() = %v, want the missing LOOP_TRACES_HEADERS pin", err)
 	}
-	// A pin of a name that the wrapper sets would blank it.
-	for _, name := range []string{"HOME", "LD_PRELOAD", "SET_ONE", "PATH"} {
+	// A pin of a name that the wrapper or the runtime sets would blank it,
+	// and a pin of a bash, loader or glibc name changes the wrapper.
+	for name, why := range map[string]string{"HOME": "the wrapper sets", "LD_PRELOAD": "the wrapper sets", "SET_ONE": "the wrapper sets", "PATH": "the wrapper sets", "LIB_ONE": "the runtime sets", "EXTRA_ONE": "the runtime sets", "POSIXLY_CORRECT": "bash, the loader or glibc reads", "LD_BIND_NOW": "bash, the loader or glibc reads"} {
 		root := writeEnvCheckRepo(t, envInventoryFixture)
 		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", envWrapperMarker+"\n  export "+name+"=\"\"\n", 1))
-		if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "pins "+name+", which the wrapper sets") {
+		if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "pins "+name+", which "+why) {
 			t.Errorf("CheckEnvInventory() = %v, want the pin of %s refused", err, name)
 		}
 	}

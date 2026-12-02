@@ -189,6 +189,13 @@ skips names that the wrapper already pins or sets, and standard names such as
 dynamic entry `recorded`, which only the env guard covers. A name that the
 refresh cannot pin holds the PR with `needs-human-review`.
 
+A name that bash, the loader or glibc reads also waits for a person. The pin
+runs in the middle of the wrapper. So an unset `POSIXLY_CORRECT` would change
+nothing, but an unset `IFS` or `PATH` would change the wrapper, and an unset of
+the readonly `UID` would stop it. A name that the runtime sets waits too.
+`EnvRuntimeNames` in `internal/metadatautil/env_runtime_names.go` reads those
+names from the Dockerfile, the launcher, the entrypoint and its libraries.
+
 The refresh unsets a name rather than set it empty, because an empty value
 reads as set where Gemini tests for presence or uses `??`. An empty
 `K_CONFIGURATION` would make the Cloud Run detector of 0.71.1 report true.

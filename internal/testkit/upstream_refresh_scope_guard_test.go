@@ -85,9 +85,12 @@ var (
 // scopeGuardEnvDenyPatch is the change that env-inventory reconcile and the
 // manifest generator make for a Gemini bump that reads one new name: the
 // stamp and the added fixture entries, the empty pin under the marker, and
-// the new wrapper digest.
+// the new wrapper digest. With no pin, it is the fixture change alone.
 func scopeGuardEnvDenyPatch(entries []string, pin string) string {
 	fixture := append([]string{"-# gemini-version: 0.71.1", "+# gemini-version: 0.72.0", " context"}, entries...)
+	if pin == "" { // no new name, so no wrapper change
+		return scopeGuardHunkPatch("tests/fixtures/env/gemini.txt", fixture...)
+	}
 	return scopeGuardHunkPatch("tests/fixtures/env/gemini.txt", fixture...) +
 		scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, pin, " }") + scopeGuardHunkPatch(envGuardManifestPath, envGuardWrapperDigestContext, envGuardOldDigest, envGuardNewDigest)
 }
@@ -131,7 +134,7 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		// changed family or dynamic entry, or a new reason, holds the PR with
 		// needs-human-review, and the env check fails until a person
 		// classifies it. Any other wrapper or manifest change holds it too.
-		{"env reconcile denies a new name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned", "+name\tLANG\tterminal", "+name\tHOME\tset", "-dynamic\tgone[...]\tnot-env\t1\t0123456789ab", "-reason\tgone\tA reason."}, envGuardNewPin), ""},
+		{"env reconcile denies a new name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned", "+name\tLANG\tterminal", "+name\tHOME\tset", "-dynamic\tgone[...]\tgone\t1\t0123456789ab", "-reason\tgone\tA reason."}, envGuardNewPin), ""},
 		{"env reconcile records a family and its reason", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned", "-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\trecorded\tba9876543210", "+dynamic\tp[...]\trecorded\t48\t0123456789ab", "+reason\trecorded\tA family or dynamic read that is recorded, not reviewed use by use. The env guard covers it: it keeps a .env file from setting a name that the wrapper did not set."}, envGuardNewPin), ""},
 		{"env reconcile holds a recorded family without a fingerprint", inScope + scopeGuardEnvDenyPatch([]string{"+family\tOTEL_*\trecorded"}, envGuardNewPin), "line +family\tOTEL_*\trecorded"},
 		{"env reconcile holds a recorded dynamic entry without a count", inScope + scopeGuardEnvDenyPatch([]string{"+dynamic\tp[...]\trecorded\t0123456789ab"}, envGuardNewPin), "line +dynamic\tp[...]\trecorded"},
@@ -140,6 +143,18 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		{"env reconcile keeps a pinned family at a new fingerprint", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\tpinned\tba9876543210", "-dynamic\tp[...]\tnot-env\t1\t0123456789ab", "+dynamic\tp[...]\trecorded\t2\tba9876543210", "+name\tNEW_NAME\tpinned"}, envGuardNewPin), ""},
 		{"env reconcile holds a family that was not pinned", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\trecorded\t0123456789ab", "+family\tOTEL_*\tpinned\tba9876543210"}, envGuardNewPin), "family OTEL_* becomes pinned"},
 		{"env reconcile holds a new pinned family", inScope + scopeGuardEnvDenyPatch([]string{"+family\tOTEL_*\tpinned\tba9876543210"}, envGuardNewPin), "family OTEL_* becomes pinned"},
+		// An entry keeps its class at the same count and fingerprint, and a
+		// reason goes only with a user that the patch removes.
+		{"env reconcile holds a dynamic entry reclassed in place", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\tnot-env\t1\t0123456789ab", "+dynamic\tp[...]\trecorded\t1\t0123456789ab"}, ""), "dynamic p[...] becomes recorded"},
+		{"env reconcile holds a family reclassed in place", inScope + scopeGuardEnvDenyPatch([]string{"-family\tGEMINI_PROMPT_*\tpinned\t0123456789ab", "+family\tGEMINI_PROMPT_*\trecorded\t0123456789ab"}, ""), "family GEMINI_PROMPT_* becomes recorded"},
+		{"env reconcile holds a reason and its users reclassed in place", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\twhole-env\t3\t0123456789ab", "+dynamic\tp[...]\trecorded\t3\t0123456789ab", "-reason\twhole-env\tA reason."}, ""), "dynamic p[...] becomes recorded"},
+		{"env reconcile holds a dropped reason with no removed user", inScope + scopeGuardEnvDenyPatch([]string{"-reason\twhole-env\tA reason."}, ""), "reason whole-env goes"},
+		{"env reconcile holds a dropped reason that an entry still uses", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\trecorded\t1\t0123456789ab", "+dynamic\tq[...]\trecorded\t2\tba9876543210", "-reason\trecorded\tA reason."}, ""), "reason recorded goes"},
+		{"env reconcile records a dynamic entry at a new count", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\twhole-env\t3\t0123456789ab", "+dynamic\tp[...]\trecorded\t4\t0123456789ab", "-reason\twhole-env\tA reason."}, ""), ""},
+		// A pin of a name that bash, the loader or glibc reads holds the PR.
+		{"pin of POSIXLY_CORRECT", inScope + scopeGuardEnvDenyPatch([]string{"+name\tPOSIXLY_CORRECT\tpinned"}, `+  export POSIXLY_CORRECT=""`), "the pin of POSIXLY_CORRECT needs"},
+		{"pin of UID", inScope + scopeGuardEnvDenyPatch([]string{"+name\tUID\tpinned"}, `+  export UID=""`), "the pin of UID needs"},
+		{"pin of a loader name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tLD_BIND_NOW\tpinned"}, `+  export LD_BIND_NOW=""`), "the pin of LD_BIND_NOW needs"},
 		// A pin may blank only a new name that the fixture adds as pinned,
 		// so a tamper after the reconcile cannot blank HOME, LANG or any
 		// name that the wrapper sets, and a wrapper change needs a bump.

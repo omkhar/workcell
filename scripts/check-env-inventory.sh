@@ -51,24 +51,36 @@ citools() {
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/workcell-env-inventory.XXXXXX")"
 trap 'rm -rf "${work_dir}"' EXIT
-# The image's tar writes the bundle to stdout, and the host tar unpacks it
+# The image's tar writes the package to stdout, and the host tar unpacks it
 # without the image's owners or modes. The Go reader skips no file and
-# refuses a symlink, so a changed bundle layout fails here.
+# refuses a symlink, so a changed bundle layout fails here. The scan reads
+# only bundle/, so the package may hold nothing else that runs.
+mkdir "${work_dir}/package"
 if ! docker_cmd run --rm --network none --entrypoint tar "${IMAGE_TAG}" \
-  -C "${GEMINI_PACKAGE_DIR}" -cf - bundle >"${work_dir}/bundle.tar"; then
-  echo "Env inventory: cannot copy ${GEMINI_PACKAGE_DIR}/bundle out of ${IMAGE_TAG}." >&2
+  -C "${GEMINI_PACKAGE_DIR}" -cf - . >"${work_dir}/package.tar"; then
+  echo "Env inventory: cannot copy ${GEMINI_PACKAGE_DIR} out of ${IMAGE_TAG}." >&2
   exit 1
 fi
-tar -xf "${work_dir}/bundle.tar" -C "${work_dir}" --no-same-owner --no-same-permissions
+tar -xf "${work_dir}/package.tar" -C "${work_dir}/package" --no-same-owner --no-same-permissions
+shopt -s nullglob dotglob
+for entry in "${work_dir}/package"/*; do
+  case "${entry##*/}" in
+    bundle | package.json | README.md | LICENSE) ;;
+    *)
+      echo "Env inventory: ${GEMINI_PACKAGE_DIR} in ${IMAGE_TAG} holds ${entry##*/}, which the scan of bundle/ does not read." >&2
+      exit 1
+      ;;
+  esac
+done
 fixture="${ROOT_DIR}/tests/fixtures/env/gemini.txt"
 status=0
 if [[ "${mode}" == --reconcile ]]; then
-  citools reconcile "${ROOT_DIR}" "${work_dir}/bundle"
+  citools reconcile "${ROOT_DIR}" "${work_dir}/package/bundle"
   exit 0
 elif [[ "${mode}" == --write ]]; then
   # The Go writer refuses symlinked parents, so the write stays in the checkout.
-  citools write "${ROOT_DIR}" "${work_dir}/bundle"
-elif ! citools compare "${ROOT_DIR}" "${work_dir}/bundle"; then
+  citools write "${ROOT_DIR}" "${work_dir}/package/bundle"
+elif ! citools compare "${ROOT_DIR}" "${work_dir}/package/bundle"; then
   echo "Env inventory: ${fixture} is not a regular file or does not match the Gemini bundle in ${IMAGE_TAG}. Run scripts/check-env-inventory.sh --write, then pin each new variable in runtime/container/provider-wrapper.sh or give it a reason in the fixture." >&2
   status=1
 fi
