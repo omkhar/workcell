@@ -1,0 +1,670 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Omkhar Arasaratnam
+
+package metadatautil
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestParseBundleEnv covers each read form, and shows that each use of
+// process.env that no rule reads, or that hands out the whole of it, is a
+// dynamic entry.
+func TestParseBundleEnv(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ src, want string }{
+		// One case per read form and per fail-closed rule.
+		{`const a = process.env.DIRECT_DOT;`, "name DIRECT_DOT"},
+		{`const b = process2.env["DIRECT_BRACKET"];`, "name DIRECT_BRACKET"},
+		{`if ("IN_CHECK" in process.env) {}`, "name IN_CHECK"},
+		{`if (Object.hasOwn(process.env, "HAS_OWN")) {}`, "name HAS_OWN"},
+		{`const { DESTRUCTURED, OTHER: renamed } = process.env;`, "name DESTRUCTURED"},
+		{`const { DESTRUCTURED, OTHER: renamed } = process.env;`, "name OTHER"},
+		{`const c = env2.ALIAS_NAME;`, "name ALIAS_NAME"},
+		{`const e = (0, core_1.getStringFromEnv)("HELPER_NAME");`, "name HELPER_NAME"},
+		{"const f = readFileFromEnv(`SIGNAL_${signal}_ENDPOINT`);", "family SIGNAL_*_ENDPOINT"},
+		{"const g = process.env[`TEMPLATE_${key.toUpperCase()}`];", "family TEMPLATE_*"},
+		{`const KEY_CONST = "FROM_CONST"; process.env[KEY_CONST];`, "name FROM_CONST"},
+		{`const ids = { flag: "FROM_PROP" }; process.env[ids.flag];`, "name FROM_PROP"},
+		{`const h = process.env[someName2];`, "dynamic someName"},
+		{`const i = getEnv("npm_config_" + proto + "_proxy");`, "family npm_config_*"},
+		{`["CI_ONE", "CI_TWO"].some((sign) => sign in env)`, "name CI_TWO"},
+		{`for (const key of Object.keys(process.env)) {}`, "dynamic Object.keys(process.env)"},
+		{`isSectionEnabled("coreMandates");`, "name GEMINI_PROMPT_COREMANDATES"},
+		{`x = globalThis.process.env;`, "dynamic = globalThis.process.env ;"},
+		{`const e = process.env;`, "dynamic = process.env ;"},
+		{`const {env: e2} = process;`, "dynamic {env} = process"},
+		{`const { argv, env } = process3;`, "dynamic {env} = process"},
+		{`x = process["env"];`, `dynamic = process["env"] ;`},
+		{`x = process?.["env"].BRACKETED_ENV;`, "name BRACKETED_ENV"},
+		{`Reflect.get(process.env, key);`, "dynamic ( process.env ,"},
+		{`Reflect.get(process.env, "REFLECTED");`, "name REFLECTED"},
+		{`Object.getOwnPropertyNames(process.env);`, "dynamic Object.getOwnPropertyNames(process.env)"},
+		{`Object.entries(process.env);`, "dynamic Object.entries(process.env)"},
+		{`x = {...process.env};`, "dynamic ... process.env }"},
+		{`Object.assign({}, process.env);`, "dynamic , process.env )"},
+		{`run(process.env);`, "dynamic ( process.env )"},
+		{`x = process /* a */ . /* b */ env // c` + "\n" + `  .COMMENTED;`, "name COMMENTED"},
+		{`x = process.env /* a */ ;`, "dynamic = process.env ;"},
+		{`x = process.env[` + strings.Repeat("k", 130) + `];`, "dynamic process.env[...]"},
+		{`x = process.env[key`, "dynamic process.env[...]"},
+		{`x = node_process.env.NODE_PROCESS_NAME;`, "name NODE_PROCESS_NAME"},
+		{`x = PROCESS.env?.UPPER_PROCESS_NAME;`, "name UPPER_PROCESS_NAME"},
+		{`x = node_process.env;`, "dynamic = node_process.env ;"},
+		{`x = PROCESS.env.MixedCase;`, "name MixedCase"},
+		{`x = process.env?.OPTIONAL_NAME;`, "name OPTIONAL_NAME"},
+		{`x = process?.env?.["OPTIONAL_BRACKET"];`, "name OPTIONAL_BRACKET"},
+		{`x = process.env?.[key2];`, "dynamic key"},
+		{`const { KEPT, ...rest } = process.env;`, "dynamic {...} = process.env"},
+		{`x = process.env[UNASSIGNED_KEY];`, "dynamic UNASSIGNED_KEY"},
+		{`const LOWER_KEY = "lowercase"; x = process.env[LOWER_KEY];`, "dynamic LOWER_KEY"},
+		{`if ("PACKED"in process.env) {}`, "name PACKED"},
+		{`x = process.env ?? {};`, "dynamic = process.env ?"},
+		// The backstop: an env property, key, destructuring or import that no
+		// rule reads, whatever the object, and a computed key on process.
+		{`x = require("process").env;`, "dynamic ).env"},
+		{`x = (0, process).env;`, "dynamic ).env"},
+		{`x = globalThis["process"].env;`, "dynamic ].env"},
+		{"x = process[`env`];", `dynamic = process["env"] ;`},
+		{`x = process["e" + "nv"];`, "dynamic process[...]"},
+		{`x = PROCESS?.[key];`, "dynamic PROCESS[...]"},
+		{`import {env as E} from "process";`, "dynamic import {env} from process"},
+		{`import q from "node:process"; x = q.env;`, "dynamic = q.env ;"},
+		{`x = options.env.lowercase;`, "dynamic options.env"},
+		{`const { env } = other;`, "dynamic {env} = other"},
+		{`x = process.\u{65}nv;`, "dynamic = process.env ;"},
+		{`x = process.\u0065nv.ESCAPED_NAME;`, "name ESCAPED_NAME"},
+		{`x = process_1.env;`, "dynamic = process_.env ;"},
+		{`x = process.\u{0000065}nv.LONG_ESCAPE;`, "name LONG_ESCAPE"},
+		// Rounds 6 and 7: escapes, regular expressions, templates and long comments near
+		// a binding, member calls, __proto__, unclosed strings, a helper call in a string.
+		{`const KEY = "K_NAME"; function f(KEY, q = "\"") { g(";"); return process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; [KEY, y = "\";"] = arr; process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; for (const [KEY, s = "\";"] of xs) process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; ({ KEY, s = "\"}" } = o); process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; function f(KEY, r = /;/) { return process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; function f(KEY, r = /\)/) { return process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; function f(KEY, r = /[)]/) { return process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; function f(KEY, r = /"/) { g("x;"); return process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; f = (KEY, r = /;/) => process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; [KEY, q = a\u0028;] = arr; process.env[KEY];`, "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; function f(KEY, q = `${\"`\"}`) { g(\";\"); return process.env[KEY]; }", "dynamic KEY"},
+		{`const T = { k: "A_NAME", f: function () { this.k = q; } }; T.f(); process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", f: function () { return this; } }; T.f().k = q; process.env[T.k];`, "dynamic T.k"},
+		{`function g() { this.k = q; } const T = { k: "A_NAME", f: g }; T.f?.(); process.env[T.k];`, "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: g }; T.f``; process.env[T.k];", "dynamic T.k"},
+		{`x = process./*` + strings.Repeat("c", 1100) + `*/env;`, "dynamic */ env"},
+		{`x = process/*` + strings.Repeat("c", 1100) + `*/?.env;`, "dynamic */ env"},
+		{"x = getEnv(\"a fooEnv('B_NAME') b\");", "!name B_NAME"},
+		{`const KEY = "K_NAME"; [KEY, s = "` + strings.Repeat("s", 300) + `"] = q; process.env[KEY];`, "dynamic KEY"},
+		{`x = process.env[T.k]; const T = { k: "A_NAME", s: "x }`, "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f)(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f))(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f) )(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f)`x`; process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; x = (T.f) (); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f\n)(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f /*" + strings.Repeat("c", 1100) + "*/)(); process.env[T.k];", "dynamic T.k"},
+		{`const T = { __proto__: { get x() { this.k = q; } }, k: "A_NAME" }; T.x; process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", __proto__: P }; process.env[T.k];`, "dynamic T.k"},
+		{"const KEY = \"K_NAME\"; KEY /*" + strings.Repeat("c", 1100) + "*/ = q; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; KEY //" + strings.Repeat("c", 1100) + "\n = q; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; [KEY] /*" + strings.Repeat("c", 1100) + "*/ = arr; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; for (const KEY /*" + strings.Repeat("c", 1100) + "*/ of xs); process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; f = KEY /*" + strings.Repeat("c", 1100) + "*/ => 1; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; KEY /*" + strings.Repeat("c", 1100) + "*/ ++; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; function f(KEY /*" + strings.Repeat("c", 1100) + "*/) { return process.env[KEY]; } process.env[KEY];", "dynamic KEY"},
+		{"const T = { k: \"A_NAME\" }; T.k /*" + strings.Repeat("c", 1100) + "*/ = q; process.env[T.k];", "dynamic T.k"},
+		// Round 3: a key that is only part of an operand, a value that is not
+		// a literal, and quoted, nested or method forms name nothing.
+		{`Object.hasOwn(process.env, "GEMINI_" + name);`, "dynamic ( process.env ,"},
+		{`Reflect.get(process.env, "PREFIX_" + n);`, "!name PREFIX_"},
+		{`if (prefix + "_TOKEN" in process.env) {}`, "dynamic in process.env"},
+		{`if (cfg["LIST"].some((n) => n in process.env)) {}`, "!name LIST"},
+		{`let envVar = "https_proxy"; x = process.env[setting.envVar];`, "dynamic setting.envVar"},
+		{`let tag = {envVar: "HTTPS_PROXY"}; x = process.env[tag.envVar];`, "dynamic tag.envVar"},
+		{`const KEY = "A_NAME"; KEY = userInput; x = process.env[KEY];`, "dynamic KEY"},
+		{`const T = {k: "B_NAME"}; T.k += s; x = env[T.k];`, "!name B_NAME"},
+		{`const {"env": e} = process;`, "dynamic {env} = process"},
+		{`const {["env"]: e} = process;`, "dynamic {env} = process"},
+		{`x = Reflect.get(process, "env");`, "dynamic process handed out"},
+		{`x = Object.getOwnPropertyDescriptor(process, "env");`, "dynamic process handed out"},
+		{`import {"env" as e} from "process";`, "dynamic import {env} from process"},
+		{`const {env = {}} = process;`, "dynamic {env} = process"},
+		{`const {env: e = {}} = process;`, "dynamic {env} = process"},
+		{`const {process: {env}} = globalThis;`, "dynamic {env} = globalThis"},
+		{`const f = ({env}) => env;`, "dynamic {env} parameter"},
+		{`x = process.env.hasOwnProperty(name);`, "dynamic process.env.hasOwnProperty"},
+		{`x = process.env.hasOwnProperty.call(process.env, n);`, "!name hasOwnProperty"},
+		{`x = process.env.lookup(name);`, "dynamic process.env.lookup"},
+		{`const b = {x: "D_NAME"}; const a = {b: "F_NAME"}; process.env[a.b]; process.env[b.x];`, "name F_NAME"},
+		{`if (cfg?.["LIST"].some((n) => n in process.env)) {}`, "!name LIST"},
+		{`x = (0, process)[k];`, "dynamic process handed out"},
+		{`const T = {k: "B_NAME"}; const k = s; x = env[T.k];`, "name B_NAME"},
+		{`const T = {k: s}; const R = {k: "C_NAME"}; { const T = {k: "C_NAME"}; } x = env[T.k];`, "!name C_NAME"},
+		{"x = process.env[`${k}`];", "dynamic `${k}`"},
+		{"x = getEnv(`${k}`);", "dynamic getEnv(`${k}`)"},
+		{`x = require("process")[k];`, "dynamic process[...]"},
+		{`x = globalThis["process"]["e" + "nv"];`, "dynamic process[...]"},
+		{`const p = process; x = p["e" + "nv"];`, "dynamic p[...]"},
+		// Round 4: whole literals, own object members, rebinding, long patterns.
+		{`const PRE = "GEMINI_" + n; x = process.env[PRE];`, "dynamic PRE"},
+		{`const A = "A_NAME".toLowerCase(); x = process.env[A];`, "!name A_NAME"},
+		{`const T = {k: "B_NAME" + q}; x = process.env[T.k];`, "dynamic T.k"},
+		{"const NL = \"NL_NAME\"\nx = process.env[NL];", "name NL_NAME"},
+		{"const NL = \"NL_NAME\"\n+ q; x = process.env[NL];", "dynamic NL"},
+		{`const T = {j, k: "S_NAME"}; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "S_NAME", ...q}; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; T[p] = q; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; Reflect.set(T, "k", q); x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; ({a: T.k} = q); x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; for (T . k of q); x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = {k: "W_NAME"}; process.env[T.k] = q;`, "name W_NAME"},
+		{`const R = {k: "U_NAME"}; x = process.env[U.k];`, "dynamic U.k"},
+		{`x = process.env[T.k]; const T = {k: "E_NAME"`, "dynamic T.k"},
+		{"{ const U = q\nk: \"U_NAME\" } x = process.env[U.k];", "dynamic U.k"},
+		{`const U = {a: q}; const R = {k: "U_NAME"}; x = process.env[U.a.k];`, "dynamic U.a.k"},
+		{`const KEY = "K_NAME"; ({KEY} = q); x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; for (KEY in q); x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; { const [KEY] = q; x = process.env[KEY]; }`, "dynamic KEY"},
+		{`import {KEY} from "pkg"; const KEY = "K_NAME"; x = process.env[KEY];`, "dynamic KEY"},
+		{`import * as KEY from "pkg"; const KEY = "K_NAME"; x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; [KEY.x] = q; x = process.env[KEY];`, "name K_NAME"},
+		{`const KEY = "K_NAME"; [KEY, ` + strings.Repeat("a, ", 120) + `b] = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; function f(a, KEY) { return process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; try {} catch (KEY) { x = process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; f = KEY => process.env[KEY];`, "dynamic KEY"},
+		{`const {KEY = "K_NAME"} = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; if (KEY in q) process.env[KEY] = 1;`, "name K_NAME"},
+		{`export { KEY, ` + strings.Repeat("a, ", 120) + `b }; import {KEY} from "./c.js"; const KEY = "K_NAME"; x = process.env[KEY];`, "name K_NAME"},
+		{"const {env, " + strings.Repeat("a, ", 120) + "b} = process;", "dynamic {env} pattern"},
+		{`const {env = [a]} = process;`, "dynamic {env} = process"},
+		{`const {env = f(a)} = process;`, "dynamic {env} = process"},
+		{"f(a, env, b);" + strings.Repeat(" a;", 120), "!dynamic {env} pattern"},
+		{"f(a, env.k" + strings.Repeat(", a", 120) + "}", "!dynamic {env} pattern"},
+		{"x = /\\/\\//.test(s) && process\n  .env.SLASHED_NAME;", "name SLASHED_NAME"},
+		{`const p = require("node:process"); x = p[k];`, "dynamic p[...]"},
+		{`const p = globalThis.process; x = p[k];`, "dynamic p[...]"},
+		{`const p = c ? process : q;` + strings.Repeat(" ", 5000) + `x = p[k];`, "dynamic p[...]"},
+		{`x = get(process, "env.GOT_NAME");`, "dynamic process handed out"},
+		{`x = get(process, ["env", "GOT_NAME"]);`, "dynamic process handed out"},
+		{`x = process.env["_" + a];`, `dynamic "_" + a`},
+		{`x = getEnv("__" + a);`, `dynamic getEnv("__" + ...)`},
+		// Round 8: each class fails closed. A call after any ), ?., space or
+		// comment; an object literal that is not a whole operand; a pattern after
+		// a keyword; a destructuring assignment whose value is used; a pattern
+		// with a comment; a // after a string or regular expression; a process
+		// object or alias handed out; an update after a space.
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; (T.f)/**/?.(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f)/**/)(); process.env[T.k];", "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", f: function () { this.k = q; } }; ((T.f)\n// c\n)(); process.env[T.k];", "dynamic T.k"},
+		{`const T = { k: "A_NAME" }[q]; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" } && U; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" } ? U : V; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" } || U, W = 1; x = process.env[T.k];`, "dynamic T.k"},
+		{"const T = {\n k: \"A_NAME\"\n}\n.constructor(U); x = process.env[T.k];", "dynamic T.k"},
+		{`var KEY = "K_NAME"; if (c) g(); else [KEY] = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; function f(){ return [KEY] = q; } f(); x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; do [KEY] = q; while (0); x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; function* f(){ yield [KEY] = q; } x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; switch (1) { case [KEY] = q: } x = process.env[KEY];`, "dynamic KEY"},
+		{`var KEY = "K_NAME"; if (c) [KEY] = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`let A_NAME; x = ({A_NAME} = process.env).SECRET_NAME;`, "dynamic {...} = process.env )"},
+		{`let A_NAME; x = ({A_NAME} = process.env)[k];`, "dynamic {...} = process.env )"},
+		{`let A_NAME; y = {A_NAME} = process.env; z = y.X;`, "dynamic {...} = process.env ;"},
+		{`let A_NAME; f({A_NAME} = process.env);`, "dynamic {...} = process.env )"},
+		{`f = function () { return ({A_NAME} = process.env); };`, "dynamic {...} = process.env )"},
+		{"const { SECRET_NAME, // the {\n B_NAME } = process.env;", "dynamic {...} = process.env ;"},
+		{`const { SECRET_NAME /*{*/, B_NAME } = process.env;`, "!name B_NAME"},
+		{"f(\"\\\"typeof//\",\nprocess.env);", "dynamic , process.env )"},
+		{"x = \"a\\\"b//c\" + process\n.env.SECRET_NAME;", "name SECRET_NAME"},
+		{"x = /ab//2 + process\n.env[k];", "dynamic k"},
+		{`x = Reflect.get(process, k).SECRET_NAME;`, "dynamic process handed out"},
+		{`x = Object.getOwnPropertyDescriptor(process, k).value;`, "dynamic process handed out"},
+		{`x = Object.entries(process);`, "dynamic process handed out"},
+		{`const {[k]: e} = process; x = e.SECRET_NAME;`, "dynamic process handed out"},
+		{`x = {...process};`, "dynamic process handed out"},
+		{`x = Reflect.get(require("process"), "env");`, `dynamic require("process") handed out`},
+		{`x = Reflect.get(globalThis["process"], "env");`, `dynamic globalThis["process"] handed out`},
+		{`function f() { return process; }`, "dynamic process handed out"},
+		{`f(a, process);`, "dynamic process handed out"},
+		{`x = f(node_process);`, "dynamic node_process handed out"},
+		{`x = f(PROCESS);`, "dynamic PROCESS handed out"},
+		{`const {process: p} = globalThis; x = p[k];`, "dynamic process handed out"},
+		{`const {p} = {p: process}; x = p[k];`, "dynamic process handed out"},
+		{"const p = process\nconst x = p[k];", "dynamic p[...]"},
+		{"const p = process; x = f(p);", "dynamic p handed out"},
+		{"const p = process; x = p /* c */ .env.SECRET_NAME;", "name SECRET_NAME"},
+		{"const p = process; x = p\n['env'];", "dynamic = p[\"env\"] ;"},
+		{`const KEY = "K_NAME"; ++ KEY; x = process.env[KEY];`, "dynamic KEY"},
+		{`const T = { k: "A_NAME" }; ++ T.k; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME" }; delete T.k; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", r: /"/, k: "B_NAME", t: /"/ }; x = process.env[T.k];`, "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", r: `\"`, k: \"B_NAME\", t: `\"` }; x = process.env[T.k];", "dynamic T.k"},
+		// Each layer of the round 8 rules on its own: a throw before [, a used
+		// value after a whole statement, a pattern at the start of what is read, a
+		// comment, regular expression or // in a pattern, and a line that the
+		// comment scan cannot read for certain.
+		{`var KEY = "K_NAME"; function f(){ throw [KEY] = q; } x = process.env[KEY];`, "dynamic KEY"},
+		{`let A_NAME; ({A_NAME} = process.env).SECRET_NAME;`, "dynamic {...} = process.env )"},
+		{`let A_NAME; x;` + strings.Repeat(" ", 500) + `({A_NAME} = process.env);`, "dynamic {...} = process.env )"},
+		{`const { A_NAME /* , B */ } = process.env;`, "name A_NAME"},
+		{`const { A_NAME = /x/, B_NAME } = process.env;`, "dynamic {...} = process.env ;"},
+		{"const { SECRET_NAME, // let {\n B_NAME } = process.env;", "dynamic {...} = process.env ;"},
+		{"x = a / b // typeof\nprocess.env;", "dynamic / process.env ;"},
+		{"x = `a\n\\x // typeof\nprocess.env`;", "dynamic / process.env `"},
+		{"f(`a//b`,\nprocess.env);", "dynamic / process.env )"},
+		{"/* c\n// d */ process\n.env.SECRET_NAME;", "name SECRET_NAME"},
+		{"x = \"// typeof\\\n\" +\nprocess.env;", "dynamic + process.env ;"},
+		// Round 9: every use of a process object, an alias or a "process"
+		// string is handed out but the read forms the extractor resolves: an
+		// import, a class field, a string outside require() and obj[], a long
+		// comment, a [ after any reserved word, and a template placeholder.
+		{`import p from "process"; const k = "env"; x = p[k].FOO;`, "dynamic p[...]"},
+		{`import * as p from "node:process"; g(p);`, "dynamic p handed out"},
+		{`import * as p from "node:process"; g(p.default);`, "dynamic p handed out"},
+		{`import p from "node:process"; x = p.env.SECRET_NAME;`, "name SECRET_NAME"},
+		{`import { default as p } from "process"; p[k];`, `dynamic "process" handed out`},
+		{`import("process").then(m => m.default[k]);`, `dynamic "process" handed out`},
+		{`export { process as p };`, "dynamic process handed out"},
+		{`const p = process; export { p as q };`, "dynamic p handed out"},
+		{`class C { p = process; m() { return this.p[k] } }`, "dynamic p[...]"},
+		{`class C { p = process; m() { f(this.p) } }`, "dynamic this.p handed out"},
+		{`class C { #p = process; m() { f(this.#p) } }`, "dynamic this.#p handed out"},
+		{`class C { static p = process } f(C.p);`, "dynamic C.p handed out"},
+		{`const p = require2("process"); p[k];`, `dynamic "process" handed out`},
+		{`const p = process.getBuiltinModule("process"); p[k];`, `dynamic "process" handed out`},
+		{`const p = Reflect.get(globalThis, "process"); p[k];`, `dynamic "process" handed out`},
+		{"f(require\n(\"process\"));", `dynamic "process" handed out`},
+		{`const {"process": p} = globalThis; p[k];`, `dynamic "process" handed out`},
+		{`const {["process"]: p} = globalThis; p[k];`, `dynamic "process" handed out`},
+		{`const RESOURCE = "process";`, `dynamic "process" handed out`},
+		{`require("process")?.[k];`, "dynamic process[...]"},
+		{`f(require("process").default);`, `dynamic require("process") handed out`},
+		{`globalThis["proc" + "ess"]["e" + "nv"]["FOO"];`, "dynamic globalThis[...]"},
+		{`f(globalThis);`, "dynamic globalThis handed out"},
+		{"f(process /* " + strings.Repeat("a", 1100) + " */);", "dynamic process handed out"},
+		{"f(/* " + strings.Repeat("a", 1100) + " */ process);", "dynamic process handed out"},
+		{"process // " + strings.Repeat("a", 1100) + "\n.env.FOO;", "dynamic process handed out"},
+		{"const p = process; p /* " + strings.Repeat("a", 1100) + " */ [k];", "dynamic p handed out"},
+		{"let K = \"A\"; for(;;){ break\n[K] = [\"B\"] } process.env[K];", "dynamic K"},
+		{"let K = \"A\"; for(;;){ continue\n[K] = [\"B\"] } process.env[K];", "dynamic K"},
+		{"let K = \"A\"; debugger\n[K] = [\"B\"]; process.env[K];", "dynamic K"},
+		{"tag`${process}`;", "dynamic process handed out"},
+		{"x = `${a, process}`;", "dynamic process handed out"},
+		{"f(await [process]);", "dynamic process handed out"},
+		{"f(typeof [process]);", "dynamic process handed out"},
+		{"f(new [process]);", "dynamic process handed out"},
+		{"f(`process`);", "dynamic `process` handed out"},
+		{"x = `//` //\nprocess;", "dynamic process handed out"},
+		{`import * as p from "node:process"; g(p?.default);`, "dynamic p handed out"},
+		{"o" + strings.Repeat(".a1", 120) + ".env.FOO;", "name FOO"},
+		{"let K = \"A\"; process.env[K]; x = a" + strings.Repeat(".a", 200) + "...K;", "dynamic K"},
+		// An alias named like a process, which no rule hands out by name.
+		{`const nodeProcess = process; f(nodeProcess);`, "dynamic nodeProcess handed out"},
+		{`const Process = process; f(Process);`, "dynamic Process handed out"},
+		{`const currentProcess = process; f(currentProcess);`, "dynamic currentProcess handed out"},
+		{`const myProcess = globalThis.process; f(myProcess);`, "dynamic myProcess handed out"},
+		{`var anyProcess = process; g(anyProcess);`, "dynamic anyProcess handed out"},
+		{`var freeProcess = moduleExports && freeGlobal.process; g(freeProcess);`, "dynamic freeProcess handed out"},
+		// A line comment that starts out of reach.
+		{"f(// " + strings.Repeat("c", 1100) + "\nprocess);", "dynamic process handed out"},
+		{"x = 1 // " + strings.Repeat("c", 1100) + " the\nprocess;", "dynamic process handed out"},
+		// Each JavaScript line end, so a name after one is not prose.
+		{"function f() { return process\ry }", "dynamic process handed out"},
+		{"function f() { return process y }", "dynamic process handed out"},
+		{"function f() { return process y }", "dynamic process handed out"},
+		{"x = 1 // the f(process);", "dynamic process handed out"},
+		{"x = 1 //\rf(process.on(\"exit\", g));", "dynamic process handed out"},
+		{"const {A, // c\u2028B_X} = process.env;", "name B_X"},
+		{"const {A, // c\u2029B_Y} = process.env;", "name B_Y"},
+		// Each string escape that may spell process or a name.
+		{`const RESOURCE = "\x70rocess";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "pr\157cess";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "\160\162\157\143\145\163\163";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "\pro\c\e\s\s";`, `dynamic "process" handed out`},
+		{`const RESOURCE = "pro\u{0063}ess";`, `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\\ncess\";", `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\\r\ncess\";", `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\\rcess\";", `dynamic "process" handed out`},
+		{"const RESOURCE = \"pro\\ cess\";", `dynamic "process" handed out`},
+		{`const RESOURCE = "node\x3aprocess";`, `dynamic "node:process" handed out`},
+		{`f(require("\x70rocess"));`, `dynamic require("process") handed out`},
+		{`f(globalThis["\x70rocess"]);`, `dynamic globalThis["process"] handed out`},
+		{`process.env["ESC_\x41"];`, "name ESC_A"},
+		{`process.env["ESC_\102"];`, "name ESC_B"},
+		{`process.env["A_\61"];`, "name A_1"},
+		{`process.env["ESC_\C"];`, "name ESC_C"},
+		{"process.env[\"ESC_\\\nD\"];", "name ESC_D"},
+		{`const KEY = "A_\x42"; process.env[KEY];`, "name A_B"},
+		{`const RESOURCE = "\x5cprocess";`, `!dynamic "process" handed out`},
+		{`const RESOURCE = "\\u0070rocess";`, `!dynamic "process" handed out`},
+		{`process.env["ESC_\x2e"];`, `dynamic "ESC_\x2e"`},
+		// A method that returns process, read as process at its closing paren.
+		{`f(process.valueOf());`, "dynamic process handed out"},
+		{`const p = process.valueOf(); p.env[k];`, "dynamic k"},
+		{`f(process.on("exit", () => {}));`, "dynamic process handed out"},
+		{`x = process.addListener("a", f).prependListener("b", g);`, "dynamic process handed out"},
+		{`process.once("x", f).off("y", g)[k];`, "dynamic process handed out"},
+		{`process.setMaxListeners(0).env.CHAINED_NAME;`, "name CHAINED_NAME"},
+		{`f(process.on("exit", "` + strings.Repeat("a", 400) + `"));`, "dynamic process handed out"},
+		{`f(process.on("exit", f`, "dynamic process handed out"},
+		{`f(process.on("exit", /x/));`, "dynamic process handed out"},
+		{"f(process.on(\"exit\", `${g}`));", "dynamic process handed out"},
+		{`process.on("exit", () => f()).setMaxListeners(1);`, "!dynamic process handed out"},
+		{`f(process.uptime("x"));`, "!dynamic process handed out"},
+		{`y = process.on("x", "a)");`, "dynamic process handed out"},
+		{`process.on("x", a / b);`, "dynamic process handed out"},
+		{"process.on(\"x\", `a`);", "dynamic process handed out"},
+		{`process.on("x", ` + strings.Repeat("a, ", 120) + `g);`, "dynamic process handed out"},
+		// Code that a string, or a timer argument not plainly a function, may run.
+		{`eval(s);`, "dynamic eval(...)"},
+		{`(0, eval)(s);`, "dynamic eval(...)"},
+		{`Function("return process")();`, "dynamic Function(...)"},
+		{`new Function("a", s);`, "dynamic Function(...)"},
+		{`vm.runInThisContext(s);`, "dynamic runInThisContext(...)"},
+		{`vm.runInNewContext(s, {});`, "dynamic runInNewContext(...)"},
+		{`new vm.Script(s);`, "dynamic Script(...)"},
+		{`vm.compileFunction(s);`, "dynamic compileFunction(...)"},
+		{`setTimeout("process.env.X", 1);`, "dynamic setTimeout(...)"},
+		{`setTimeout(handler, 1);`, "dynamic setTimeout(...)"},
+		{`setInterval(s, 1);`, "dynamic setInterval(...)"},
+		{`setImmediate(cb);`, "dynamic setImmediate(...)"},
+		{`setTimeout(() => f(), 1);`, "!dynamic setTimeout(...)"},
+		{`setTimeout(async function () {}, 1);`, "!dynamic setTimeout(...)"},
+		{`setTimeout(x => x, 1);`, "!dynamic setTimeout(...)"},
+		{`setTimeout((a, b) => a, 1);`, "!dynamic setTimeout(...)"},
+		{`x.evaluate(s); myFunction(s); isFunction(f); Scripts(s);`, "!dynamic eval(...)"},
+		{`myeval(s); isFunction(f);`, "!dynamic eval(...)"},
+		{`myeval(s); isFunction(f);`, "!dynamic Function(...)"},
+		// An eval-like even when aliased, a function's constructor, vm, and
+		// an import of no literal.
+		{`const F = Function; F(s)();`, "dynamic Function(...)"},
+		{`const {runInThisContext: r} = vm; r(s);`, "dynamic runInThisContext(...)"},
+		{`const S = vm.Script;`, "dynamic Script(...)"},
+		{`const c = vm.compileFunction;`, "dynamic compileFunction(...)"},
+		{`new vm.SourceTextModule(s);`, "dynamic SourceTextModule(...)"},
+		{`[].filter.constructor(s)();`, "dynamic constructor(...)"},
+		{`const C = [].filter.constructor;`, "dynamic constructor(...)"},
+		{`x["constructor"](s);`, "dynamic constructor(...)"},
+		{`require("vm");`, "dynamic vm(...)"},
+		{`require("node:vm");`, "dynamic vm(...)"},
+		{`await import(x);`, "dynamic import(...)"},
+		{`import("a" + b);`, "dynamic import(...)"},
+		{`import("./chunk.js"); x.import(y);`, "!dynamic import(...)"},
+		{`import("\x2e/a.js");`, "dynamic import(...)"},
+		{"import(`./a.js`);", "dynamic import(...)"},
+		{`class A { constructor(x) {} } if (x.constructor === y) {}`, "!dynamic constructor(...)"},
+		// A line continuation joins lines only inside a string.
+		{"f(a, // c \\\nprocess);", "dynamic process handed out"},
+		{"f(a, /* \\\n*/ process);", "dynamic process handed out"},
+		{"const {A, // \\\nB_X} = process.env;", "name B_X"},
+		{"f(a, `\\\nprocess`);", "dynamic `process` handed out"},
+		{"process.env['A\\\nB'];", "name AB"},
+		{"x = \"\\\"\"; const {A, // \\\nB_X} = process.env;", "name B_X"},
+		{"x = \"a\"; const {A, // \\\nB_X} = process.env;", "name B_X"},
+		{"x = /* it's */ 1; const {A, // \\\nB_X} = process.env;", "name B_X"},
+		{"process.env[\"A_\\\\\nB\"];", "!name A_B"},
+		{"f(a, // it's \\\nprocess);", "dynamic process handed out"},
+		{"x = /\"/; // \\\ny;\nconst {A, // \\\nB_X} = process.env;", "name B_X"},
+		{"f(a, // " + strings.Repeat("c", 1100) + " \"\\\nprocess);", "dynamic process handed out"},
+		{"x = 1\n" + strings.Repeat("// c\n", 300) + "[process].map(f);", "dynamic process handed out"},
+		// A member of process that the bundles do not use may hand it out.
+		{`process.get = function (a) { return this[a]; }; process.get("env")[k];`, "dynamic process handed out"},
+		{`process.report.getReport().environmentVariables[k];`, "dynamic process handed out"},
+		{`Object.prototype.x = function () { return this["e"+"nv"]; }; process.x()[k];`, "dynamic process handed out"},
+		{`f(process.on?.("x", g));`, "dynamic process handed out"},
+		{`f(process?.valueOf?.());`, "dynamic process handed out"},
+		{`f(process["on"]("x", g));`, "dynamic process handed out"},
+		{"f(process[`on`](\"x\", g));", "dynamic process handed out"},
+		{"f(process.valueOf``);", "dynamic process handed out"},
+		{`f((process.valueOf)());`, "dynamic process handed out"},
+		{`f(process.getBuiltinModule(m));`, "dynamic process handed out"},
+		{`f(process.cwdé());`, "dynamic process handed out"},
+		{`const p = process; p.get("env")[k];`, "dynamic p handed out"},
+		{`process.on = () => {}; if (process.on !== f || process.on == g || process.cwd == h) {} f(process.uptime(), process.getBuiltinModule("fs"));`, "!dynamic process handed out"},
+		{"x = `the process.${y}`; y = \"end the process.\";", "!dynamic process handed out"},
+		{`const proc = process; f(item.proc.toLowerCase());`, "!dynamic item.proc handed out"},
+		{`x = globalThis.fetch(u);`, "!dynamic globalThis handed out"},
+		{`process?.(a);`, "dynamic process handed out"},
+		{`process?.on("x", f);`, "dynamic process handed out"},
+		{`process.valueOf(); process.addListener("x", () => f());`, "!dynamic process handed out"},
+		// A name that goes on past ASCII is no name.
+		{`process.env.Aé;`, "dynamic process.env[...]"},
+		{`process.env.A\u00e9;`, "!name A"},
+		{"process.env.FOO\u200d;", "dynamic process.env[...]"},
+		{`process.env.Aé;`, "!name A"},
+		// Every constructor token, but a class constructor definition, a read
+		// of .name and a comparison.
+		{`[].filter.constructor.call(null, s)();`, "dynamic constructor(...)"},
+		{`const {constructor: F} = [].filter;`, "dynamic constructor(...)"},
+		{`const {constructor} = [].filter;`, "dynamic constructor(...)"},
+		{`const {["constructor"]: F} = [].filter;`, "dynamic constructor(...)"},
+		{`F = Reflect.get([].filter, "constructor");`, "dynamic constructor(...)"},
+		{"F = x[`constructor`];", "dynamic constructor(...)"},
+		{`x.constructor?.(s);`, "dynamic constructor(...)"},
+		{`x.constructor/**/(s);`, "dynamic constructor(...)"},
+		{`x.constructor.constructor(s);`, "dynamic constructor(...)"},
+		{`constructor(s); constructor(a) + {};`, "dynamic constructor(...)"},
+		{`x.constructor(a) {}`, "dynamic constructor(...)"},
+		{"x.constructor/*" + strings.Repeat("c", 1100) + "*/.name;", "dynamic constructor(...)"},
+		{`x = y.constructor\u006e; z = myconstructor;`, "!dynamic constructor(...)"},
+		{`x = "\x63onstructor";`, "dynamic constructor(...)"},
+		{`class A extends B { constructor(a = "x", {b} = {}) { super(a) } }`, "!dynamic constructor(...)"},
+		{`if (x.constructor.name || x?.constructor?.name || x.constructor !== y || "constructor" === k || k === "constructor") {}`, "!dynamic constructor(...)"},
+		{`switch (k) { case "constructor": }`, "!dynamic constructor(...)"},
+		// A comment too long to skip after the dot hides the member.
+		{"x = process./*" + strings.Repeat("c", 1100) + "*/mainModule;", "dynamic process handed out"},
+		{"p = process; x = p?./*" + strings.Repeat("c", 1100) + "*/mainModule;", "dynamic p handed out"},
+		{"x = process.\n//" + strings.Repeat("c", 1100) + "\nmainModule;", "dynamic process handed out"},
+		{`import/**/(x);`, "dynamic import(...)"},
+		{"import/*" + strings.Repeat("c", 1100) + "*/(\"./a.js\");", "dynamic import(...)"},
+		{`import /* c */ x from "./a.js"; import/**/("./b.js");`, "!dynamic import(...)"},
+		// A line continuation on a line that the lexer cannot read.
+		{"var r = /\"/; var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
+		{"var r = /'/; var p = 'pro\\\ncess';", `dynamic \<newline>`},
+		{"var t = `\n\"`; var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
+		{"a = `${\"x\"}`; var p = \"pro\\\ncess\";", `dynamic \<newline>`},
+		{"a = \"x\u2028\"; var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
+		{"a = \"x\u2029\"; var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
+		{"/* a\n*/ var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
+		{"x = \"\\u0050\\u0041\\u0054\\u0048\"; y = `\\\n`;", `dynamic \<newline>`},
+		{"var s = \"" + strings.Repeat("a", 1100) + "\"; var p = require(\"pro\\\ncess\");", `dynamic \<newline>`},
+		{"x = \"pro\\\ncess\"; y = \"a\\\nb\\\nc\"; f(a, // c /\\\nprocess);", `!dynamic \<newline>`},
+		// Node's own members of process, and prose after a word that is no keyword.
+		{`x = process.send;`, "dynamic process handed out"},
+		{`x = process.browser.y;`, "dynamic process handed out"},
+		{`x = typeof process.This;`, "dynamic process handed out"},
+		{`x = 1 process.As;`, "dynamic process handed out"},
+		{`x = "end" + process.Please;`, "dynamic process handed out"},
+		{"x = \"a process. This\"; y = \"a\tprocess. Support\";", "!dynamic process handed out"},
+		// A listener or a member set to a function that may get process as this.
+		{`process.on("exit", function () { this.x() });`, "dynamic process handed out"},
+		{`process.prependListener("exit", handler);`, "dynamic process handed out"},
+		{`process.on("exit", function () { return a / b });`, "dynamic process handed out"},
+		{`process.on("exit", function () { f("}") }, ` + strings.Repeat("a, ", 100) + `);`, "dynamic process handed out"},
+		{`process.once("x", h.bind(null)).on("y", () => f({b: 1}, "a}")).on("z", () => { "this"; thisArg(); athis() });`, "!dynamic process handed out"},
+		{`process.cwd = function () { return this.y };`, "dynamic process handed out"},
+		{`process.emit = processEmit;`, "dynamic process handed out"},
+		{`process.kill = f;`, "dynamic process handed out"},
+		{`process.on("x", () => f()).env.HOME;`, "dynamic process handed out"},
+		{`process?.on("x", () => f());`, "dynamic process handed out"},
+		{`process.on("x", () => g(/[)]/));`, "dynamic process handed out"},
+		{`process.on("x", function () { return /}/.test(y) || this.z; });`, "dynamic process handed out"},
+		{`process.foo = function () { return /}/.test(y) || this.z; };`, "dynamic process handed out"},
+		{`process.on("x", function () { if (a) { f(); } return this; });`, "dynamic process handed out"},
+		{`process.on("x", function () { f("}"); this.x });`, "dynamic process handed out"},
+		{`process.on(e(a, b), () => f()).on("x", () => f(), g);`, "!dynamic process handed out"},
+		{"t = `\n\"${\"pro\\\ncess\"}`;", `dynamic \<newline>`},
+		{"process.cwd = function () { " + strings.Repeat("f(); ", 80) + "};", "dynamic process handed out"},
+		{"process.cwd = function () { `${a}` };", "dynamic process handed out"},
+		{"process.title = \"x\"; process.foo = -1; process.exit = (c) => c; process.exitCode = 1\n/* c */ x = 2; process.on(\"x\", null\n); [process.argv[0]] = a; f(process.cwd = 0); a[process.cwd = 0] = 1; process.title = 0, process.exitCode = 1; a[process.pid] = {}; ({ b = process.execPath, c } = o); process.title = void 0; a()[process.pid] = 1; [process.argv.length] = a; [a = f(process.pid) + 1] = y; process.exitCode = true; process.title = 'x'; process.exitCode = () => f(a) + b;", "!dynamic process handed out"},
+		// A write that puts a getter or method on a prototype that process reads.
+		{`Object.prototype.x = 1;`, "dynamic prototype written"},
+		{`Object.prototype["x"] = f;`, "dynamic prototype written"},
+		{`Object.defineProperty(Object.prototype, "x", {get() {}});`, "dynamic prototype written"},
+		{`Reflect.defineProperties(Object.prototype, d);`, "dynamic prototype written"},
+		{`Object.assign(Object.prototype, d);`, "dynamic prototype written"},
+		{`o.__defineGetter__("x", g);`, "dynamic prototype written"},
+		{`Object.prototype.hasOwnProperty.call(a, b); ReflectionObject.prototype.x = f; if (Object.prototype.x == y) {} Object.getPrototypeOf(x) === y;`, "!dynamic prototype written"},
+		// A module load of anything but one plain string literal.
+		{`require("pro" + "cess");`, "dynamic require(...)"},
+		{`module.require(x);`, "dynamic require(...)"},
+		{`__require(x);`, "dynamic require(...)"},
+		{`Module._load(x);`, "dynamic require(...)"},
+		{"require(`fs`);", "dynamic require(...)"},
+		{`require("\x76m");`, "dynamic require(...)"},
+		{`createRequire(u)(x);`, "dynamic require(...)"},
+		{`createRequire(import.meta.url) /* c */ ("a" + b);`, "dynamic require(...)"},
+		{"createRequire(" + strings.Repeat("a, ", 120) + ");", "dynamic require(...)"},
+		{"require(\"fs\"); __require('x'); require.resolve(\"y\"); typeof require; function require(id) {} x = require$1; // require the x", "!dynamic require(...)"},
+		// An import of data:, file: or an absolute path, _compile, inspector and worker_threads.
+		{`import("data:text/javascript,1");`, "dynamic import(...)"},
+		{`import("file:///x.mjs");`, "dynamic import(...)"},
+		{`import("/tmp/x.mjs");`, "dynamic import(...)"},
+		{`import("lodash/fp"); import("node:fs"); import("../a.js");`, "!dynamic import(...)"},
+		{`m._compile(c, f);`, "dynamic _compile(...)"},
+		{`require("inspector");`, "dynamic inspector(...)"},
+		{`require("node:worker_threads");`, "dynamic worker_threads(...)"},
+		{`Object.prototype.toString.call(x); X.prototype.y = f; X.prototype[k] = f; d.__proto__ = b; f(Object.prototype);`, "!dynamic prototype written"},
+		{"x = require.resolve; require\n(\"x\");", "dynamic require(...)"},
+	} {
+		var got []string
+		for _, entry := range ParseBundleEnv(tc.src) {
+			got = append(got, entry.Kind+" "+entry.Key)
+		}
+		if absent, ok := strings.CutPrefix(tc.want, "!"); ok == slices.Contains(got, absent) {
+			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
+		}
+	}
+	// Only a known-good form escapes: each of these yields its entry.
+	for _, tc := range []struct {
+		want string
+		srcs []string
+	}{
+		{"require(...)", []string{`require?.("x")`, `require/**/("x")`, `require.call(null, "x")`, `require.apply(null, ["x"])`, `module.require.call(m, "x")`, `__require?.("x")`, `require["call"](null, "x")`, `typeof require(x)`, "typeof\u00a0require\ufeff(x)"}},
+		{"process[...]", []string{"process\u00a0[k]", "process\ufeff[k]", "process\u3000[k]", "process\v[k]", "process\u2000[k]", "process\u2001[k]", "process\u2002[k]", "process\u2003[k]", "process\u2004[k]", "process\u2005[k]", "process\u2006[k]", "process\u2007[k]", "process\u2008[k]", "process\u2009[k]", "process\u200a[k]", "process\u202f[k]", "process\u1680[k]", "process\u205f[k]", "x = process\f[k]"}},
+		{"require(...)", []string{`Reflect.apply(require, null, ["x"])`, `require("module")._load?.("x")`, `require("module").createRequire(u)?.("x")`, "require\n?.(\"x\" + y)", `f(require, "x")`, "y = require\nx = 1"}},
+		{"process handed out", []string{`process.argv = function () {}; process.argv()`, `process.execPath()`, `process.cwd &&= function () {}`, `process.cwd ??= f`, `[process.cwd] = [f]`, `[a, process.cwd] = [0, f]`, `({a: process.cwd} = {a: f})`, `process.argv()`, `[...process.cwd] = [f]`, `[process.cwd, a] = [f]`, `[process.cwd, "]"] = [f]`, `[process.cwd, a = () => { b; c }] = [f]`, `[process.cwd, a = f(b) + 1] = [f]`}},
+		{"process handed out", []string{`for (process.title in o);`, `;process.exitCode = x`, `process.exitCode = f.bind(a, b)`, `process.exitCode = () => a / b;`, "process.exitCode = () => `x`;", `process.exitCode = () => {} + x;`, `process.exitCode = () => f(a, this)`, `process.exitCode++`, `process.exitCode = a, 1`, `process.exitCode = 1 + a`, "process.exitCode = () => f(\"" + strings.Repeat("a", 400) + "\");"}},
+		{"process handed out", []string{`for (process.cwd of [f]);`, `process.cwd = 0 || function () {}`, `process.cwd = 1 ? f : 0`, `process.cwd = new Proxy(f, h)`, `process.cwd = [f][0]`, `process.cwd = "x" && f`, `process.cwd = void 0 ?? f`, `process.exitCode = code`, `[process.cwd = 0, x] = [f]`, `({a: process.cwd = 0} = {a: f})`, `for ([process.cwd = 0] of [[f]]);`}},
+		{"process handed out", []string{"process.cwd = undefined\n?? f", "process.cwd = null\n|| f", "process.cwd = 1\n[0];", "process.cwd = \"a\"\n.concat(f);", "process.cwd = () => 0\n|| f;", "process.cwd = 0\nin f;", "process.on(\"exit\", h.bind(h)\n|| f)", "process.cwd\u00a0= 0\u3000|| f;"}},
+		{"process handed out", []string{"process.cwd = 0\n&& f", "c ? process.cwd = 0\n: f", "process.cwd = f.bind(f)\n(g);", "process.cwd = 0\n, f;", "process.cwd = 0\n+ f;", "process.cwd = 0\n- f;", "process.cwd = 0\n* f;", "process.cwd = 0\n/ f;", "process.cwd = 0\n% f;", "process.cwd = 0\n< f;", "process.cwd = 0\n> f;", "process.cwd = 0\n== f;", "process.cwd = 0\n^ f;", "process.cwd = f.bind(f)\n`x`;", "process.cwd = 0\ninstanceof f;", "process.cwd = 0\n/* c */ || f;"}},
+		{"process handed out", []string{`process.on("exit", null || f)`, `process.on("exit", [f][0])`, `process.on("exit", {f() {}}.f)`, `process.on("exit", new Proxy(f, h))`, `process.on("x", async function () {})`, `process.on("y", () => this)`, `process.on("x", this.f.bind(this))`}},
+		{"prototype written", []string{`require("events").prototype.on = f`, `Object.prototype.getuid ||= f`, `({}).__proto__.getuid = f`, `Object["prototype"].getuid = f`, `Object.getPrototypeOf({}).getuid = f`, `require("events").EventEmitter.prototype.emit = f`, `X.prototype.emit = f; Y.prototype["on"] = g`}},
+		{"prototype written", []string{`const E = require("events").EventEmitter.prototype, emit = E.emit;`, `Object.defineProperty(util.EventEmitter.prototype, "x", d)`, `require("events").prototype.x = f`, `Object.getPrototypeOf(p).x = f`, `a.__proto__.x = f`, "y = Object.getPrototypeOf(`p`)", `X.prototype.__proto__ = y`, `Object.assign(require("events").prototype, m)`}},
+		{"constructor(...)", []string{`[].filter["constr"+"uctor"]`, "[].filter[`constr${\"\"}uctor`]", `F = fns.find(d => d.name === "Fun"+"ction")`, `Object.getOwnPropertyDescriptors(Object.getPrototypeOf(() => 0))`, `"constr" + x`, `"Func" + x`, "`constr${x}`", "`${x}uctor`", `Object.getPrototypeOf(function* () {})`}},
+		{"inspector(...)", []string{`require("node:inspector/promises")`, `require("inspector/promises")`, `await import("node:inspector/promises")`}},
+		{"registerHooks(...)", []string{`require("module").registerHooks({})`}},
+		{"register(...)", []string{`require("module").register("data:x")`, `Module.register(u)`}},
+		{"\\<newline>", []string{"/*\n\" */ import p from \"pro\\\ncess\";", "/*\nx = \"pro\\\ncess\";", "g(\"a\", /* \\\n*/ b);", "x = \"*/ a\\\nb\";", "/* " + strings.Repeat("a", 20) + "\nx = \"a\\\nb\";"}},
+	} {
+		for _, src := range tc.srcs {
+			if got := ParseBundleEnv(src); !slices.ContainsFunc(got, func(e EnvInventoryEntry) bool { return e.Kind == "dynamic" && e.Key == tc.want }) {
+				t.Errorf("ParseBundleEnv(%q) = %v, want dynamic %q", src, got, tc.want)
+			}
+		}
+	}
+	for _, src := range []string{`if (typeof process.env === "object") {}`, `x = "put it in your .env file";`, `x = obj.env2;`, `x = process["argv"];`, `const d = env.notAnEnvName;`, `const j = processEnv.ProcessEnvName;`, "typeof // c\n process.env;", `x = "spawn the process, then exit";`, `x = { process: 1 }; if (process) {}`, `class C { #process; }`, `x = process === y && q[process.pid];`, `if (x === "process" || "process" == x) {} switch (x) { case "process": }`, `import process2 from "node:process"; x = process2.argv;`, `x = obj.process(a); this.process = null;`, "process.title = 1\n"} {
+		if got := ParseBundleEnv(src); len(got) != 0 {
+			t.Errorf("ParseBundleEnv(%q) = %v, want no entries", src, got)
+		}
+	}
+	// Each use counts, so a new use behind a dynamic key, or a continuation
+	// line again, changes its entry.
+	var counts []string
+	for _, entry := range ParseBundleEnv(strings.Repeat("t = `\\\n`; "+`a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(`+"`${k}`"+`); p = process; p[k]; process.env.has(n); `, 3)) {
+		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
+	}
+	if want := "= process.env ; 3,Object.keys(process.env) 3,\\<newline> 3,getEnv(`${k}`) 3,in process.env 3,p[...] 3,process handed out 3,process.env.has 3,process[...] 3,x.y 3,{env} = process 3"; strings.Join(counts, ",") != want {
+		t.Errorf("ParseBundleEnv() counts = %q, want %q", counts, want)
+	}
+	// The same unsure continuation line at a new place counts again.
+	line := "a = 1 / 2 + \"x\\\ny\";\n"
+	if one, two := ParseBundleEnv(line), ParseBundleEnv(line+"f(1);\n"+line); len(one) != 1 || len(two) != 1 || two[0].Count != one[0].Count+1 {
+		t.Errorf("ParseBundleEnv() = %v then %v, want one more use", one, two)
+	}
+	// envFindAll finds what a search of the whole text finds.
+	text := strings.Join([]string{"eval(x)", "y = __require;", "import(y)q", strings.Repeat("w", 127), `"constr" + "uctor"`, strings.Repeat("w;", 64), "`${" + strings.Repeat("w", 200) + "}uctor`", strings.Repeat(" ", 300), "x = Object.defineProperty(\n" + strings.Repeat(" ", 12) + "Object.prototype, d)", "Object.getPrototypeOf(async (" + strings.Repeat("a, ", 30) + ") => 0)", `require("vm")q`, "module\n.register(u)", strings.Repeat("w", 127), "Object.prototype.x = 1;", `a["prototype"].b = 1`, strings.Repeat(" ", 300), "x.__proto__.y = 1", `a + "uctor"`, `a + 'uctor'`, "a + `uctor`", `a + "ction"`, `a + 'ction'`, "a + `ction`", "`${a}ction`", `x = "vm"`, `x = 'vm'`, "x = `vm`", `x = "node:vm"`, `x = "inspector"`, `x = "worker_threads"`}, strings.Repeat(" ", 130))
+	if got, want := fmt.Sprint(envFindAll(envEvalRE, text, envEvalPieces), envFindAll(envProtoRE, text, envProtoPieces)), fmt.Sprint(envEvalRE.FindAllStringSubmatchIndex(text, -1), envProtoRE.FindAllStringSubmatchIndex(text, -1)); got != want {
+		t.Errorf("envFindAll() = %s, want %s", got, want)
+	}
+}
+
+// TestReadBundleEnvRefusesSymlinks fails on any symlink in the bundle, and
+// keeps each file's text from reaching into the next.
+func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
+	t.Parallel()
+
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `x = "SPLIT_NAME"`)
+	mustWriteText(t, filepath.Join(bundle, "b.js"), `in process.env;`)
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) {
+		t.Fatalf("ReadBundleEnv() = %v, %v; want no name across files", entries, err)
+	}
+	for _, link := range []string{"link.js", "link.txt", "dir"} {
+		if err := os.Symlink(bundle, filepath.Join(bundle, link)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("ReadBundleEnv() with %s = %v, want a symlink error", link, err)
+		}
+		os.Remove(filepath.Join(bundle, link))
+	}
+}
+
+// TestParseBundleEnvWalksInLinearWork feeds the reader shapes that once
+// rescanned a chain, a name or a list per use, and counts the bytes it walks
+// and the heap bytes it allocates for n and 4n. It warms up at 4n, and holds
+// the bytes for n to at least the text's length, so pooled buffers that a
+// small call reuses do not read as growth.
+func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
+	for name, shape := range map[string]func(int) string{
+		"a chain of .process":       func(n int) string { return "x" + strings.Repeat(".process", n) + ";" },
+		"a chain of .env":           func(n int) string { return "x" + strings.Repeat(".env", n) + ";" },
+		"a chain of an alias":       func(n int) string { return "p = process;x" + strings.Repeat(".p", n) + ";" },
+		"a long name holding ocess": func(n int) string { return "x" + strings.Repeat("ocess", n) + ";" },
+		"a long name holding env":   func(n int) string { return "x" + strings.Repeat("env", n) + ";" },
+		"a long constant name":      func(n int) string { return "process.env[K];" + strings.Repeat("K", n) + ";" },
+		"a list of a constant":      func(n int) string { return "process.env[K];f(" + strings.Repeat("K,", n) + ");" },
+		"an import list":            func(n int) string { return "process.env[K];import {" + strings.Repeat("K,", n) + "} from \"m\";" },
+		"an export list":            func(n int) string { return "process.env[K];export {" + strings.Repeat("K,", n) + "};" },
+		"a list with no brace":      func(n int) string { return "process.env[K];" + strings.Repeat("K, ", n) },
+		"a sum of .env strings":     func(n int) string { return "x" + strings.Repeat("+\".env\"", n) + ";" },
+		"a spread of a constant":    func(n int) string { return "process.env[K];x" + strings.Repeat("...K", n) + ";" },
+		"a list of process strings": func(n int) string { return "f(" + strings.Repeat("\"process\",", n) + ");" },
+		"a block-scoped constant":   func(n int) string { return strings.Repeat("{ const K = \"A_B\"; process.env[K]; }", n) },
+		"an assigned constant":      func(n int) string { return strings.Repeat("K = \"A_B\"; process.env[K];", n) },
+		"a function-scoped name":    func(n int) string { return strings.Repeat("function f() { var K = \"A_B\"; process.env[K]; }", n) },
+		"an object property":        func(n int) string { return strings.Repeat("const T = { k: \"A_B\" }; process.env[T.k];", n) },
+		"a run of process comments": func(n int) string { return "f(a," + strings.Repeat("// c process\n", n) + "process);" },
+		"a run of continued lines":  func(n int) string { return "f(a," + strings.Repeat("// c process \\\n", n) + "process);" },
+		"a run of block comments":   func(n int) string { return "f(a," + strings.Repeat("/*/ process */ ", n) + "process);" },
+		"a run of globalThis notes": func(n int) string { return "f(a," + strings.Repeat("// globalThis\n", n) + "globalThis);" },
+		"a run of .env notes":       func(n int) string { return "f(a," + strings.Repeat("// x.env\n", n) + "x.env);" },
+		"a run of alias notes":      func(n int) string { return "p = process;f(a," + strings.Repeat("// p\n", n) + "p);" },
+		"a run of constant notes":   func(n int) string { return "const K = \"A_B\";process.env[" + strings.Repeat("// K\n", n) + "K];" },
+		"a run of constructors":     func(n int) string { return strings.Repeat("constructor(", n) },
+		"a run of module loads":     func(n int) string { return strings.Repeat("createRequire(", n) },
+		"a run of unread lines":     func(n int) string { return strings.Repeat("a = /x/ \"\\\n", n) },
+		"a chain of listeners":      func(n int) string { return "process" + strings.Repeat(".on(\"x\", function () {})", n) },
+		"a run of member targets":   func(n int) string { return strings.Repeat("[process.env, (", n) },
+		"a run of arrows":           func(n int) string { return strings.Repeat("process.on(\"x\", () => (", n) },
+		"a run of prototypes":       func(n int) string { return strings.Repeat("getPrototypeOf(x.prototype[", n) },
+		"a run of comment lines":    func(n int) string { return strings.Repeat("/* \"\\\n", n) },
+	} {
+		small, large := shape(2048), shape(8192)
+		ParseBundleEnv(large)
+		a := measureShellWork(func() { ParseBundleEnv(small) })
+		b := measureShellWork(func() { ParseBundleEnv(large) })
+		if a.scanned == 0 || b.scanned > linearWorkRatio*a.scanned || !raceEnabled && b.bytes > linearWorkRatio*max(a.bytes, uint64(len(large))) {
+			t.Errorf("ParseBundleEnv with %s walked %d and %d bytes and allocated %d and %d for 2048 and 8192, want at most %d times", name, a.scanned, b.scanned, a.bytes, b.bytes, linearWorkRatio)
+		}
+	}
+}
