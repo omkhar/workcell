@@ -258,14 +258,20 @@ func TestReconcileEnvInventory(t *testing.T) {
 		t.Errorf("a reconcile with nothing held kept an unused reason or dropped a used one:\n%s", got)
 	}
 	// Without exactly one marker in sanitize_gemini_sandbox_env, or with a
-	// fixture that does not parse, nothing is pinned.
+	// fixture that does not parse or is missing, nothing is pinned.
 	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.NEWER;`)
 	stale := writeEnvCheckRepo(t, "# gemini-version: 1.2.3\nname\tTERM\n")
-	if _, err := ReconcileEnvInventory(stale, bundle); err == nil {
-		t.Error("ReconcileEnvInventory() over a fixture that does not parse = nil, want an error")
+	missing := writeEnvCheckRepo(t, envInventoryFixture)
+	if err := os.Remove(EnvFixturePath(missing)); err != nil {
+		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(stale, "runtime", "container", "provider-wrapper.sh")); string(got) != envInventoryWrapper {
-		t.Errorf("a reconcile over a fixture that does not parse changed the wrapper:\n%s", got)
+	for _, root := range []string{stale, missing} {
+		if _, err := ReconcileEnvInventory(root, bundle); err == nil {
+			t.Error("ReconcileEnvInventory() without a parsed fixture = nil, want an error")
+		}
+		if got, _ := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); string(got) != envInventoryWrapper {
+			t.Errorf("a reconcile without a parsed fixture changed the wrapper:\n%s", got)
+		}
 	}
 	for name, wrapper := range map[string]string{
 		"no marker":      strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", "", 1),

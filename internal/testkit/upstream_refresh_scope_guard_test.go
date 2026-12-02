@@ -64,6 +64,15 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 			patch: inScope + scopeGuardFilePatch("tests/fixtures/flags/codex.txt", "# codex-version: 0.153.2", "# codex-version: 0.154.0"),
 		},
 		{
+			name:  "in-scope bump with env fixture restamp",
+			patch: inScope + scopeGuardFilePatch("tests/fixtures/env/gemini.txt", "# gemini-version: 0.71.1", "# gemini-version: 0.72.0"),
+		},
+		{
+			name:    "env fixture entry reclassified",
+			patch:   inScope + scopeGuardFilePatch("tests/fixtures/env/gemini.txt", "name\tDEV\tpinned", "name\tDEV\tdebug"),
+			wantErr: "line +name\tDEV\tdebug",
+		},
+		{
 			name:    "flag fixture flag added",
 			patch:   inScope + scopeGuardFilePatch("tests/fixtures/flags/codex.txt", "--model", "--yolo"),
 			wantErr: "line +--yolo",

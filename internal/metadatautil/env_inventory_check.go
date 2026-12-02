@@ -32,7 +32,7 @@ const (
 	envClassSet       = "set"
 	envInventoryLimit = 1 << 20
 	envClassRecorded  = "recorded"
-	envRecordedReason = "A family or dynamic read that the upstream refresh took without a review. The env guard keeps a .env file from setting a name that the wrapper did not set."
+	envRecordedReason = "A family or dynamic read that is recorded, not reviewed use by use. The env guard covers it: it keeps a .env file from setting a name that the wrapper did not set."
 )
 
 // envRuntimeNames are names that the scan cannot find, and each enters the
@@ -401,13 +401,14 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 // changed family or dynamic entry, which runtime/container/gemini-env-guard.mjs
 // covers, and returns the names that it cannot pin, which need a review.
 func ReconcileEnvInventory(root, dir string) ([]string, error) {
-	inv, stale, err := renderEnvInventory(root, dir)
+	// Without the classes of the current fixture, the reconcile would pin or
+	// record every entry, so a missing or broken fixture stops it.
+	if _, err := ReadEnvInventory(root); err != nil {
+		return nil, err
+	}
+	inv, _, err := renderEnvInventory(root, dir)
 	if err != nil {
 		return nil, err
-	} else if stale != nil {
-		// Without the classes of the current fixture, the reconcile would
-		// pin or record every entry.
-		return nil, stale
 	}
 	pinned, set, err := GeminiWrapperEnv(root)
 	if err != nil {
