@@ -196,6 +196,23 @@ func TestParseBundleEnv(t *testing.T) {
 		{`x = get(process, ["env", "GOT_NAME"]);`, "dynamic process handed out"},
 		{`x = process.env["_" + a];`, `dynamic "_" + a`},
 		{`x = getEnv("__" + a);`, `dynamic getEnv("__" + ...)`},
+		// Round 5: aliases in import and export lists, member values, rest, function and class.
+		{"const KEY = \"A_NAME\"\nin o; process.env[KEY]", "dynamic KEY"},
+		{`import { X as KEY } from "./chunk-A.js"; x = process.env[KEY]; const KEY = "A_NAME";`, "dynamic KEY"},
+		{`export { X as KEY }; const KEY = "A_NAME"; import {KEY} from "./c.js"; x = process.env[KEY];`, "dynamic KEY"},
+		{`const T = { k: "A_NAME", s: "}", k: user }; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", s: "\"}", k: user }; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", s: '\'}', k: user }; x = process.env[T.k];`, "dynamic T.k"},
+		{`const T = { k: "A_NAME", r: /}/, k: user }; x = process.env[T.k];`, "dynamic T.k"},
+		{"const T = { k: \"A_NAME\", s: `}`, k: user }; x = process.env[T.k];", "dynamic T.k"},
+		{`const T = { k: "A_NAME", k: "B_NAME" }; x = process.env[T.k];`, "dynamic T.k"},
+		{`const KEY = "K_NAME"; [...KEY] = q; x = process.env[KEY];`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; { function KEY() {} x = process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; { function* KEY() {} x = process.env[KEY]; }`, "dynamic KEY"},
+		{`const KEY = "K_NAME"; { class KEY {} x = process.env[KEY]; }`, "dynamic KEY"},
+		{"x = /\\/\\//.test(s) && f(a)\n  .env;", "dynamic ).env"},
+		{`const p = process; x = p?.[k];`, "dynamic p[...]"},
+		{`if ('SINGLE_IN' in process.env) {}`, "name SINGLE_IN"},
 		// Round 8: each class fails closed. A call after any ), ?., space or
 		// comment; an object literal that is not a whole operand; a pattern after
 		// a keyword; a destructuring assignment whose value is used; a pattern
@@ -578,8 +595,10 @@ func TestParseBundleEnv(t *testing.T) {
 	}
 	// Each use counts, so a new use behind a dynamic key, or a continuation
 	// line again, changes its entry.
+	// A copy of the same file, as a bundle repeats a chunk, does not.
+	uses := "t = `\\\n`; " + `a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(` + "`${k}`" + `); p = process; p[k]; process.env.has(n); `
 	var counts []string
-	for _, entry := range ParseBundleEnv(strings.Repeat("t = `\\\n`; "+`a = process.env; const {env: c} = process; process[k]; for (k in process.env); Object.keys(process.env); process.env[x.y]; getEnv(`+"`${k}`"+`); p = process; p[k]; process.env.has(n); `, 3)) {
+	for _, entry := range ParseBundleEnv(uses + envFileSeparator + uses + envFileSeparator + strings.ReplaceAll(uses, "; ", "; again; ") + envFileSeparator + "more; " + strings.ReplaceAll(uses, "; ", "; more; ")) {
 		counts = append(counts, fmt.Sprint(entry.Key, " ", entry.Count))
 	}
 	if want := "= process.env ; 3,Object.keys(process.env) 3,\\<newline> 3,getEnv(`${k}`) 3,in process.env 3,p[...] 3,process handed out 3,process.env.has 3,process[...] 3,x.y 3,{env} = process 3"; strings.Join(counts, ",") != want {
@@ -594,6 +613,87 @@ func TestParseBundleEnv(t *testing.T) {
 	text := strings.Join([]string{"eval(x)", "y = __require;", "import(y)q", strings.Repeat("w", 127), `"constr" + "uctor"`, strings.Repeat("w;", 64), "`${" + strings.Repeat("w", 200) + "}uctor`", strings.Repeat(" ", 300), "x = Object.defineProperty(\n" + strings.Repeat(" ", 12) + "Object.prototype, d)", "Object.getPrototypeOf(async (" + strings.Repeat("a, ", 30) + ") => 0)", `require("vm")q`, "module\n.register(u)", strings.Repeat("w", 127), "Object.prototype.x = 1;", `a["prototype"].b = 1`, strings.Repeat(" ", 300), "x.__proto__.y = 1", `a + "uctor"`, `a + 'uctor'`, "a + `uctor`", `a + "ction"`, `a + 'ction'`, "a + `ction`", "`${a}ction`", `x = "vm"`, `x = 'vm'`, "x = `vm`", `x = "node:vm"`, `x = "inspector"`, `x = "worker_threads"`}, strings.Repeat(" ", 130))
 	if got, want := fmt.Sprint(envFindAll(envEvalRE, text, envEvalPieces), envFindAll(envProtoRE, text, envProtoPieces)), fmt.Sprint(envEvalRE.FindAllStringSubmatchIndex(text, -1), envProtoRE.FindAllStringSubmatchIndex(text, -1)); got != want {
 		t.Errorf("envFindAll() = %s, want %s", got, want)
+	}
+}
+
+// A context is the code on both sides of a use. The ends of the source read
+// as runs of ";", as a file separator does. Its tokens drop spaces, comments
+// and what a minifier renames, and keep strings and short keywords.
+func TestEnvContexts(t *testing.T) {
+	t.Parallel()
+
+	context := func(src string) string {
+		entries := ParseBundleEnv(src)
+		i := slices.IndexFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "dynamic" })
+		return fmt.Sprint(entries[i].Count, entries[i].Context)
+	}
+	ends, use := strings.Repeat(";", 16), "leak(process.env[k], 1);"
+	for pair, same := range map[[2]string]bool{
+		{use, ends + use}: true, {use, use + ends}: true, {use, "/* x */ leak(process.env[k], 1) // x\n;"}: true,
+		{use, "leak2(process.env[ab], 9);"}: true, {use, "keep(process.env[k], 1);"}: false, {use, "leak(process.env[k], x);"}: false,
+		{"f(process.env[k], 'a');", "f(process.env[k], 'b');"}: false, {"if (process.env[k]);", "do (process.env[k]);"}: false,
+	} {
+		if got := context(pair[0]) == context(pair[1]); got != same {
+			t.Errorf("context of %q equals that of %q: %v, want %v", pair[0], pair[1], got, same)
+		}
+	}
+}
+
+// TestReadBundleEnvFixture reads a small bundle shaped like Gemini's, with
+// the forms that the real bundle reads LOG_STREAM, LOG_TOKENS and
+// __MINIMATCH_TESTING_PLATFORM__ through.
+func TestReadBundleEnvFixture(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join("..", "..", "tests", "fixtures", "env", "bundle")
+	entries, err := ReadBundleEnv(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, entry := range entries {
+		got = append(got, entry.Kind+" "+entry.Key)
+	}
+	want := []string{
+		"name GEMINI_SANDBOX", "name GEMINI_WORKER_DEBUG", "name HTTPS_PROXY", "name LOG_STREAM",
+		"name LOG_TOKENS", "name LRU_CACHE_IGNORE_AC_WARNING", "name NO_PROXY", "name SEATBELT_PROFILE",
+		"name __MINIMATCH_TESTING_PLATFORM__", "name https_proxy",
+		"family OTEL_EXPORTER_OTLP_*_HEADERS",
+		"dynamic ... process.env ,", "dynamic = process.env ;", "dynamic Object.keys(process.env)", "dynamic process handed out",
+		"dynamic {env} = process",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("ReadBundleEnv() =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// The bundle is 3 JavaScript files of under 2 KiB.
+	if _, err := readBundleEnv(dir, 2048, 2); err == nil || !strings.Contains(err.Error(), "more than 2") {
+		t.Fatalf("readBundleEnv() past the file limit = %v, want an error", err)
+	}
+	if _, err := readBundleEnv(dir, 512, 3); err == nil || !strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("readBundleEnv() past the byte limit = %v, want an error", err)
+	}
+}
+
+// TestParseBundleEnvWorkGrowsLinearly counts the bytes the parser reads, so
+// that a key resolved through an assignment does not rescan the bundle. The
+// count is the shared shellScanned, so the test does not run in parallel.
+func TestParseBundleEnvWorkGrowsLinearly(t *testing.T) {
+	work := func(n int) int {
+		var src strings.Builder
+		for i := range n {
+			fmt.Fprintf(&src, "const KEY_%d = \"NAME_%d\"; process.env[KEY_%d]; var pad%d = 1;\n", i, i, i, i)
+		}
+		entries, read := parseBundleEnv(src.String())
+		for _, want := range []string{"NAME_0", fmt.Sprintf("NAME_%d", n-1)} {
+			if !slices.Contains(entries, EnvInventoryEntry{Kind: "name", Key: want, Class: envClassUnclassified}) {
+				t.Fatalf("parseBundleEnv() with %d keys misses %s", n, want)
+			}
+		}
+		return read
+	}
+	small, large := work(200), work(2000)
+	if large > 12*small {
+		t.Fatalf("parseBundleEnv() read %d bytes for 200 keys and %d for 2000, want linear growth", small, large)
 	}
 }
 
