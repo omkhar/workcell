@@ -119,7 +119,7 @@ func stepRuns(step workflowStep) string {
 // commands, changed action inputs, a rebound publisher, a redirected registry,
 // a weakened shell default, and an ORAS pin change that this digest does not
 // record.
-const releaseSignerContractSHA256 = "8743d19dc361880c29bfcb4a257fb2937253d04c9203b221402fe94fcf32ec79"
+const releaseSignerContractSHA256 = "437f78a740799c9c8e440d4dd1c57d4d18f0332c649e1976b31f12d6e0540a02"
 
 // CollectWorkflowJobNames lists every job's check name. It reads job names
 // only, so it decodes openly: a valid key such as run-name or a reusable job's
