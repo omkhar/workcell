@@ -372,6 +372,8 @@ func (a *envAST) into(e js.IExpr, key envProp) {
 		} else if x, ok := n.X.(*js.DotExpr); ok && op >= 0 && op < 4 { // o.p = o.q = process.env: o.q's
 			if y, ok := envName(x.Y); ok && a.holder(x.X) != nil {
 				a.keep(envOf{v: a.prop(a.stores(x.X, string(y))[0])}, key)
+			} else { // this.#p = or o.a.b = process.env
+				a.into(n.Y, key)
 			}
 		} else if n.Op == js.OrToken || n.Op == js.NullishToken {
 			a.into(n.X, key)
@@ -637,7 +639,7 @@ func (a *envAST) stmt(s js.IStmt) {
 		a.expr(n.Init, envRoleBind)
 		a.seq(n.Value, n.Body)
 	case *js.ForOfStmt:
-		if list, ok := envUnwrap(n.Value).(*js.ArrayExpr); ok && !a.second { // for (const [e] of [[process.env]])
+		if list, ok := envUnwrap(n.Value).(*js.ArrayExpr); ok { // for (const [e] of [[process.env]])
 			for _, element := range list.List {
 				if decl, ok := n.Init.(*js.VarDecl); ok && len(decl.List) == 1 && !element.Spread {
 					a.destructure(element.Value, a.of(element.Value), decl.List[0].Binding)
@@ -717,12 +719,17 @@ func (a *envAST) element(element js.BindingElement, decl bool) {
 }
 
 // copied gives a pattern that takes keys of a copy of an object, such as
-// const {A} = {...process.env} or Object.freeze(process.env), what the copy
-// holds, and in pass two notes its literal keys as names when that is
+// const {A} = {...process.env}, Object.freeze(process.env) or
+// opts.env || process.env (or through ?:, await or an assignment), what the
+// copy holds, and in pass two notes its literal keys as names when that is
 // process.env: no receiver's text shows them.
 func (a *envAST) copied(e js.IExpr, keys []*js.PropertyName) (envOf, bool) {
 	switch n := envUnwrap(e).(type) {
-	case *js.ObjectExpr:
+	case *js.ObjectExpr, *js.CondExpr, *js.BinaryExpr: // {...process.env}, x ? y : process.env, x || process.env
+	case *js.UnaryExpr:
+		if n.Op != js.AwaitToken {
+			return envOf{}, false
+		}
 	case *js.CallExpr:
 		if !envCopies[envPath(n.X)] && envPath(n.X) != "Object.assign" && envCopied(n) == nil {
 			return envOf{}, false
@@ -764,7 +771,7 @@ func (a *envAST) destructure(e js.IExpr, o envOf, b js.IBinding) {
 		}
 		for _, item := range n.List {
 			if item.Key != nil {
-				a.destructure(nil, step(o, envKeyName(*item.Key)), item.Value.Binding)
+				a.destructure(envPart(e, envKeyName(*item.Key)), step(o, envKeyName(*item.Key)), item.Value.Binding)
 			}
 		}
 		if n.Rest != nil { // const {A, ...rest} = process.env: a copy
@@ -780,6 +787,19 @@ func (a *envAST) destructure(e js.IExpr, o envOf, b js.IBinding) {
 			}
 		}
 	}
+}
+
+// envPart returns the value of key in e when e is an object literal, the
+// last one given, as in {a: {...process.env}}.
+func envPart(e js.IExpr, key string) (part js.IExpr) {
+	if n, ok := envUnwrap(e).(*js.ObjectExpr); ok {
+		for _, property := range n.List {
+			if property.Name != nil && envKeyName(*property.Name) == key {
+				part = property.Value
+			}
+		}
+	}
+	return part
 }
 
 // target gives an assignment target x what e, holding o, gives it, as
@@ -1111,6 +1131,9 @@ func (a *envAST) binary(n *js.BinaryExpr) {
 	switch x := n.X.(type) {
 	case *js.Var:
 		a.ref(x, envRoleBind)
+		if this, ok := n.Y.(*js.LiteralExpr); ok && this.TokenType == js.ThisToken && op == 0 && !a.second {
+			a.thises[envRoot(x)] = a.holder(this) // that = this
+		}
 		if op < 4 {
 			a.value(n.Y, x, envFn{v: envRoot(x)})
 			return
