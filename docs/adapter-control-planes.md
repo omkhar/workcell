@@ -172,6 +172,28 @@ the terminal UI to React DevTools. It pins `CLOUD_SHELL` and
 `EDITOR_IN_CLOUD_SHELL`, which turn on compute ADC sign-in, and the metadata
 server variables that ADC reads.
 
+The list of pinned variables is checked against the bundle. Container smoke
+reads each environment variable of the pinned Gemini bundle, and those that
+Node reads itself, into `tests/fixtures/env/gemini.txt`. Each entry is pinned,
+set by Workcell, or passed for a reason that the fixture states. The checks in
+`internal/metadatautil/env_inventory.go` and `env_inventory_check.go` fail on a
+new variable, a changed dynamic count or a pinned entry that the wrapper does
+not export.
+
+Dynamic entries list computed keys, `process.env` uses that read no name, and
+other `env` properties. Each has a reason, a count and a fingerprint of the
+code around its uses. A Gemini bump keeps the class of such an entry, or of a
+family, while both stay the same. So a new read through the same alias resets
+it to unclassified.
+
+The upstream refresh pins each new name. It adds `export NAME=""` under the
+marker line of `sanitize_gemini_sandbox_env`. It skips names that the wrapper
+already pins or sets. It also skips standard names such as `LANG` or `PATH`,
+because an empty value breaks them. A new or changed family or dynamic entry
+is classed `recorded`, because the env guard covers it. The scope guard does
+not yet admit these changes, so a refresh that changes the inventory holds the
+PR with `needs-human-review`.
+
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
 `--is-command` (`internal/providerpolicy/providerpolicy.go`).

@@ -177,6 +177,7 @@ shell_files=(
   "${ROOT_DIR}/scripts/bootstrap-dev.sh"
   "${ROOT_DIR}/scripts/check-dead-code.sh"
   "${ROOT_DIR}/scripts/check-doc-language.sh"
+  "${ROOT_DIR}/scripts/check-env-inventory.sh"
   "${ROOT_DIR}/scripts/check-flag-inventory.sh"
   "${ROOT_DIR}/scripts/check-generated-artifacts.sh"
   "${ROOT_DIR}/scripts/check-hardened-fs.sh"
@@ -748,6 +749,10 @@ fi
 
 # Check C: Credential pattern scan in tests/ and docs/examples/
 run_citools scan-credential-patterns "${ROOT_DIR}"
+
+# The Gemini env inventory must be classified, stamped with the Gemini pin and
+# in step with the provider wrapper. Container smoke compares it to the bundle.
+run_citools env-inventory check "${ROOT_DIR}"
 
 if branding_scan; then
   echo "Found stale pre-rename branding." >&2

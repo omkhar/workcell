@@ -469,6 +469,11 @@ sanitize_gemini_sandbox_env() {
   # Gemini sets these two itself, so they start empty and stay writable.
   export GEMINI_CLI_WORKTREE_HANDLED=""
   export NODE_DEBUG=""
+  # New Gemini env names: env-inventory reconcile pins each one below.
+  export ConEmuTask=""
+  export GAE_INSTANCE=""
+  export GOOGLE_API_USE_CLIENT_CERTIFICATE=""
+  export GOOGLE_API_USE_MTLS_ENDPOINT=""
 }
 
 # Gemini also reads its auth variables from a .env file, and ~/.gemini/.env,
