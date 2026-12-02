@@ -865,25 +865,28 @@ func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 	}
 }
 
-// TestReadBundleEnvRefusesLoadableFiles fails on a file that Node or the loader
-// can run besides JavaScript, by its extension or its first bytes, and reads
-// past data files.
+// TestReadBundleEnvRefusesLoadableFiles reads a .js file in any case, reads
+// past the data files of the Gemini bundles, and fails on any other file and
+// on a data file that starts as one that Node or the loader can run.
 func TestReadBundleEnvRefusesLoadableFiles(t *testing.T) {
 	t.Parallel()
 
-	for name, text := range map[string]string{"addon.node": "x", "m.wasm": "x", "lib.so": "x", "x.ts": "x", "x.JSX": "x", "addon": "\x7fELF", "blob.bin": "\x00asm", "run": "#!/usr/bin/env node\n", "a.png": "MZ"} {
-		bundle := t.TempDir()
-		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM;")
-		mustWriteText(t, filepath.Join(bundle, "notes.md"), "# Notes")
-		if err := os.Mkdir(filepath.Join(bundle, "sub"), 0o755); err != nil {
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "b.JS"), "process.env.UPPER_JS;")
+	for _, name := range []string{"a.json", "b.md", "c.mdx", "d.mmd", "e.toml", "f.png", "g.sb", "THIRD_PARTY_NOTICES"} {
+		mustWriteText(t, filepath.Join(bundle, name), "data")
+	}
+	if entries, err := ReadBundleEnv(bundle); err != nil || len(entries) != 1 || entries[0].Key != "UPPER_JS" {
+		t.Fatalf("ReadBundleEnv() with data files = %v, %v, want UPPER_JS", entries, err)
+	}
+	for name, text := range map[string]string{"addon.node": "x", "x.ts": "x", "x.JSON": "{}", "helper": "x", "d.txt": "x", "a.json": "\x7fELF", "run.md": "#!/bin/sh", "a.png": "MZ", "blob.toml": "\x00asm"} {
+		sub := filepath.Join(t.TempDir(), "sub")
+		if err := os.Mkdir(sub, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadBundleEnv(bundle); err != nil {
-			t.Fatalf("ReadBundleEnv() with data files = %v, want nil", err)
-		}
-		mustWriteText(t, filepath.Join(bundle, "sub", name), text)
-		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "can run it") {
-			t.Errorf("ReadBundleEnv() with %s = %v, want a loadable-file error", name, err)
+		mustWriteText(t, filepath.Join(sub, name), text)
+		if _, err := ReadBundleEnv(filepath.Dir(sub)); err == nil || !strings.Contains(err.Error(), "unscanned") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want an error", name, err)
 		}
 	}
 }

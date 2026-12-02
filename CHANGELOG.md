@@ -272,34 +272,15 @@ The fixes are below.
   CLI. It fails when the CLI help shows an option or a top-level command that
   the adapter manifest does not classify. The provider pin updater restamps
   the fixtures.
-- Container smoke now checks the env inventory of the Gemini CLI bundle. The
-  fixture `tests/fixtures/env/gemini.txt` lists each named read and dynamic
-  use. Each entry is pinned, set by Workcell or
-  passed for a stated reason, and repository validation checks the classes.
+- Container smoke checks the env inventory of the Gemini CLI bundle in
+  `tests/fixtures/env/gemini.txt`, and repository validation checks its classes.
 - The upstream refresh unsets each new Gemini env name in the provider wrapper,
-  and classes a new or changed dynamic entry `recorded`. A pinned family stays
-  pinned while the wrapper still pins it. A name that the refresh cannot pin
-  waits for a person, with `needs-human-review`.
-- The refresh also holds a new Gemini env name that bash, the loader or glibc
-  reads, such as `POSIXLY_CORRECT` or `UID`. It holds a name that the runtime
-  sets, too. That is an `ENV` of the image or a `-e` of the launcher. It is
-  also any variable that the entrypoint, the wrapper or their libraries assign.
-  `internal/metadatautil/env_runtime_names.go` fails on a form that names no
-  fixed variable, such as `eval`.
-- The scope guard admits a new pin only with a new pinned name in the fixture
-  and a Gemini restamp. The env check in
-  `internal/metadatautil/env_inventory_check.go` fails on a pin of a name that
-  the wrapper or the runtime sets, such as `HOME` or `LD_PRELOAD`. It also fails
-  on a pin of a name that bash reads.
-- The scope guard refuses an env entry that changes class at the same count
-  and fingerprint, and a reason that goes with no user. Container smoke in
-  `scripts/container-smoke.sh` fails when the Gemini package holds more than
-  `bundle/` and its package files. The env reader in
-  `internal/metadatautil/env_inventory.go` fails on a file under `bundle/`
-  that Node can load besides JavaScript, such as a `.node` addon.
-- The scope guard in `internal/metadatautil/upstream_refresh_scope_guard.go`
-  and the env check admit only `unset -v NAME` under the wrapper's marker
-  line, so an empty export fails.
+  and the scope guard admits that. It records a new or changed family or
+  dynamic entry. It holds a class a person gave, a hook's or other child's
+  env object, and a name that bash, the loader or the runtime sets.
+- `internal/metadatautil/env_runtime_names.go` reads the names that the runtime
+  sets and fails on a form that it cannot read, such as `eval`. The env reader
+  fails on a file under `bundle/` that is neither JavaScript nor known data.
 
 ### Fixed
 

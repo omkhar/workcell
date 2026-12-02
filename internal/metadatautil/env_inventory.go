@@ -1789,27 +1789,30 @@ func compareEnvEntries(a, b EnvInventoryEntry) int {
 	return cmp.Or(slices.Index(kinds, a.Kind)-slices.Index(kinds, b.Kind), strings.Compare(a.Key, b.Key))
 }
 
-// ReadBundleEnv returns the entries of the .js, .mjs and .cjs files under dir.
-// It fails on a symlink, a file that is not regular, a file that Node or the
-// loader can run besides JavaScript (envLoadable), or past envBundleFiles
-// files or envBundleLimit bytes.
+// ReadBundleEnv returns the entries of the .js, .mjs and .cjs files under dir,
+// in any case. It fails on a symlink, a file that is not regular, any other
+// file that is not data (envDataFile), or past envBundleFiles files or
+// envBundleLimit bytes.
 func ReadBundleEnv(dir string) ([]EnvInventoryEntry, error) {
 	return readBundleEnv(dir, envBundleLimit, envBundleFiles)
 }
 
-// envLoadableExts and envLoadableMagic mark a native addon, WebAssembly, a
-// shared library, an executable, a script or TypeScript, which Node can load
-// or run and whose env reads the scan would miss.
+// envDataExts are the extensions of the data files in the Gemini bundles from
+// 0.69.0 to 0.72.0, which also hold THIRD_PARTY_NOTICES. envLoadableMagic
+// marks a native addon, WebAssembly, a shared library, an executable or a
+// script, which Node or the loader can run.
 var (
-	envLoadableExts  = []string{".node", ".wasm", ".so", ".dylib", ".dll", ".exe", ".ts", ".mts", ".cts", ".tsx", ".jsx"}
+	envDataExts      = []string{".json", ".md", ".mdx", ".mmd", ".toml", ".png", ".sb"}
 	envLoadableMagic = []string{"\x7fELF", "\x00asm", "MZ", "#!", "\xfe\xed\xfa\xce", "\xfe\xed\xfa\xcf", "\xce\xfa\xed\xfe", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe"}
 )
 
-// envLoadable reports whether the file at path is loadable, by its extension
-// or its first four bytes.
-func envLoadable(path string) (bool, error) {
-	if slices.Contains(envLoadableExts, strings.ToLower(filepath.Ext(path))) {
-		return true, nil
+// envDataFile reports whether the file at path is data: its extension is one
+// of envDataExts in lower case, or it is THIRD_PARTY_NOTICES, and its first
+// four bytes are no envLoadableMagic. Any other file may run, such as a .node
+// addon or a .ts file, and the scan reads only JavaScript.
+func envDataFile(path string) (bool, error) {
+	if !slices.Contains(envDataExts, filepath.Ext(path)) && filepath.Base(path) != "THIRD_PARTY_NOTICES" {
+		return false, nil
 	}
 	parent, leaf, err := rootio.OpenParentDirectoryNoFollow(path)
 	if err != nil {
@@ -1826,7 +1829,7 @@ func envLoadable(path string) (bool, error) {
 	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
 		return false, err
 	}
-	return slices.ContainsFunc(envLoadableMagic, func(magic string) bool { return strings.HasPrefix(string(head[:n]), magic) }), nil
+	return !slices.ContainsFunc(envLoadableMagic, func(magic string) bool { return strings.HasPrefix(string(head[:n]), magic) }), nil
 }
 
 func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEntry, error) {
@@ -1843,9 +1846,9 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			return nil
 		case !entry.Type().IsRegular():
 			return fmt.Errorf("%s: not a regular file", path)
-		case !slices.Contains([]string{".js", ".mjs", ".cjs"}, filepath.Ext(path)):
-			if loadable, err := envLoadable(path); err != nil || loadable {
-				return cmp.Or(err, fmt.Errorf("%s: Node or the loader can run it, but the scan reads only JavaScript", path))
+		case !slices.Contains([]string{".js", ".mjs", ".cjs"}, strings.ToLower(filepath.Ext(path))):
+			if data, err := envDataFile(path); err != nil || !data {
+				return cmp.Or(err, fmt.Errorf("%s: neither JavaScript nor a data file of the bundle, so Node may run it unscanned", path))
 			}
 			return nil
 		}

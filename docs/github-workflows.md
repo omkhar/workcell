@@ -370,24 +370,13 @@ The provider scope guard allows only these changes:
 - The pinned Gemini CLI version line in `runtime/container/providers/package.json`
 - The Gemini CLI entry in `runtime/container/providers/package-lock.json`
 - The version stamp and source tag in the header of `tests/fixtures/codex-subcommands.txt`
-- What `workcell-citools env-inventory reconcile` writes for a Gemini bump.
-  In `tests/fixtures/env/gemini.txt` it may change the stamp, drop entries and add a name that is pinned, set or a standard name in its own class.
-  In `runtime/container/provider-wrapper.sh` it may add `unset -v NAME` lines under the marker line of `sanitize_gemini_sandbox_env`.
-  In `runtime/container/control-plane-manifest.json` it may change the digest of the wrapper.
-  It may class a new or changed family or dynamic entry `recorded` and add that reason, because the env guard covers it.
-  Any other new entry or reason fails the guard in `internal/metadatautil/upstream_refresh_scope_guard.go`, so the PR waits for a person.
+- The edits that `workcell-citools env-inventory reconcile` makes for a Gemini bump to `tests/fixtures/env/gemini.txt`, `runtime/container/provider-wrapper.sh` and `runtime/container/control-plane-manifest.json`
 
 A lockfile change to any other package, for example a new transitive dependency, fails the guard.
 
-The guard in `internal/metadatautil/upstream_refresh_scope_guard.go` reads the env changes of the whole patch together.
-Each new pin needs a new `name NAME pinned` entry, and a standard name such as `HOME` or `LANG` fails.
-So does a name that bash, the loader or glibc reads.
-The wrapper and its digest change only together, with a restamp of the fixture.
-
-An entry keeps its class at the same count and fingerprint, and a family stays pinned at a new fingerprint only if it was pinned.
-A reason goes only when the patch removes one of its users and adds none.
-`env-inventory check` in `internal/metadatautil/env_inventory_check.go` then fails on a pin of a name that the wrapper or the runtime sets.
-Container smoke in `scripts/container-smoke.sh` fails on an entry that the bundle does not read.
+The guard in `internal/metadatautil/upstream_refresh_scope_guard.go` reads these env changes together.
+A pin needs a new pinned name and a restamp, and fails for a name that bash or the loader reads.
+An entry keeps its class at the same count and fingerprint. It becomes `recorded` only if it was or is new, and is no env object.
 
 `publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).
 If the guard passes, it leaves the PR for `bot-merge.yml`, which runs the guard again.

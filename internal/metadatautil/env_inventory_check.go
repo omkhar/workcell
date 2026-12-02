@@ -410,12 +410,13 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 // ReconcileEnvInventory writes the fixture for the bundle in dir, as write
 // does, and classifies each new name without a review. A name that the
 // wrapper pins or sets takes that class, and a standard name its class in
-// envSystemNames. A name that bash, the loader or glibc reads (envHeldName)
-// or that the runtime sets (EnvRuntimeNames) waits for a review. Any other
-// name is denied: the reconcile adds unset -v NAME to
-// sanitize_gemini_sandbox_env and classes it pinned. It records a new or
-// changed family or dynamic entry, which runtime/container/gemini-env-guard.mjs
-// covers, and returns the names that it cannot pin, which need a review.
+// envSystemNames. A name that envHeldName gives or the runtime sets waits for
+// a review. Any other name is denied: the reconcile adds unset -v NAME to
+// sanitize_gemini_sandbox_env and classes it pinned. A new or changed family
+// or dynamic entry is recorded, as runtime/container/gemini-env-guard.mjs
+// covers its reads of process.env, unless a review gave its kind and key
+// another class or envObjectKey holds: it waits, but a pinned family
+// stays pinned while the check passes. It returns what it cannot classify.
 func ReconcileEnvInventory(root, dir string) ([]string, error) {
 	// Without the classes of the current fixture, the reconcile would pin or
 	// record every entry, so a missing or broken fixture stops it.
@@ -435,15 +436,23 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	prior := map[string]string{}
+	for _, entry := range current.Entries {
+		prior[entry.Kind+"\t"+entry.Key] = entry.Class
+	}
 	var deny, held []string
+	var kept []int
 	for i, entry := range inv.Entries {
 		if entry.Class != envClassUnclassified {
 			continue
 		}
 		class := ""
-		switch system := envSystemNames[entry.Key]; {
-		case entry.Kind != "name":
+		switch system, old := envSystemNames[entry.Key], prior[entry.Kind+"\t"+entry.Key]; {
+		case entry.Kind != "name" && (old == envClassRecorded || old == "") && !envObjectKey(entry.Key):
 			class, inv.Reasons[envClassRecorded] = envClassRecorded, envRecordedReason
+		case entry.Kind == "family" && old == envClassPinned:
+			class, kept = envClassPinned, append(kept, i)
+		case entry.Kind != "name":
 		case pinned[entry.Key]:
 			class = envClassPinned
 		case set[entry.Key]:
@@ -461,19 +470,9 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 		}
 		inv.Entries[i].Class = cmp.Or(class, envClassUnclassified)
 	}
-	// A family that was pinned stays pinned at a new fingerprint while the
-	// wrapper still pins it as the check requires.
-	var kept []int
-	for i, entry := range inv.Entries {
-		if entry.Kind == "family" && entry.Class == envClassRecorded && slices.ContainsFunc(current.Entries, func(old EnvInventoryEntry) bool {
-			return old.Kind == "family" && old.Key == entry.Key && old.Class == envClassPinned
-		}) {
-			inv.Entries[i].Class, kept = envClassPinned, append(kept, i)
-		}
-	}
 	for _, i := range kept {
 		if len(checkPinnedEnvFamily("", inv.Entries[i].Key, inv, pinned)) > 0 {
-			inv.Entries[i].Class = envClassRecorded
+			inv.Entries[i].Class, held = envClassUnclassified, append(held, "family "+inv.Entries[i].Key)
 		}
 	}
 	if len(held) == 0 {
@@ -487,6 +486,25 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 		return nil, err
 	}
 	return held, writeEnvFixture(root, RenderEnvInventory(inv))
+}
+
+// envObjectEnvRE finds an env member or a variable named env or ending in Env.
+var envObjectEnvRE = regexp.MustCompile(`([\w$#)\]]*)(?:\??\.env[\w$]*\b|\??\.?\[["'\x60]env["'\x60]\])|(?:^|[^\w$.])(?:env|[\w$]*[a-z0-9_$]Env)(?:[^\w$]|$)`)
+
+// envObjectKey reports whether a family or dynamic key may be an env object
+// other than process.env, such as the env of a hook or an MCP server: an env
+// member of an object that is not a process, a variable named env or ending
+// in Env, or {env} taken from anything but a process.
+func envObjectKey(key string) bool {
+	if source, ok := strings.CutPrefix(key, "{env} = "); ok {
+		return !isEnvProcessName(source[strings.LastIndexByte(source, '.')+1:])
+	}
+	for _, m := range envObjectEnvRE.FindAllStringSubmatchIndex(key, -1) {
+		if object := key[max(m[2], 0):max(m[3], 0)]; m[2] < 0 || !isEnvProcessName(object[strings.LastIndexByte(object, '.')+1:]) {
+			return true
+		}
+	}
+	return false
 }
 
 // pinGeminiEnv adds unset -v NAME for each of names under envWrapperMarker,
@@ -570,13 +588,8 @@ func CheckEnvInventory(root string) error {
 	// A pin would drop a value that the wrapper or the runtime sets before
 	// it, or change bash, the loader or glibc for the rest of the wrapper.
 	for name := range pinned {
-		switch {
-		case set[name]:
-			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which the wrapper sets", path, name))
-		case runtime[name]:
-			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which the runtime sets", path, name))
-		case envHeldName(name):
-			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which bash, the loader or glibc reads", path, name))
+		if why := cmp.Or(map[bool]string{true: "the wrapper sets"}[set[name]], map[bool]string{true: "the runtime sets"}[runtime[name]], map[bool]string{true: "bash, the loader or glibc reads"}[envHeldName(name)]); why != "" {
+			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which %s", path, name, why))
 		}
 	}
 	used := map[string]bool{}

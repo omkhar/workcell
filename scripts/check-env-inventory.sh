@@ -54,7 +54,9 @@ trap 'rm -rf "${work_dir}"' EXIT
 # The image's tar writes the package to stdout, and the host tar unpacks it
 # without the image's owners or modes. The Go reader skips no file and
 # refuses a symlink, so a changed bundle layout fails here. The scan reads
-# only bundle/, so the package may hold nothing else that runs.
+# bundle/ alone, so the package may hold only it and the files below. Gemini
+# also loads native modules from providers/node_modules, which the scan does
+# not read; package-lock.json pins them and the scope guard holds a change.
 mkdir "${work_dir}/package"
 if ! docker_cmd run --rm --network none --entrypoint tar "${IMAGE_TAG}" \
   -C "${GEMINI_PACKAGE_DIR}" -cf - . >"${work_dir}/package.tar"; then

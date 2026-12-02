@@ -311,9 +311,7 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 }
 
 // scopeGuardEnvChange is what a patch changes in the env fixture, the
-// provider wrapper and its manifest digest. The guard checks the three
-// together once it has read the whole patch, as git orders runtime/ before
-// tests/.
+// wrapper and its digest, checked together once the whole patch is read.
 type scopeGuardEnvChange struct {
 	restamped, wrapper, manifest bool
 	pins, removedReasons         []string
@@ -346,16 +344,13 @@ func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
 	}
 }
 
-// problems returns what an honest reconcile cannot write. A new pin must be
-// a new name that the fixture adds as pinned, and not a standard name that an
-// unset breaks or a name that bash, the loader or glibc reads. An entry
-// keeps its class at the same count and fingerprint, and a family stays
-// pinned at a new fingerprint only if it was pinned; any other changed family
-// or dynamic entry is recorded. A reason goes only with the last of its users,
-// which the patch removes. The wrapper and its digest change together, and
-// only with a restamp of the fixture. env-inventory check then fails on a pin
-// of a name that the wrapper or the runtime sets, and container smoke on a
-// name that the bundle does not read.
+// problems returns what an honest reconcile cannot write: a pin that is not
+// a new pinned name, or a name that bash or the loader reads; a class that
+// changes at the same count and fingerprint; a family pinned that was not; a
+// changed entry recorded that a review classed, or a new env object recorded;
+// a reason that goes before its last user; or a wrapper or digest change
+// without the other or a restamp. env-inventory check then fails on a pin of
+// a name that the wrapper or the runtime sets.
 func (c *scopeGuardEnvChange) problems() []string {
 	var problems []string
 	if (c.wrapper || c.manifest) && !c.restamped || c.wrapper != c.manifest {
@@ -363,7 +358,8 @@ func (c *scopeGuardEnvChange) problems() []string {
 	}
 	for _, fields := range c.added {
 		old, removed := c.removed[fields[0]+"\t"+fields[1]]
-		if removed && slices.Equal(old[3:], fields[3:]) && old[2] != fields[2] || fields[0] == "family" && fields[2] == envClassPinned && (!removed || old[2] != envClassPinned) {
+		if removed && slices.Equal(old[3:], fields[3:]) && old[2] != fields[2] || fields[0] == "family" && fields[2] == envClassPinned && (!removed || old[2] != envClassPinned) ||
+			fields[2] == envClassRecorded && (removed && old[2] != envClassRecorded || !removed && envObjectKey(fields[1])) {
 			problems = append(problems, fmt.Sprintf("%s: %s %s becomes %s; the reconcile keeps the class of an entry", scopeGuardEnvFixture, fields[0], fields[1], fields[2]))
 		}
 	}

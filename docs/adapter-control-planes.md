@@ -178,32 +178,21 @@ entry is pinned, set by Workcell, or passed for a reason that the fixture
 states. `internal/metadatautil/env_inventory_check.go` fails on a new, an
 unclassified or an unpinned entry.
 
-Dynamic entries list computed keys and other `process.env` or `env` uses. Each
-has a count and a fingerprint of the code around its uses. It keeps its class
-across a Gemini bump only while both stay the same.
+The upstream refresh adds `unset -v NAME` for each new name under the marker of
+`sanitize_gemini_sandbox_env`, as a presence test reads an empty value as set.
+It records a new or changed family or dynamic entry, whose reads of
+`process.env` the env guard covers. It holds a class a person gave, a hook's or
+other child's env object, and a name that bash, the loader or the runtime sets.
+`EnvRuntimeNames` in `internal/metadatautil/env_runtime_names.go` fails on a
+form that it cannot read, such as `eval`.
 
-The upstream refresh pins each new name. It adds `unset -v NAME` under the
-marker line of `sanitize_gemini_sandbox_env`, and the guard keeps it unset. It
-skips names that the wrapper already pins or sets, and standard names such as
-`LANG` or `PATH`, which Gemini needs. It classes a new or changed family or
-dynamic entry `recorded`, which only the env guard covers. A name that the
-refresh cannot pin holds the PR with `needs-human-review`.
-
-A name that bash, the loader or glibc reads also waits for a person. The pin
-runs in the middle of the wrapper. An unset `PATH` or `LD_PRELOAD` would change
-the rest of the wrapper and its children. An unset of the readonly `UID` would
-stop it. A name that the runtime sets waits too.
-
-`EnvRuntimeNames` in `internal/metadatautil/env_runtime_names.go` reads those
-names from the Dockerfile and the launcher. It also holds each variable that
-the entrypoint, the wrapper or one of their libraries assigns, in any form. It
-fails on a name that it cannot spell, such as an `eval`. The bundle reader in
-`internal/metadatautil/env_inventory.go` fails on a file under `bundle/` that
-Node can load besides JavaScript, such as a `.node` addon.
-
-The refresh unsets a name rather than set it empty, because an empty value
-reads as set where Gemini tests for presence or uses `??`. An empty
-`K_CONFIGURATION` would make the Cloud Run detector of 0.71.1 report true.
+The scan in `internal/metadatautil/env_inventory.go` reads the package's
+`bundle/`. It fails on a file there that is neither JavaScript nor data of a
+past bundle. It fails on anything in the package but `bundle/`, `package.json`,
+`README.md` and `LICENSE`. Gemini also loads `@lydell/node-pty`,
+`@github/keytar` and `node-pty` from `providers/node_modules`, which the scan
+does not read. The lockfile pins them, and the scope guard holds a refresh that
+changes any lockfile entry but Gemini's.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
