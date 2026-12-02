@@ -22,6 +22,7 @@ func TestParseBundleEnv(t *testing.T) {
 		// One case per read form and per fail-closed rule.
 		{`const a = process.env.DIRECT_DOT;`, "name DIRECT_DOT"},
 		{`const b = process2.env["DIRECT_BRACKET"];`, "name DIRECT_BRACKET"},
+		{"const b = process.env[`TEMPLATE_KEY`];", "name TEMPLATE_KEY"},
 		{`if ("IN_CHECK" in process.env) {}`, "name IN_CHECK"},
 		{`if (Object.hasOwn(process.env, "HAS_OWN")) {}`, "name HAS_OWN"},
 		{`const { DESTRUCTURED, OTHER: renamed } = process.env;`, "name DESTRUCTURED"},
@@ -565,7 +566,7 @@ func TestParseBundleEnv(t *testing.T) {
 		want string
 		srcs []string
 	}{
-		{"require(...)", []string{`require?.("x")`, `require/**/("x")`, `require.call(null, "x")`, `require.apply(null, ["x"])`, `module.require.call(m, "x")`, `__require?.("x")`, `require["call"](null, "x")`, `typeof require(x)`, "typeof\u00a0require\ufeff(x)"}},
+		{"require(...)", []string{`require?.("x")`, `require/**/("x")`, `require.call(null, "x")`, `require.apply(null, ["x"])`, `module.require.call(m, "x")`, `__require?.("x")`, `require["call"](null, "x")`, `typeof require(x)`, "typeof\u00a0require\ufeff(x)", `typeof require /* c */ (x)`}},
 		{"process[...]", []string{"process\u00a0[k]", "process\ufeff[k]", "process\u3000[k]", "process\v[k]", "process\u2000[k]", "process\u2001[k]", "process\u2002[k]", "process\u2003[k]", "process\u2004[k]", "process\u2005[k]", "process\u2006[k]", "process\u2007[k]", "process\u2008[k]", "process\u2009[k]", "process\u200a[k]", "process\u202f[k]", "process\u1680[k]", "process\u205f[k]", "x = process\f[k]"}},
 		{"require(...)", []string{`Reflect.apply(require, null, ["x"])`, `require("module")._load?.("x")`, `require("module").createRequire(u)?.("x")`, "require\n?.(\"x\" + y)", `f(require, "x")`, "y = require\nx = 1"}},
 		{"process handed out", []string{`process.argv = function () {}; process.argv()`, `process.execPath()`, `process.cwd &&= function () {}`, `process.cwd ??= f`, `[process.cwd] = [f]`, `[a, process.cwd] = [0, f]`, `({a: process.cwd} = {a: f})`, `process.argv()`, `[...process.cwd] = [f]`, `[process.cwd, a] = [f]`, `[process.cwd, "]"] = [f]`, `[process.cwd, a = () => { b; c }] = [f]`, `[process.cwd, a = f(b) + 1] = [f]`}},
@@ -609,10 +610,60 @@ func TestParseBundleEnv(t *testing.T) {
 	if one, two := ParseBundleEnv(line), ParseBundleEnv(line+"f(1);\n"+line); len(one) != 1 || len(two) != 1 || two[0].Count != one[0].Count+1 {
 		t.Errorf("ParseBundleEnv() = %v then %v, want one more use", one, two)
 	}
-	// envFindAll finds what a search of the whole text finds.
-	text := strings.Join([]string{"eval(x)", "y = __require;", "import(y)q", strings.Repeat("w", 127), `"constr" + "uctor"`, strings.Repeat("w;", 64), "`${" + strings.Repeat("w", 200) + "}uctor`", strings.Repeat(" ", 300), "x = Object.defineProperty(\n" + strings.Repeat(" ", 12) + "Object.prototype, d)", "Object.getPrototypeOf(async (" + strings.Repeat("a, ", 30) + ") => 0)", `require("vm")q`, "module\n.register(u)", strings.Repeat("w", 127), "Object.prototype.x = 1;", `a["prototype"].b = 1`, strings.Repeat(" ", 300), "x.__proto__.y = 1", `a + "uctor"`, `a + 'uctor'`, "a + `uctor`", `a + "ction"`, `a + 'ction'`, "a + `ction`", "`${a}ction`", `x = "vm"`, `x = 'vm'`, "x = `vm`", `x = "node:vm"`, `x = "inspector"`, `x = "worker_threads"`}, strings.Repeat(" ", 130))
-	if got, want := fmt.Sprint(envFindAll(envEvalRE, text, envEvalPieces), envFindAll(envProtoRE, text, envProtoPieces)), fmt.Sprint(envEvalRE.FindAllStringSubmatchIndex(text, -1), envProtoRE.FindAllStringSubmatchIndex(text, -1)); got != want {
-		t.Errorf("envFindAll() = %s, want %s", got, want)
+	// envFindAll finds what a search of the whole text finds, with each
+	// part apart, run together, or in one statement or list, as minified.
+	parts := []string{"eval(x)", "y = __require;", "import(y)q", strings.Repeat("w", 127), `"constr" + "uctor"`, strings.Repeat("w;", 64), "`${" + strings.Repeat("w", 200) + "}uctor`", strings.Repeat(" ", 300), "x = Object.defineProperty(\n" + strings.Repeat(" ", 12) + "Object.prototype, d)", "Object.getPrototypeOf(async (" + strings.Repeat("a, ", 30) + ") => 0)", `require("vm")q`, "module\n.register(u)", strings.Repeat("w", 127), "Object.prototype.x = 1;", `a["prototype"].b = 1`, strings.Repeat(" ", 300), "x.__proto__.y = 1", `a + "uctor"`, `a + 'uctor'`, "a + `uctor`", `a + "ction"`, `a + 'ction'`, "a + `ction`", "`${a}ction`", `x = "vm"`, `x = 'vm'`, "x = `vm`", `x = "node:vm"`, `x = "inspector"`, `x = "worker_threads"`, "x = a.retri" + "eval," + strings.Repeat("b", 251) + "require(y)", "getPrototypeOf((a,b)=>0)", "Object.getPrototypeOf(async(a;b,c)=>0)", `require("vm/a;b,c")`, `"node:inspector/x,y;"`, "`worker_threads/;`"}
+	for _, sep := range []string{strings.Repeat(" ", 130), "", ";", ",", "\n"} {
+		text := strings.Join(parts, sep)
+		if got, want := fmt.Sprint(envFindAll(envEvalRE, text, envEvalPieces), envFindAll(envProtoRE, text, envProtoPieces)), fmt.Sprint(envEvalRE.FindAllStringSubmatchIndex(text, -1), envProtoRE.FindAllStringSubmatchIndex(text, -1)); got != want {
+			t.Errorf("envFindAll(%q) = %s, want %s", sep, got, want)
+		}
+	}
+}
+
+// TestParseBundleEnvAliases reads process.env through an alias of any name
+// however far from it, up to the end of its block or its next declaration,
+// and through a helper, a function whose parameter is the key of such a read,
+// at each call of it. A dynamic entry shows its count.
+func TestParseBundleEnvAliases(t *testing.T) {
+	t.Parallel()
+
+	far := strings.Repeat("work();\n", 40)
+	for _, tc := range []struct {
+		src  string
+		want []string
+	}{
+		{"function f() { const vars = process.env;\n" + far + "leak(vars.FAR_DOT); }", []string{"name FAR_DOT"}},
+		{"let environment; environment = process.env;\n" + far + `x = environment["FAR_BRACKET"]; y = environment[k];`, []string{"name FAR_BRACKET", "dynamic k 1"}},
+		{"var t = process.env\n" + far + `y = t?.["FAR_OPT"]; z = {...t};`, []string{"name FAR_OPT", "dynamic ... t } 1"}},
+		{"let a = 1, opts = process.env, b;\n" + far + "spawn(c, { env: opts }); o.opts.NOT_READ;", []string{"dynamic : opts } 1"}},
+		{"function g(opts = process.env) {\n" + far + "return opts.DEFAULT_PARAM; }", []string{"name DEFAULT_PARAM"}},
+		{"{ const vars = process.env; }\n" + far + "x = vars.AFTER_BLOCK;", nil},
+		{"vars = process.env;" + envFileSeparator + "x = vars.OTHER_FILE;", nil},
+		{"this.opts = process.env; o = config.env;\n" + far + "x = opts.NOT_ALIAS + o.NOT_ALIAS;", []string{"dynamic config.env 1"}},
+		{"var vars = process.env; vars.BEFORE_REBIND;\n" + far + "var vars = {}; vars.AFTER_REBIND;", []string{"name BEFORE_REBIND"}},
+		{"let e = process.env; if (c) e = other; x = { e: 1 };\n" + far + "e.AFTER_ASSIGN;", []string{"name AFTER_ASSIGN"}},
+		{"{ const v = process.env; x = \"v.IN_STRING\"; // v.IN_COMMENT\n w /* } v.IN_BLOCK */; y = /[/}]v.IN_REGEX/; z = `v.IN_TEXT ${v.IN_PLACEHOLDER}`;\n" + far + "v.LAST }", []string{"name IN_PLACEHOLDER", "name LAST"}},
+		{"function get(key) { return process.env[key]; }\n" + far + "get(\"HELPER_FAR\"); get(other); const K = \"HELPER_CONST\"; get(K); get(`TPL_${x}_END`); get(/x/);", []string{"name HELPER_CONST", "name HELPER_FAR", "family TPL_*_END", "dynamic get(...) 1", "dynamic key 1", "dynamic other 1"}},
+		{"const vars = process.env; const read = (name) => vars?.[name], id = (name) => name, other = function () { return process.env[name]; };\n" + far + "read(\"ARROW_NAME\"); id(\"NOT_A_KEY\"); other(\"NOT_A_KEY\");", []string{"name ARROW_NAME", "dynamic name 2"}},
+		{"const fetchIt = async (k) => process.env[k];\n" + far + "fetchIt(\"ASYNC_NAME\"); p.catch(\"NOT_A_KEY\"); try {} catch (k) { process.env[k]; }", []string{"name ASYNC_NAME", "dynamic k 2"}},
+		{"class C { lookup(k) { return process.env[k]; } }\n" + far + "c.lookup(\"METHOD_NAME\"); (0, m.lookup)(\"IMPORTED_NAME\"); (0,m.n.lookup)(v); f(lookup)(\"NOT_A_KEY\");", []string{"name IMPORTED_NAME", "name METHOD_NAME", "dynamic k 1", "dynamic v 1"}},
+		{"o = { fetch: function (a = 1, k = 2) { return process.env[k]; } };\n" + far + "o.fetch(1, \"KEY_NAME\"); o.fetch(\"NOT_A_KEY\"); o.fetch(\"a,b\", \"KEY_TWO\"); o.fetch(`a,b`, \"KEY_THREE\"); o.fetch(f(a, b), \"KEY_FOUR\");", []string{"name KEY_FOUR", "name KEY_NAME", "name KEY_THREE", "name KEY_TWO", "dynamic k 1"}},
+		{"function outer(k) { function inner(k) { return process.env[k]; } }\n" + far + "inner(\"INNER_NAME\"); outer(\"NOT_A_KEY\");", []string{"name INNER_NAME", "dynamic k 1"}},
+		{"function wrap(k) { return f(k, process.env[k2]); } function pick({ a, b }, k) { return process.env[k]; }\n" + far + "wrap(\"NOT_A_KEY\"); pick(o, \"NOT_A_KEY\", \"NOT_A_KEY\");", []string{"dynamic k 2"}},
+		{"function getEnv(k) { return process.env[k]; }\n" + far + "getEnv(`${k}`); getEnv(\"ENV_NAMED\");", []string{"name ENV_NAMED", "dynamic getEnv(`${k}`) 1", "dynamic k 1"}},
+	} {
+		var got []string
+		for _, entry := range ParseBundleEnv(tc.src) {
+			if entry.Kind != "dynamic" {
+				got = append(got, entry.Kind+" "+entry.Key)
+			} else if entry.Key[0] != '=' { // but the alias itself, = process.env ;
+				got = append(got, fmt.Sprint(entry.Kind, " ", entry.Key, " ", entry.Count))
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("ParseBundleEnv(%q) = %q, want %q", tc.src, got, tc.want)
+		}
 	}
 }
 
@@ -758,6 +809,9 @@ func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
 		"a run of arrows":           func(n int) string { return strings.Repeat("process.on(\"x\", () => (", n) },
 		"a run of prototypes":       func(n int) string { return strings.Repeat("getPrototypeOf(x.prototype[", n) },
 		"a run of comment lines":    func(n int) string { return strings.Repeat("/* \"\\\n", n) },
+		"a nest of helpers":         func(n int) string { return strings.Repeat("function f(k) { process.env[k]; f(\"A_B\"); f(k);", n) },
+		"a nest of aliases":         func(n int) string { return strings.Repeat("{ e = process.env; e[k]; e.A_B; ", n) },
+		"a run of templates":        func(n int) string { return "e = process.env; " + strings.Repeat("`${e.A_B + `${e[k]}`}`;", n) },
 	} {
 		small, large := shape(2048), shape(8192)
 		ParseBundleEnv(large)

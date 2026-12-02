@@ -81,7 +81,7 @@ internal/metadatautil	envOperandEnds	0fbcd6d7,94dc7580	the patterns read the min
 internal/metadatautil	envProcessKeys	0f75f548,1093403f,432c6744,5c1228e1,5c79ab26,5c7b9f9e,6a4b07fa,7ef1de41,8438d5e7,8e9e70e9,a21be5ac,a37f7a0f,bfdd5c6d,c499d5d2,c5e4d3b2,d201c3fc,db99e412,dff540fe,edc88799,f6fd6ea9	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envProcessMember	03b1d17a,1515e1db,2a5d7342,3837c632,38956b91,6af2efd3,6af2efd3,6cc0080e,74ae791a,79579baf,853480fe,93b89a4a,c43e2f18,c9c535ee	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envProtoWrites	2600e75d,29c53ded,9ef3c575,a5dd97ca,c0923db0	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
-internal/metadatautil	envRoutes	1440277a,1a03b640,61f29fc9,65a30927,72744297,73cb9cf1,8a3024bc,9d2a71c4,c4c9007f,c8f176b6,cb6fde6c,d42728ce,d8fbb927,f5226c8f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envRoutes	1440277a,1a03b640,65a30927,72744297,73cb9cf1,8a3024bc,9d2a71c4,c4c9007f,c8f176b6,cb6fde6c,d42728ce,d8fbb927,f5226c8f,f71253e9	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSafeValue	1e81836b,2da02b93,95bf8f88,c6519832,d2c3a127,ebbdddd2	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSkipBack	511844e3,b40f8ea7,b8e88377,c2c8abad,e3cc3a75	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envSkipForward	34b45467	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
@@ -836,4 +836,11 @@ internal/metadatautil	DependabotInputs.scope	4456479c,ec8a9165,f09b90b8,fc71f80a
 internal/metadatautil	NewDependabotInputsFromEnv	2aadbe52	the regexp checks the owner/name shape of GITHUB_REPOSITORY
 internal/metadatautil	TestDependabotInputsRun	0343a74e,11d9f8a4,a2ff483a,cba7ed62,e3b9ca28,f48c5763	a test assertion on the output and request bodies that the code under test produces
 
-internal/metadatautil	envFindAll	0b824976,6a1d2b64,9e592e4d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envFindAll	08c0bfa6,0b824976,9e592e4d,c1c7fe5d,e7518e59	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envArgument	1aa01e00,22e639f0,fa45258d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envFindRun	356fa325,8d03a9f6,a6bfd68d,ab9c4ad3,bb91ebfa,db7c42a6,f84d918d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envFunction	20214b93,2e966612,34b499a0,52dbc6dc	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envHelperCalls	192bd1b9,26b719a2,34f8c0f5,56b2bbc0,5892f840,6782e7ad,cb74f622	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envParams	1c48f344,a2cd797f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envPlainKey	35f5d199,a4194c9d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	envScopes	1a1235ae,4c29453e,4e7f1951,54c3f738,5e0b94a5,6102d7f5,614f8f47,6ee639e6,77d90201,8f668f15,98968005,b1e883b2,b8221f10,c2449594,c57808c1,ea068949,f0d7fe31	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
