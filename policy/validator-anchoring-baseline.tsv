@@ -112,7 +112,7 @@ internal/metadatautil	GeminiWrapperEnv	45c87e29,a9a8781c,b12e986c,bcfca7bc,fdbb1
 internal/metadatautil	GeminiWrapperPins	30242f21,4ebf027b,97dcab27,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text, as are the unset -v lines under the reconcile marker; the single exports read ShellInvocations
 internal/metadatautil	ParseEnvInventory	089fe9c5,25b89065,66d48dcc,ccc391d7	the patterns check a field of the tab-separated fixture that the parser split, not free text
 internal/metadatautil	TestEnvInventoryWriteKeepsClasses	658ef26c,bbf60aaa,f6026108	a test assertion on the refusal text or rendered output that the test itself produces
-internal/metadatautil	TestReconcileEnvInventory	0a77f476,54e71c59,5a32c2f7,7b2a614e,ad5095c6,cedd0a88	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	TestReconcileEnvInventory	1ade0565,5a32c2f7,6eb63ba1	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	checkPinnedEnvFamily	129feb29,52c7fa12,a9172efd	the patterns compare decoded fixture keys and pinned names, not file content
 internal/metadatautil	envExportedNames	2dfef71a	the cut splits an export argument that ShellInvocations decoded, not file content
 internal/metadatautil	envFamilyStar	0f4fd849,45e5b267,c510c0a0,f670c9b1,f819eaeb	the patterns compare a decoded fixture key with a pinned name, not file content

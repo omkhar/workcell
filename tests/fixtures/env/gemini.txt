@@ -25,7 +25,7 @@ reason	object-env	The env field of another object, not process.env itself: the e
 reason	other-os	A Windows, WSL, macOS or Android path or check. Workcell runs Gemini on Linux.
 reason	path-key	Looks up PATH under its platform spelling.
 reason	prefix-scan	Reads every name with a library prefix: npm_config_, debug_, puppeteer_, or a library's own settings object.
-reason	recorded	A family or dynamic read that is recorded, not reviewed use by use. The env guard covers it: it keeps a .env file from setting a name that the wrapper did not set.
+reason	recorded	A family or dynamic use whose variable the scan cannot name, recorded rather than reviewed use by use. The env guard covers its reads of process.env: a .env file cannot add a name that was not set when Gemini started. It does not cover an env object that Gemini builds for a child, such as the env of a hook or an MCP server.
 reason	runtime	A library or runtime switch, often for tests. It changes how a library works, not what Gemini may do.
 reason	terminal	Terminal, colour, locale or display detection. It changes only how Gemini draws its UI.
 reason	whole-env	Hands out or tests the whole of process.env: a copy or spread for a child process or library, a local alias, a check that it exists, or a browser shim that replaces it. Any read through it sees the same environment, where the wrapper has already pinned each risky name, and a read by name through a local alias named env, env2 or fooEnv is listed by name.

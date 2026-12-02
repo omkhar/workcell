@@ -176,22 +176,9 @@ Container smoke reads each environment variable of the pinned Gemini bundle,
 and those that Node reads itself, into `tests/fixtures/env/gemini.txt`. Each
 entry is pinned, set by Workcell, or passed for a reason that the fixture
 states. `internal/metadatautil/env_inventory_check.go` fails on a new, an
-unclassified or an unpinned entry.
-
-Dynamic entries list computed keys and other `process.env` or `env` uses. Each
-has a count and a fingerprint of the code around its uses. It keeps its class
-across a Gemini bump only while both stay the same.
-
-The upstream refresh pins each new name. It adds `unset -v NAME` under the
-marker line of `sanitize_gemini_sandbox_env`, and the guard keeps it unset. It
-skips names that the wrapper already pins or sets, and standard names such as
-`LANG` or `PATH`, which Gemini needs. It classes a new or changed family or
-dynamic entry `recorded`, which only the env guard covers. The scope guard
-admits only a restamp, so such a refresh waits with `needs-human-review`.
-
-The refresh unsets a name rather than set it empty, because an empty value
-reads as set where Gemini tests for presence or uses `??`. An empty
-`K_CONFIGURATION` would make the Cloud Run detector of 0.71.1 report true.
+unclassified or an unpinned entry. The upstream refresh unsets each new name
+under the marker line of `sanitize_gemini_sandbox_env`. The scope guard admits
+only a restamp, so such a refresh waits with `needs-human-review`.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

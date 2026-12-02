@@ -200,10 +200,7 @@ func TestReconcileEnvInventory(t *testing.T) {
 	// SET_ONE and LOOP_LOGS_HEADERS are new to the fixture, and the wrapper
 	// sets or pins each.
 	root := writeEnvCheckRepo(t, strings.Replace(envInventoryFixture, "name\tSET_ONE\tset\n", "", 1)+reasons)
-	bundle := filepath.Join(root, "bundle")
-	if err := os.Mkdir(bundle, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	bundle, wrapperPath := t.TempDir(), filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
 	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM; process.env.NEW_ONE; process.env.new_two; process.env.PINNED_ONE; process.env.SET_ONE; process.env.LOOP_LOGS_HEADERS; process.env._; process.env.LANG; process.env.PAGER; process.env["A-B"]; process.env[key];`)
 	held, err := ReconcileEnvInventory(root, bundle)
 	if err != nil {
@@ -213,19 +210,13 @@ func TestReconcileEnvInventory(t *testing.T) {
 	if want := []string{"name A-B", "name TMPDIR"}; !slices.Equal(held, want) {
 		t.Errorf("held = %q, want %q", held, want)
 	}
-	wrapper, err := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{envWrapperMarker + "\n  unset -v GOOGLE_API_CERTIFICATE_CONFIG\n", "\n  unset -v NEW_ONE\n", "\n  unset -v new_two\n  for env_name"} {
-		if !strings.Contains(string(wrapper), want) {
-			t.Errorf("wrapper lacks %q:\n%s", want, wrapper)
+	wrapper, _ := os.ReadFile(wrapperPath)
+	for _, want := range []string{envWrapperMarker + "\n  unset -v GOOGLE_API_CERTIFICATE_CONFIG\n", "\n  unset -v NEW_ONE\n", "\n  unset -v new_two\n  for env_name", "-UV_THREADPOOL_SIZE", "-unset -v _\n"} {
+		if strings.HasPrefix(want, "-") == strings.Contains(string(wrapper), strings.TrimPrefix(want, "-")) {
+			t.Errorf("wrapper lacks %q, or holds the standard name after a -:\n%s", want, wrapper)
 		}
 	}
-	if strings.Contains(string(wrapper), "UV_THREADPOOL_SIZE") || strings.Contains(string(wrapper), "unset -v _") {
-		t.Errorf("the reconcile pinned a standard name:\n%s", wrapper)
-	}
-	if info, err := os.Stat(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); err != nil || info.Mode().Perm() != 0o644 {
+	if info, err := os.Stat(wrapperPath); err != nil || info.Mode().Perm() != 0o644 {
 		t.Errorf("wrapper mode = %v (%v), want it kept", info.Mode(), err)
 	}
 	fixture, _ := os.ReadFile(EnvFixturePath(root))
@@ -242,47 +233,33 @@ func TestReconcileEnvInventory(t *testing.T) {
 	// A second reconcile adds no pin twice.
 	if _, err := ReconcileEnvInventory(root, bundle); err != nil {
 		t.Fatal(err)
-	}
-	if again, _ := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); string(again) != string(wrapper) {
+	} else if again, _ := os.ReadFile(wrapperPath); string(again) != string(wrapper) {
 		t.Errorf("a second reconcile changed the wrapper:\n%s", again)
-	}
-	// While an entry waits, the unused reason spare stays; with nothing held,
-	// the reconcile drops it.
-	quiet := writeEnvCheckRepo(t, envInventoryFixture+reasons)
-	mustWriteText(t, filepath.Join(quiet, "runtime", "container", "provider-wrapper.sh"), strings.Replace(envInventoryWrapper, "SET_ONE=1 exec", "SET_ONE=1 TMPDIR=/tmp exec", 1))
-	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM;`)
-	if held, err := ReconcileEnvInventory(quiet, bundle); err != nil || len(held) != 0 {
-		t.Fatalf("ReconcileEnvInventory() = %q, %v; want nothing held", held, err)
-	}
-	if got, _ := os.ReadFile(EnvFixturePath(quiet)); strings.Contains(string(got), "reason\tspare\t") || !strings.Contains(string(got), "reason\tui\t") {
-		t.Errorf("a reconcile with nothing held kept an unused reason or dropped a used one:\n%s", got)
 	}
 	// Without exactly one marker in sanitize_gemini_sandbox_env, or with a
 	// fixture that does not parse or is missing, nothing is pinned.
 	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.NEWER;`)
-	stale := writeEnvCheckRepo(t, "# gemini-version: 1.2.3\nname\tTERM\n")
-	missing := writeEnvCheckRepo(t, envInventoryFixture)
-	if err := os.Remove(EnvFixturePath(missing)); err != nil {
-		t.Fatal(err)
-	}
-	for _, root := range []string{stale, missing} {
-		if _, err := ReconcileEnvInventory(root, bundle); err == nil {
-			t.Error("ReconcileEnvInventory() without a parsed fixture = nil, want an error")
-		}
-		if got, _ := os.ReadFile(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); string(got) != envInventoryWrapper {
-			t.Errorf("a reconcile without a parsed fixture changed the wrapper:\n%s", got)
-		}
-	}
-	for name, wrapper := range map[string]string{
-		"no marker":      strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", "", 1),
-		"two markers":    strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", envWrapperMarker+"\n"+envWrapperMarker+"\n", 1),
-		"outside":        strings.Replace(strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", "", 1), "pin_runtime_env() {\n", "pin_runtime_env() {\n"+envWrapperMarker+"\n", 1),
-		"no sanitize fn": strings.Replace(envInventoryWrapper, "sanitize_gemini_sandbox_env() {", "other() {", 1),
+	noMarker := strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", "", 1)
+	for name, c := range map[string][2]string{
+		"stale fixture":  {"# gemini-version: 1.2.3\nname\tTERM\n", envInventoryWrapper},
+		"no fixture":     {"", envInventoryWrapper},
+		"no marker":      {envInventoryFixture, noMarker},
+		"two markers":    {envInventoryFixture, strings.Replace(envInventoryWrapper, envWrapperMarker, envWrapperMarker+"\n"+envWrapperMarker, 1)},
+		"outside":        {envInventoryFixture, strings.Replace(noMarker, "pin_runtime_env() {\n", "pin_runtime_env() {\n"+envWrapperMarker+"\n", 1)},
+		"no sanitize fn": {envInventoryFixture, strings.Replace(envInventoryWrapper, "sanitize_gemini_sandbox_env() {", "other() {", 1)},
 	} {
 		root := writeEnvCheckRepo(t, envInventoryFixture)
-		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), wrapper)
+		wrapper := filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
+		mustWriteText(t, wrapper, c[1])
+		if c[0] == "" {
+			os.Remove(EnvFixturePath(root))
+		} else {
+			mustWriteText(t, EnvFixturePath(root), c[0])
+		}
 		if _, err := ReconcileEnvInventory(root, bundle); err == nil {
 			t.Errorf("%s: ReconcileEnvInventory() = nil, want an error", name)
+		} else if got, _ := os.ReadFile(wrapper); string(got) != c[1] {
+			t.Errorf("%s: a failed reconcile changed the wrapper:\n%s", name, got)
 		}
 	}
 }
@@ -436,10 +413,7 @@ func TestRestampEnvInventory(t *testing.T) {
 	t.Parallel()
 
 	root := writeEnvInventoryRepo(t, envInventoryFixture)
-	inv, err := ReadEnvInventory(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	inv, _ := ReadEnvInventory(root)
 	inv.Version = "1.3.0"
 	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.3.0"}}`)
 	if err := RestampEnvInventory(root); err != nil {

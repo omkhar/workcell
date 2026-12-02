@@ -32,7 +32,7 @@ const (
 	envClassSet       = "set"
 	envInventoryLimit = 1 << 20
 	envClassRecorded  = "recorded"
-	envRecordedReason = "A family or dynamic read that is recorded, not reviewed use by use. The env guard covers it: it keeps a .env file from setting a name that the wrapper did not set."
+	envRecordedReason = "A family or dynamic use whose variable the scan cannot name, recorded rather than reviewed use by use. The env guard covers its reads of process.env: a .env file cannot add a name that was not set when Gemini started. It does not cover an env object that Gemini builds for a child, such as the env of a hook or an MCP server."
 )
 
 // envRuntimeNames are names that the scan cannot find, and each enters the

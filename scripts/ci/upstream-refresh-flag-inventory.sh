@@ -9,11 +9,8 @@ workcell_entry_root="$(shopt -s nullglob && f="${BASH_SOURCE[0]}" r=scripts/ci/u
 # runtime image as container smoke does and runs check-flag-inventory.sh
 # --reconcile, which denies each new option (internal/metadatautil/
 # flag_reconcile.go). If the Gemini stamp moved, check-env-inventory.sh
-# --reconcile pins each new env name in the provider wrapper, and the control
-# plane manifest takes the new wrapper digest. An env entry that needs a review
-# stays unclassified: the scope guard then holds the PR with
-# needs-human-review, and the env inventory check fails until a person
-# classifies it.
+# --reconcile pins each new env name in the provider wrapper, and the manifest
+# takes the new wrapper digest; an entry that needs a review stays unclassified.
 set -euo pipefail
 
 ROOT_DIR="${workcell_entry_root}"
