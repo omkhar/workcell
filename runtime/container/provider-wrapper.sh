@@ -309,9 +309,9 @@ sanitize_gemini_sandbox_env() {
   # environment unless the variable is already set, at start and again when
   # it reloads its settings, and the agent can write those files.
   # gemini-env-guard.mjs keeps any variable that is not set at start from
-  # being set. Each variable below is set to an empty value, which every
-  # Gemini read treats as unset, and the guard keeps it empty. The exec sets
-  # GEMINI_SANDBOX=false.
+  # being set. Each variable above the marker line below is set to an empty
+  # value, which each of its Gemini reads treats as unset, and the guard keeps
+  # it empty. The exec sets GEMINI_SANDBOX=false.
   unset GEMINI_SANDBOX
   export GEMINI_SANDBOX_IMAGE=""
   export GEMINI_SANDBOX_IMAGE_DEFAULT=""
@@ -469,11 +469,12 @@ sanitize_gemini_sandbox_env() {
   # Gemini sets these two itself, so they start empty and stay writable.
   export GEMINI_CLI_WORKTREE_HANDLED=""
   export NODE_DEBUG=""
+  # Each name under the marker is unset, as an empty one reads as set to a presence test or ??.
   # New Gemini env names: env-inventory reconcile pins each one below.
-  export ConEmuTask=""
-  export GAE_INSTANCE=""
-  export GOOGLE_API_USE_CLIENT_CERTIFICATE=""
-  export GOOGLE_API_USE_MTLS_ENDPOINT=""
+  unset -v ConEmuTask
+  unset -v GAE_INSTANCE
+  unset -v GOOGLE_API_USE_CLIENT_CERTIFICATE
+  unset -v GOOGLE_API_USE_MTLS_ENDPOINT
 }
 
 # Gemini also reads its auth variables from a .env file, and ~/.gemini/.env,

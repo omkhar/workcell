@@ -273,18 +273,12 @@ The fixes are below.
   the adapter manifest does not classify. The provider pin updater restamps
   the fixtures.
 - Container smoke now checks the env inventory of the Gemini CLI bundle. The
-  inventory in `tests/fixtures/env/gemini.txt` lists each environment variable
-  that the bundle reads by a name, and the variables that Node reads itself.
-  Other uses of `process.env` or of an `env` property are dynamic entries. Each
-  entry is pinned, set by Workcell or passed for a stated reason, and
-  repository validation checks the classes. The env guard keeps a `.env` file
-  from setting a variable that the wrapper did not set.
-- The upstream refresh pins each new Gemini env name in the provider wrapper.
-  Each dynamic entry carries a count and a fingerprint of the code around its
-  uses. A Gemini bump keeps the class of an entry while both stay the same. A
-  new or changed one is classed `recorded`. The scope guard of the refresh
-  does not yet admit these changes. So a Gemini bump that changes the inventory
-  waits for a person, with `needs-human-review`.
+  fixture `tests/fixtures/env/gemini.txt` lists each named read and dynamic
+  use. Each entry is pinned, set by Workcell or
+  passed for a stated reason, and repository validation checks the classes.
+- The upstream refresh unsets each new Gemini env name in the provider wrapper,
+  and classes a new or changed dynamic entry `recorded`. The scope guard does
+  not yet admit this, so such a bump waits with `needs-human-review`.
 
 ### Fixed
 

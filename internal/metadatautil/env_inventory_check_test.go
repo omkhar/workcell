@@ -187,7 +187,7 @@ func TestEnvInventoryWriteKeepsClassesByContext(t *testing.T) {
 	}
 }
 
-// The reconcile denies each new name with an empty pin, classes the names
+// The reconcile denies each new name with an unset pin, classes the names
 // that the wrapper already pins or sets and the standard names, and holds
 // the rest for a review.
 func TestReconcileEnvInventory(t *testing.T) {
@@ -217,12 +217,12 @@ func TestReconcileEnvInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{envWrapperMarker + "\n  export GOOGLE_API_CERTIFICATE_CONFIG=\"\"\n", "\n  export NEW_ONE=\"\"\n", "\n  export new_two=\"\"\n  for env_name"} {
+	for _, want := range []string{envWrapperMarker + "\n  unset -v GOOGLE_API_CERTIFICATE_CONFIG\n", "\n  unset -v NEW_ONE\n", "\n  unset -v new_two\n  for env_name"} {
 		if !strings.Contains(string(wrapper), want) {
 			t.Errorf("wrapper lacks %q:\n%s", want, wrapper)
 		}
 	}
-	if strings.Contains(string(wrapper), "UV_THREADPOOL_SIZE") || strings.Contains(string(wrapper), "export _=") {
+	if strings.Contains(string(wrapper), "UV_THREADPOOL_SIZE") || strings.Contains(string(wrapper), "unset -v _") {
 		t.Errorf("the reconcile pinned a standard name:\n%s", wrapper)
 	}
 	if info, err := os.Stat(filepath.Join(root, "runtime", "container", "provider-wrapper.sh")); err != nil || info.Mode().Perm() != 0o644 {

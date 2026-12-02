@@ -79,6 +79,7 @@ var (
 	// sanitize_gemini_sandbox_env, or lists it in a loop that exports
 	// "${env_name}=" for each name.
 	envWrapperLoopRE = regexp.MustCompile(`(?m)^[ \t]*for env_name in \\\n((?:(?:[ \t]+[A-Z_][A-Z0-9_]*)+(?: \\|; do)\n)+)[ \t]*export "\$\{env_name\}="\n[ \t]*done$`)
+	envMarkerPinRE   = regexp.MustCompile(`(?m)^  unset -v ([A-Za-z_][A-Za-z0-9_]*)$`)
 	envWrapperExecRE = regexp.MustCompile(`(?m)^[ \t]*sanitize_gemini_sandbox_env\n(?:[^\n]*\n)*?[ \t]*((?:[A-Z_][A-Z0-9_]*=[^ \n]+ )+)exec `)
 )
 
@@ -358,9 +359,9 @@ func isEnvName(name string) bool {
 }
 
 // GeminiWrapperPins returns the variables that sanitize_gemini_sandbox_env in
-// the provider wrapper always exports with a value, one by one or in its loop.
-// ShellInvocations drops comments, heredocs and the bodies of compound
-// commands, so an export under a condition does not count as a pin.
+// the provider wrapper always exports with a value, one by one or in its loop,
+// or unsets under envWrapperMarker. ShellInvocations drops comments, heredocs
+// and compound bodies, so an export under a condition does not count.
 func GeminiWrapperPins(wrapper string) (map[string]bool, error) {
 	_, body, ok := strings.Cut(wrapper, "\nsanitize_gemini_sandbox_env() {\n")
 	if ok {
@@ -371,6 +372,10 @@ func GeminiWrapperPins(wrapper string) (map[string]bool, error) {
 	}
 	pinned := map[string]bool{}
 	envExportedNames(body, true, pinned)
+	_, block, _ := strings.Cut(body, envWrapperMarker+"\n")
+	for _, m := range envMarkerPinRE.FindAllStringSubmatch(block, -1) {
+		pinned[m[1]] = true
+	}
 	for _, m := range envWrapperLoopRE.FindAllStringSubmatch(body, -1) {
 		list := strings.ReplaceAll(strings.ReplaceAll(m[1], "\\\n", " "), "; do\n", " ")
 		for _, word := range strings.Fields(list) {
@@ -396,7 +401,7 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 // ReconcileEnvInventory writes the fixture for the bundle in dir, as write
 // does, and classifies each new name without a review. A name that the
 // wrapper pins or sets takes that class, and a standard name its class in
-// envSystemNames. Any other name is denied: the reconcile adds export NAME=""
+// envSystemNames. Any other name is denied: the reconcile adds unset -v NAME
 // to sanitize_gemini_sandbox_env and classes it pinned. It records a new or
 // changed family or dynamic entry, which runtime/container/gemini-env-guard.mjs
 // covers, and returns the names that it cannot pin, which need a review.
@@ -453,9 +458,9 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 	return held, writeEnvFixture(root, RenderEnvInventory(inv))
 }
 
-// pinGeminiEnv adds export NAME="" for each of names under envWrapperMarker,
-// which must be a line of sanitize_gemini_sandbox_env, the one in the
-// wrapper.
+// pinGeminiEnv adds unset -v NAME for each of names under envWrapperMarker,
+// which must be a line of sanitize_gemini_sandbox_env, the one in the wrapper.
+// An empty value would read as set to a presence test; the guard keeps it unset.
 func pinGeminiEnv(root string, names []string) error {
 	path := filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
 	info, err := os.Lstat(path)
@@ -478,7 +483,7 @@ func pinGeminiEnv(root string, names []string) error {
 	}
 	var pins strings.Builder
 	for _, name := range slices.Sorted(slices.Values(names)) {
-		fmt.Fprintf(&pins, "  export %s=\"\"\n", name)
+		fmt.Fprintf(&pins, "  unset -v %s\n", name)
 	}
 	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(path)
 	if err != nil {
