@@ -132,12 +132,26 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		// needs-human-review, and the env check fails until a person
 		// classifies it. Any other wrapper or manifest change holds it too.
 		{"env reconcile denies a new name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned", "+name\tLANG\tterminal", "+name\tHOME\tset", "-dynamic\tgone[...]\tnot-env\t1\t0123456789ab", "-reason\tgone\tA reason."}, envGuardNewPin), ""},
-		{"env reconcile records a family and its reason", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\trecorded\tba9876543210", "+dynamic\tp[...]\trecorded\t48\t0123456789ab", "+reason\trecorded\tA family or dynamic read that the upstream refresh took without a review. The env guard keeps a .env file from setting a name that the wrapper did not set."}, envGuardNewPin), ""},
+		{"env reconcile records a family and its reason", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned", "-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\trecorded\tba9876543210", "+dynamic\tp[...]\trecorded\t48\t0123456789ab", "+reason\trecorded\tA family or dynamic read that is recorded, not reviewed use by use. The env guard covers it: it keeps a .env file from setting a name that the wrapper did not set."}, envGuardNewPin), ""},
 		{"env reconcile holds a recorded family without a fingerprint", inScope + scopeGuardEnvDenyPatch([]string{"+family\tOTEL_*\trecorded"}, envGuardNewPin), "line +family\tOTEL_*\trecorded"},
 		{"env reconcile holds a recorded dynamic entry without a count", inScope + scopeGuardEnvDenyPatch([]string{"+dynamic\tp[...]\trecorded\t0123456789ab"}, envGuardNewPin), "line +dynamic\tp[...]\trecorded"},
 		{"env reconcile holds a reworded recorded reason", inScope + scopeGuardEnvDenyPatch([]string{"+reason\trecorded\tA reason."}, envGuardNewPin), "line +reason"},
 		{"env reconcile holds a new dynamic entry", inScope + scopeGuardEnvDenyPatch([]string{"+dynamic\tp[...]\tunclassified\t48\t0123456789ab"}, envGuardNewPin), "line +dynamic\tp[...]"},
-		{"env reconcile holds a changed family", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\tpinned\tba9876543210"}, envGuardNewPin), "line +family\tOTEL_*"},
+		{"env reconcile keeps a pinned family at a new fingerprint", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\tpinned\t0123456789ab", "+family\tOTEL_*\tpinned\tba9876543210", "-dynamic\tp[...]\tnot-env\t1\t0123456789ab", "+dynamic\tp[...]\trecorded\t2\tba9876543210", "+name\tNEW_NAME\tpinned"}, envGuardNewPin), ""},
+		{"env reconcile holds a family that was not pinned", inScope + scopeGuardEnvDenyPatch([]string{"-family\tOTEL_*\trecorded\t0123456789ab", "+family\tOTEL_*\tpinned\tba9876543210"}, envGuardNewPin), "family OTEL_* becomes pinned"},
+		{"env reconcile holds a new pinned family", inScope + scopeGuardEnvDenyPatch([]string{"+family\tOTEL_*\tpinned\tba9876543210"}, envGuardNewPin), "family OTEL_* becomes pinned"},
+		// A pin may blank only a new name that the fixture adds as pinned,
+		// so a tamper after the reconcile cannot blank HOME, LANG or any
+		// name that the wrapper sets, and a wrapper change needs a bump.
+		{"pin of HOME", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, `+  export HOME=""`), "the pin of HOME needs"},
+		{"pin of HOME reclassed from set", inScope + scopeGuardEnvDenyPatch([]string{"-name\tHOME\tset", "+name\tHOME\tpinned"}, `+  export HOME=""`), "name HOME becomes pinned"},
+		{"pin of a standard name with a new pinned entry", inScope + scopeGuardEnvDenyPatch([]string{"+name\tTMPDIR\tpinned"}, `+  export TMPDIR=""`), "the pin of TMPDIR needs"},
+		{"pin with no fixture entry", inScope + scopeGuardEnvDenyPatch(nil, envGuardNewPin), "the pin of NEW_NAME needs"},
+		{"pin with a set fixture entry", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tset"}, envGuardNewPin), "the pin of NEW_NAME needs"},
+		{"pin of LANG reclassed from terminal", inScope + scopeGuardEnvDenyPatch([]string{"-name\tLANG\tterminal", "+name\tLANG\tpinned"}, `+  export LANG=""`), "the pin of LANG needs"},
+		{"name reclassed to pinned", inScope + scopeGuardEnvDenyPatch([]string{"-name\tDEV\tdebug", "+name\tDEV\tpinned"}, envGuardNewPin), "name DEV becomes pinned"},
+		{"wrapper pin without a bump", scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, envGuardNewPin, " }") + scopeGuardHunkPatch(envGuardManifestPath, envGuardWrapperDigestContext, envGuardOldDigest, envGuardNewDigest), "with a restamp of tests/fixtures/env/gemini.txt"},
+		{"wrapper pin without its digest", inScope + scopeGuardHunkPatch("tests/fixtures/env/gemini.txt", "-# gemini-version: 0.71.1", "+# gemini-version: 0.72.0", "+name\tNEW_NAME\tpinned") + scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, envGuardNewPin, " }"), "change only together"},
 		{"env fixture new reason", inScope + scopeGuardEnvDenyPatch([]string{"+reason\tnew\tA reason."}, envGuardNewPin), "line +reason"},
 		{"env fixture standard name in another class", inScope + scopeGuardEnvDenyPatch([]string{"+name\tLANG\tdebug"}, envGuardNewPin), "line +name\tLANG\tdebug"},
 		{"env fixture pinned name that is no shell name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tA-B\tpinned"}, envGuardNewPin), "line +name\tA-B"},

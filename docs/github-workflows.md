@@ -379,6 +379,13 @@ The provider scope guard allows only these changes:
 
 A lockfile change to any other package, for example a new transitive dependency, fails the guard.
 
+The guard in `internal/metadatautil/upstream_refresh_scope_guard.go` reads the env changes of the whole patch together.
+Each new pin needs a new `name NAME pinned` entry, and a standard name such as `HOME` or `LANG` fails.
+The wrapper and its digest change only together, with a restamp of the fixture.
+A name keeps its class, and a family stays pinned at a new fingerprint only if it was pinned.
+`env-inventory check` in `internal/metadatautil/env_inventory_check.go` then fails on a pin of a name that the wrapper sets.
+Container smoke in `scripts/container-smoke.sh` fails on an entry that the bundle does not read.
+
 `publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).
 If the guard passes, it leaves the PR for `bot-merge.yml`, which runs the guard again.
 Every provider waits for `cooloff_hours = 48` in [`policy/provider-bumps.toml`](../policy/provider-bumps.toml) before a bump is eligible.

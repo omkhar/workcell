@@ -48,7 +48,9 @@ var envRuntimeNames = []string{
 // an empty value would break Gemini or its children, or, for "_", because bash
 // sets it for each command it runs, so a pin has no effect. Each takes the class
 // given here when the wrapper sets it or the fixture defines the reason, and
-// otherwise waits for a review.
+// otherwise waits for a review. The fixture defines no reason "shell": a pin
+// of a bash or loader name would change the rest of the wrapper, so each
+// waits for a review.
 var envSystemNames = map[string]string{
 	"COLORTERM": "terminal", "COLUMNS": "terminal", "DISPLAY": "terminal", "LANG": "terminal", "LANGUAGE": "terminal",
 	"LC_ALL": "terminal", "LC_CTYPE": "terminal", "LC_MESSAGES": "terminal", "LC_NUMERIC": "terminal", "LC_TIME": "terminal",
@@ -58,6 +60,8 @@ var envSystemNames = map[string]string{
 	"XDG_RUNTIME_DIR": "agent-reach", "XDG_STATE_HOME": "agent-reach",
 	"GOOGLE_SDK_NODE_LOGGING": "debug", "NODE_DEBUG": "debug", "NODE_EXTRA_CA_CERTS": "node-start", "NODE_PATH": "node-start",
 	"UV_THREADPOOL_SIZE": "runtime", "_": "runtime", "HOME": envClassSet, "PATH": envClassSet, "TMPDIR": envClassSet,
+	"BASHOPTS": "shell", "BASH_ENV": "shell", "CDPATH": "shell", "ENV": "shell", "GLOBIGNORE": "shell", "IFS": "shell",
+	"LD_AUDIT": "shell", "LD_LIBRARY_PATH": "shell", "PS4": "shell", "SHELLOPTS": "shell",
 }
 
 // envWrapperMarker is the line of sanitize_gemini_sandbox_env under which the
@@ -335,16 +339,19 @@ func GeminiWrapperEnv(root string) (pinned, set map[string]bool, err error) {
 		set[name] = true
 	}
 	// The wrapper also exports PATH and its own variables at the top level,
-	// and pin_runtime_env exports HOME and TMPDIR, before any provider runs.
+	// pin_runtime_env exports HOME and TMPDIR, and sanitize_provider_env
+	// exports LD_PRELOAD, before any provider runs.
 	envExportedNames(text, false, set)
-	_, runtimeBody, ok := strings.Cut(text, "\npin_runtime_env() {\n")
-	if ok {
-		runtimeBody, _, ok = strings.Cut(runtimeBody, "\n}\n")
+	for _, fn := range []string{"pin_runtime_env", "sanitize_provider_env"} {
+		_, body, ok := strings.Cut(text, "\n"+fn+"() {\n")
+		if ok {
+			body, _, ok = strings.Cut(body, "\n}\n")
+		}
+		if !ok || !strings.Contains(text, "\n"+fn+"\n") {
+			return nil, nil, fmt.Errorf("%s: no %s function and call", path, fn)
+		}
+		envExportedNames(body, false, set)
 	}
-	if !ok || !strings.Contains(text, "\npin_runtime_env\n") {
-		return nil, nil, fmt.Errorf("%s: no pin_runtime_env function and call", path)
-	}
-	envExportedNames(runtimeBody, false, set)
 	return pinned, set, nil
 }
 
@@ -408,7 +415,8 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 func ReconcileEnvInventory(root, dir string) ([]string, error) {
 	// Without the classes of the current fixture, the reconcile would pin or
 	// record every entry, so a missing or broken fixture stops it.
-	if _, err := ReadEnvInventory(root); err != nil {
+	current, err := ReadEnvInventory(root)
+	if err != nil {
 		return nil, err
 	}
 	inv, _, err := renderEnvInventory(root, dir)
@@ -444,6 +452,21 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 			held = append(held, entry.Kind+" "+entry.Key)
 		}
 		inv.Entries[i].Class = cmp.Or(class, envClassUnclassified)
+	}
+	// A family that was pinned stays pinned at a new fingerprint while the
+	// wrapper still pins it as the check requires.
+	var kept []int
+	for i, entry := range inv.Entries {
+		if entry.Kind == "family" && entry.Class == envClassRecorded && slices.ContainsFunc(current.Entries, func(old EnvInventoryEntry) bool {
+			return old.Kind == "family" && old.Key == entry.Key && old.Class == envClassPinned
+		}) {
+			inv.Entries[i].Class, kept = envClassPinned, append(kept, i)
+		}
+	}
+	for _, i := range kept {
+		if len(checkPinnedEnvFamily("", inv.Entries[i].Key, inv, pinned)) > 0 {
+			inv.Entries[i].Class = envClassRecorded
+		}
 	}
 	if len(held) == 0 {
 		for id := range inv.Reasons {
@@ -531,6 +554,12 @@ func CheckEnvInventory(root string) error {
 	pinned, set, err := GeminiWrapperEnv(root)
 	if err != nil {
 		return err
+	}
+	// An empty pin would blank a value that the wrapper sets before it.
+	for name := range pinned {
+		if set[name] {
+			problems = append(problems, fmt.Sprintf("%s: sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh pins %s, which the wrapper sets", path, name))
+		}
 	}
 	used := map[string]bool{}
 	for _, entry := range inv.Entries {

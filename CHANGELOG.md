@@ -277,8 +277,13 @@ The fixes are below.
   use. Each entry is pinned, set by Workcell or
   passed for a stated reason, and repository validation checks the classes.
 - The upstream refresh unsets each new Gemini env name in the provider wrapper,
-  and classes a new or changed dynamic entry `recorded`. A name that the
-  refresh cannot pin waits for a person, with `needs-human-review`.
+  and classes a new or changed dynamic entry `recorded`. A pinned family stays
+  pinned while the wrapper still pins it. A name that the refresh cannot pin
+  waits for a person, with `needs-human-review`.
+- The scope guard admits a new pin only with a new pinned name in the fixture
+  and a Gemini restamp. The env check in
+  `internal/metadatautil/env_inventory_check.go` fails on a pin of a name that
+  the wrapper sets, such as `HOME` or `LD_PRELOAD`.
 
 ### Fixed
 

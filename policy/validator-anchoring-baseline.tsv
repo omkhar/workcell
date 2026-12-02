@@ -108,11 +108,12 @@ internal/metadatautil	parseBundleEnv	08bd237b,0a09c849,102a5766,14cbde84,14e7eb6
 internal/metadatautil	TestParseBundleEnvAliases	d32018da	test filter: leaves out the entries of process.env itself, which other cases cover, to show those the syntax tree adds
 internal/metadatautil	envAST.helperCall	2a9eb810,5172a0df,b72b00aa,bf404752,e0d9282a	reads a callee name the syntax tree gives (a helper named for env) and the text of a call argument, which parseEnvKey reads as a bracket key
 internal/metadatautil	envASTScan	487009ec	strips the digits a minifier adds to a variable name the syntax tree gives, so an entry reads the same across bundles
-internal/metadatautil	GeminiWrapperEnv	45c87e29,a9a8781c,b12e986c,bcfca7bc,fdbb149a	unreviewed debt: the Gemini exec sits in a case branch that ShellInvocations drops, so its assignments and the pin_runtime_env call are matched as text; the pins read GeminiWrapperPins
+internal/metadatautil	GeminiWrapperEnv	1b88d16b,48b9dee7,605b23ac,a9a8781c,b12e986c	unreviewed debt: the Gemini exec sits in a case branch that ShellInvocations drops, so its assignments and the pin_runtime_env and sanitize_provider_env calls are matched as text; the pins read GeminiWrapperPins
 internal/metadatautil	GeminiWrapperPins	30242f21,4ebf027b,97dcab27,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text, as are the unset -v lines under the reconcile marker; the single exports read ShellInvocations
 internal/metadatautil	ParseEnvInventory	089fe9c5,25b89065,66d48dcc,ccc391d7	the patterns check a field of the tab-separated fixture that the parser split, not free text
 internal/metadatautil	TestEnvInventoryWriteKeepsClasses	658ef26c,bbf60aaa,f6026108	a test assertion on the refusal text or rendered output that the test itself produces
-internal/metadatautil	TestReconcileEnvInventory	1ade0565,5a32c2f7,6eb63ba1	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	TestReconcileEnvInventory	0a77f476,119fa2c0,54e71c59,5a32c2f7,7b2a614e,ad5095c6,cedd0a88	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	TestReconcileEnvInventoryKeepsPinnedFamilies	ba44e7a3,ecbbcc22	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	checkPinnedEnvFamily	129feb29,52c7fa12,a9172efd	the patterns compare decoded fixture keys and pinned names, not file content
 internal/metadatautil	envExportedNames	2dfef71a	the cut splits an export argument that ShellInvocations decoded, not file content
 internal/metadatautil	envFamilyStar	0f4fd849,45e5b267,c510c0a0,f670c9b1,f819eaeb	the patterns compare a decoded fixture key with a pinned name, not file content
@@ -408,6 +409,7 @@ internal/metadatautil	rustupChecksumRequest	82097558	unreviewed debt: review the
 internal/metadatautil	sanitizedScriptEnvironment	1a8ceb50,2fada460	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scanDebianPackageStanzas	2f2776d5,6c69f878,f89ede85	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scanDocLanguage	07905f3a,103fdf3f,1ce242b0,33dee461,92ab844e,9c21c578,b4dbdf15,e0bbc22e,f65b939e	unreviewed debt: review the subject, then port or justify
+internal/metadatautil	scopeGuardEnvChange.add	4fa055f0,dfb92eac	the prefix reads the unified-diff line marker of a patch
 internal/metadatautil	scopeGuardFlagStampOf	b2828d84,d41f08d7	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scopeGuardLockProblem	a2aec4e9,bb6c3c04,becf82f2,c1db2e6b	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scopeGuardLockResolvedRE	4db60d5f	unreviewed debt: review the subject, then port or justify

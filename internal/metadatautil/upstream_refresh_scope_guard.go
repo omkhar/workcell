@@ -108,6 +108,7 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 	var lockBlocks []scopeGuardLockBlock
 	var changedBefore, flagFixture bool
 	var prevLine string
+	env := scopeGuardEnvChange{removed: map[string]string{}}
 	closeSection := func() {
 		switch {
 		case file == "":
@@ -184,6 +185,9 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 					file == scopeGuardWrapperPath && !(scopeGuardEnvPinRE.MatchString(line) && (before == " "+envWrapperMarker || scopeGuardEnvPinRE.MatchString(before))) ||
 					file == scopeGuardManifestPath && !(scopeGuardManifestDigestRE.MatchString(line) && (before == scopeGuardManifestWrapperContext || line[0] == '+' && strings.HasPrefix(before, "-")))) {
 				fail("%s: line %s", file, line)
+			}
+			if changed {
+				env.add(file, line, stamp)
 			}
 			if file == scopeGuardManifestPath && changed {
 				line = string(line[0]) + "wrapper digest"
@@ -292,6 +296,9 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 	}
 	if len(problems) < scopeGuardMaxProblems {
 		closeSection()
+		for _, problem := range env.problems() {
+			fail("%s", problem)
+		}
 	}
 	if !seen {
 		fail("empty patch")
@@ -300,6 +307,67 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 		return errors.New(strings.Join(problems, "\n"))
 	}
 	return nil
+}
+
+// scopeGuardEnvChange is what a patch changes in the env fixture, the
+// provider wrapper and its manifest digest. The guard checks the three
+// together once it has read the whole patch, as git orders runtime/ before
+// tests/.
+type scopeGuardEnvChange struct {
+	restamped, wrapper, manifest bool
+	pins                         []string
+	added                        [][]string        // kind, key, class and the rest of an added entry
+	removed                      map[string]string // the class of a removed entry, by kind and key
+}
+
+func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
+	switch {
+	case file == scopeGuardWrapperPath:
+		c.wrapper = true
+		if name, ok := strings.CutPrefix(line, "+  export "); ok && scopeGuardEnvPinRE.MatchString(line) {
+			c.pins = append(c.pins, strings.TrimSuffix(name, `=""`))
+		}
+	case file == scopeGuardManifestPath:
+		c.manifest = true
+	case file == scopeGuardEnvFixture && stamp:
+		c.restamped = true // the section check wants one added stamp line
+	case file == scopeGuardEnvFixture:
+		if fields := strings.Split(line[1:], "\t"); len(fields) >= 3 && fields[0] != "reason" && line[0] == '+' {
+			c.added = append(c.added, fields)
+		} else if len(fields) >= 3 && fields[0] != "reason" {
+			c.removed[fields[0]+"\t"+fields[1]] = fields[2]
+		}
+	}
+}
+
+// problems returns what an honest reconcile cannot write. A new pin must be
+// a new name that the fixture adds as pinned, and not a standard name that an
+// empty value breaks. A name keeps its class, and a family stays pinned at a
+// new fingerprint only if it was pinned; any other changed family or dynamic
+// entry is recorded. The wrapper and its digest change together, and only
+// with a restamp of the fixture. env-inventory check then fails on a pin of a
+// name that the wrapper sets, and container smoke on a name that the bundle
+// does not read.
+func (c *scopeGuardEnvChange) problems() []string {
+	var problems []string
+	if (c.wrapper || c.manifest) && !c.restamped || c.wrapper != c.manifest {
+		problems = append(problems, fmt.Sprintf("%s and its manifest digest change only together, with a restamp of %s", scopeGuardWrapperPath, scopeGuardEnvFixture))
+	}
+	for _, fields := range c.added {
+		old, removed := c.removed[fields[0]+"\t"+fields[1]]
+		if fields[0] == "name" && removed && old != fields[2] || fields[0] == "family" && fields[2] == envClassPinned && old != envClassPinned {
+			problems = append(problems, fmt.Sprintf("%s: %s %s becomes %s; the reconcile keeps the class of an entry", scopeGuardEnvFixture, fields[0], fields[1], fields[2]))
+		}
+	}
+	for _, name := range c.pins {
+		_, removed := c.removed["name\t"+name]
+		if envSystemNames[name] != "" || removed || !slices.ContainsFunc(c.added, func(fields []string) bool {
+			return slices.Equal(fields, []string{"name", name, envClassPinned})
+		}) {
+			problems = append(problems, fmt.Sprintf("%s: the pin of %s needs a new name %s that %s adds as pinned", scopeGuardWrapperPath, name, name, scopeGuardEnvFixture))
+		}
+	}
+	return problems
 }
 
 // scopeGuardEnvEntryLine reports whether a changed line of the env fixture
@@ -313,7 +381,7 @@ func scopeGuardEnvEntryLine(line string) bool {
 		return len(fields) >= 3 && slices.Contains([]string{"name", "family", "dynamic", "reason"}, fields[0])
 	}
 	if recorded := fields[0] == "family" && len(fields) == 4 || fields[0] == "dynamic" && len(fields) == 5; recorded || fields[0] == "reason" {
-		return recorded && fields[2] == envClassRecorded || line == "+reason\t"+envClassRecorded+"\t"+envRecordedReason
+		return recorded && (fields[2] == envClassRecorded || fields[0] == "family" && fields[2] == envClassPinned) || line == "+reason\t"+envClassRecorded+"\t"+envRecordedReason
 	}
 	return len(fields) == 3 && fields[0] == "name" && isEnvName(fields[1]) &&
 		(fields[2] == envClassPinned || fields[2] == envClassSet || fields[2] != "" && fields[2] == envSystemNames[fields[1]])
