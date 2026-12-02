@@ -8753,7 +8753,9 @@ WORKSPACE_CONTROL_PLANE_NESTED_FILES=(.goosehints)
 
 # workspace_control_plane_nested_file_paths prints, NUL-separated, the
 # workspace-relative path of each WORKSPACE_CONTROL_PLANE_NESTED_FILES name in
-# the working tree or the Git index, at any depth.
+# the working tree or the Git index, at any depth. Git prints a stored index
+# path as it is, so an index path that is absolute or has a .. component
+# fails the read: a mask path built from it would leave the staging root.
 workspace_control_plane_nested_file_paths() {
   local workspace="$1"
   local name="" path=""
@@ -8768,6 +8770,12 @@ workspace_control_plane_nested_file_paths() {
     workspace_is_git_worktree "${workspace}" || continue
     run_workspace_safe_git_command_in_dir "${workspace}" ls-files -z --cached |
       while IFS= read -r -d '' path; do
+        case "${path}" in
+          '' | /* | */../* | ../* | */..)
+            echo "Workcell blocked control-plane shadow materialization: unsafe path in git index rejected: ${path}" >&2
+            exit 1
+            ;;
+        esac
         if [[ "${path}" == "${name}" ]] || [[ "${path}" == */"${name}" ]]; then
           printf '%s\0' "${path}"
         fi
@@ -8825,13 +8833,20 @@ workspace_control_plane_slash_dir_paths() {
 
 # git_index_control_plane_dir_roots prints, NUL-separated, each control-plane
 # directory that holds a path in the Git index, at any depth. A failed index
-# read returns non-zero.
+# read returns non-zero, and so does an index path that is absolute or has a
+# .. component: the callers build host paths from each root.
 git_index_control_plane_dir_roots() {
   local workspace="$1"
   local path="" dir=""
 
   workspace_is_git_worktree "${workspace}" || return 0
   run_workspace_safe_git_command_in_dir "${workspace}" ls-files -z --cached | while IFS= read -r -d '' path; do
+    case "${path}" in
+      '' | /* | */../* | ../* | */..)
+        echo "Workcell blocked control-plane shadow materialization: unsafe path in git index rejected: ${path}" >&2
+        exit 1
+        ;;
+    esac
     for dir in "${WORKSPACE_CONTROL_PLANE_DIRS[@]}"; do
       if [[ "${path}" == "${dir}"/* ]]; then
         printf '%s\0' "${dir}"

@@ -6499,6 +6499,40 @@ if [[ -e "${CONFLICT_SHADOW_ROOT}/dirs/.claude/settings.json" ]]; then
 fi
 remove_tree_safely "${CONFLICT_SHADOW_ROOT}"
 
+# Git prints a stored index path as it is, and refuses to add one that is
+# absolute or has a .. component, so only a hand-made index holds one. A mask
+# path with .. components names a host path outside the workspace. The launch
+# must stop before it stages a mask for a control directory or a nested
+# control file, and the host path must keep its content.
+INDEX_PATH_ROOT="$(cd "${BARRIER_VERIFY_ROOT}" && pwd -P)/index-path-root"
+mkdir -p "${INDEX_PATH_ROOT}/outside/.claude"
+printf 'operator data\n' >"${INDEX_PATH_ROOT}/outside/.claude/keep.txt"
+printf 'operator hints\n' >"${INDEX_PATH_ROOT}/outside/.goosehints"
+for index_path_case in .claude/x .goosehints; do
+  INDEX_PATH_WORKSPACE="${INDEX_PATH_ROOT}/workspace-${index_path_case##*/}"
+  git init -q -b master "${INDEX_PATH_WORKSPACE}"
+  INDEX_PATH_STORED="../../../../../../../../../../../../../../../..${INDEX_PATH_ROOT}/outside/${index_path_case}"
+  # A version 2 index with one entry: the header, an entry with mode 100644
+  # and no object, the two bytes of the path length, the path, and the padding
+  # with an empty trailer.
+  printf -v INDEX_PATH_LENGTH '\\0%03o\\0%03o' $((${#INDEX_PATH_STORED} / 256)) $((${#INDEX_PATH_STORED} % 256))
+  {
+    printf 'DIRC\0\0\0\2\0\0\0\1'
+    head -c 24 /dev/zero
+    printf '\0\0\201\244'
+    head -c 32 /dev/zero
+    printf '%b%s' "${INDEX_PATH_LENGTH}" "${INDEX_PATH_STORED}"
+    head -c $((8 - (62 + ${#INDEX_PATH_STORED}) % 8 + 20)) /dev/zero
+  } >"${INDEX_PATH_WORKSPACE}/.git/index"
+  if run_workcell_verify --agent codex --no-default-injection-policy --mode strict --workspace "${INDEX_PATH_WORKSPACE}" --dry-run >/tmp/workcell-index-path.out 2>&1; then
+    echo "Expected a Git index path that leaves the workspace to stop the launch: ${index_path_case}" >&2
+    exit 1
+  fi
+  grep -q 'unsafe path in git index rejected' /tmp/workcell-index-path.out
+  grep -q '^operator data$' "${INDEX_PATH_ROOT}/outside/.claude/keep.txt"
+  grep -q '^operator hints$' "${INDEX_PATH_ROOT}/outside/.goosehints"
+done
+
 mkdir -p "${MASK_VERIFY_WORKSPACE}/symlinked"
 ln -s "${REAL_HOME}/.ssh/config" "${MASK_VERIFY_WORKSPACE}/symlinked/GEMINI.md"
 if run_workcell_verify --agent gemini --mode strict --workspace "${MASK_VERIFY_WORKSPACE}" --dry-run >/tmp/workcell-symlinked-doc.out 2>&1; then
