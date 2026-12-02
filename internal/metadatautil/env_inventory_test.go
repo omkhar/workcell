@@ -117,8 +117,8 @@ func TestParseBundleEnv(t *testing.T) {
 		{"const KEY = \"K_NAME\"; KEY /*" + strings.Repeat("c", 1100) + "*/ = q; process.env[KEY];", "dynamic KEY"},
 		{"const KEY = \"K_NAME\"; KEY //" + strings.Repeat("c", 1100) + "\n = q; process.env[KEY];", "dynamic KEY"},
 		{"const KEY = \"K_NAME\"; [KEY] /*" + strings.Repeat("c", 1100) + "*/ = arr; process.env[KEY];", "dynamic KEY"},
-		{"const KEY = \"K_NAME\"; for (const KEY /*" + strings.Repeat("c", 1100) + "*/ of xs); process.env[KEY];", "dynamic KEY"},
-		{"const KEY = \"K_NAME\"; f = KEY /*" + strings.Repeat("c", 1100) + "*/ => 1; process.env[KEY];", "dynamic KEY"},
+		{"const KEY = \"K_NAME\"; for (const KEY /*" + strings.Repeat("c", 1100) + "*/ of xs); process.env[KEY];", "name K_NAME"}, // scopes tell the two apart
+		{"const KEY = \"K_NAME\"; f = KEY /*" + strings.Repeat("c", 1100) + "*/ => 1; process.env[KEY];", "name K_NAME"},          // scopes tell the two apart
 		{"const KEY = \"K_NAME\"; KEY /*" + strings.Repeat("c", 1100) + "*/ ++; process.env[KEY];", "dynamic KEY"},
 		{"const KEY = \"K_NAME\"; function f(KEY /*" + strings.Repeat("c", 1100) + "*/) { return process.env[KEY]; } process.env[KEY];", "dynamic KEY"},
 		{"const T = { k: \"A_NAME\" }; T.k /*" + strings.Repeat("c", 1100) + "*/ = q; process.env[T.k];", "dynamic T.k"},
@@ -621,10 +621,11 @@ func TestParseBundleEnv(t *testing.T) {
 	}
 }
 
-// TestParseBundleEnvAliases reads process.env through an alias of any name
-// however far from it, up to the end of its block or its next declaration,
-// and through a helper, a function whose parameter is the key of such a read,
-// at each call of it. A dynamic entry shows its count.
+// TestParseBundleEnvAliases reads process.env through a variable that any
+// binding or assignment gives it, at each use that scopes resolve to it, and
+// through a helper, whose parameter is the key of a read or a presence check,
+// at each call by its variable or name. A use with no place, a hidden key or a
+// file that does not parse is dynamic, shown with its count.
 func TestParseBundleEnvAliases(t *testing.T) {
 	t.Parallel()
 
@@ -640,24 +641,40 @@ func TestParseBundleEnvAliases(t *testing.T) {
 		{"function g(opts = process.env) {\n" + far + "return opts.DEFAULT_PARAM; }", []string{"name DEFAULT_PARAM"}},
 		{"{ const vars = process.env; }\n" + far + "x = vars.AFTER_BLOCK;", nil},
 		{"vars = process.env;" + envFileSeparator + "x = vars.OTHER_FILE;", nil},
+		{envFileSeparator + "vars = process.env;" + envFileSeparator + "x = vars.AFTER_EMPTY_FILE;", nil},
 		{"this.opts = process.env; o = config.env;\n" + far + "x = opts.NOT_ALIAS + o.NOT_ALIAS;", []string{"dynamic config.env 1"}},
-		{"var vars = process.env; vars.BEFORE_REBIND;\n" + far + "var vars = {}; vars.AFTER_REBIND;", []string{"name BEFORE_REBIND"}},
+		{"var vars = process.env; vars.BEFORE_REBIND;\n" + far + "var vars = {}; vars.AFTER_REBIND;", []string{"name AFTER_REBIND", "name BEFORE_REBIND"}},
 		{"let e = process.env; if (c) e = other; x = { e: 1 };\n" + far + "e.AFTER_ASSIGN;", []string{"name AFTER_ASSIGN"}},
 		{"{ const v = process.env; x = \"v.IN_STRING\"; // v.IN_COMMENT\n w /* } v.IN_BLOCK */; y = /[/}]v.IN_REGEX/; z = `v.IN_TEXT ${v.IN_PLACEHOLDER}`;\n" + far + "v.LAST }", []string{"name IN_PLACEHOLDER", "name LAST"}},
-		{"function get(key) { return process.env[key]; }\n" + far + "get(\"HELPER_FAR\"); get(other); const K = \"HELPER_CONST\"; get(K); get(`TPL_${x}_END`); get(/x/);", []string{"name HELPER_CONST", "name HELPER_FAR", "family TPL_*_END", "dynamic get(...) 1", "dynamic key 1", "dynamic other 1"}},
+		{"function s(e,t){const l=process.env,n=e.map((e=>{const l=String(e).trim();return l.length>0?l:t.f}));return{n,level:l.SHADOWED}}", []string{"name SHADOWED"}},
+		{"function f() { const vars = process.env; const g = () => { let vars = { a: 1 }; return vars.a; };\n" + far + "return [g(), vars.AFTER_SHADOW]; }", []string{"name AFTER_SHADOW"}},
+		{"function f(e){let t=e.v;t||(t=process.env);" + far + "return t.IN_PARENS}", []string{"name IN_PARENS", "dynamic ; t | 1"}},
+		{"function g(o){let s=o.v; if (!s) { s = process.env }\n" + far + "return s.IN_BLOCK}", []string{"name IN_BLOCK", "dynamic ! s ) 1"}},
+		{"function h(){ { var w = process.env }\n" + far + "return w.IN_VAR_BLOCK } const k = () => (q = process.env); x = q.IN_ARROW;", []string{"name IN_ARROW", "name IN_VAR_BLOCK"}},
+		{"const c = x ? process.env : {}, m = (0, process.env), a1 = y || process.env, a2 = a1; function hh() { return hv.HOISTED }\n" + far + "c.TERNARY; m.COMMA; a2.CHAIN; var hv = process.env;", []string{"name CHAIN", "name COMMA", "name HOISTED", "name TERNARY"}},
+		{"const t = \"LOWER_BOUND\", K = `TEMPLATE_BOUND`; e = process.env;\n" + far + "process.env[t]; e[K]; for (const t of q) process.env[t];", []string{"name LOWER_BOUND", "name TEMPLATE_BOUND", "dynamic t 1"}},
+		{"var of = process.env; for (const x of of) {}", []string{"dynamic unsure place of 1"}},
+		{"function get(key) { return process.env[key]; }\n" + far + "get(\"HELPER_FAR\"); get(other); const K = \"HELPER_CONST\"; get(K); get(`TPL_${x}_END`); get(/x/); get(\"A\\\\B\"); get(String.raw`TAGGED`); get(\"with-dash\"); function a() { const L = `SCOPED_TPL`; get(L); }", []string{"name HELPER_CONST", "name HELPER_FAR", "name SCOPED_TPL", "name with-dash", "family TPL_*_END", "dynamic \"A\\\\B\" 1", "dynamic String.raw`TAGGED` 1", "dynamic get(...) 1", "dynamic key 1", "dynamic other 1"}},
 		{"const vars = process.env; const read = (name) => vars?.[name], id = (name) => name, other = function () { return process.env[name]; };\n" + far + "read(\"ARROW_NAME\"); id(\"NOT_A_KEY\"); other(\"NOT_A_KEY\");", []string{"name ARROW_NAME", "dynamic name 2"}},
 		{"const fetchIt = async (k) => process.env[k];\n" + far + "fetchIt(\"ASYNC_NAME\"); p.catch(\"NOT_A_KEY\"); try {} catch (k) { process.env[k]; }", []string{"name ASYNC_NAME", "dynamic k 2"}},
-		{"class C { lookup(k) { return process.env[k]; } }\n" + far + "c.lookup(\"METHOD_NAME\"); (0, m.lookup)(\"IMPORTED_NAME\"); (0,m.n.lookup)(v); f(lookup)(\"NOT_A_KEY\");", []string{"name IMPORTED_NAME", "name METHOD_NAME", "dynamic k 1", "dynamic v 1"}},
+		{"class C { lookup(k) { return process.env[k]; } }\n" + far + "c.lookup(\"METHOD_NAME\"); (0, m.lookup)(\"IMPORTED_NAME\"); (0,m.n.lookup)(v.w); c.lookup(o.k); f(lookup)(\"NOT_A_KEY\"); xs.map(function (k) { return process.env[k]; }); g()(\"NOT_A_KEY\");", []string{"name IMPORTED_NAME", "name METHOD_NAME", "dynamic k 2", "dynamic o.k 1", "dynamic v.w 1"}},
 		{"o = { fetch: function (a = 1, k = 2) { return process.env[k]; } };\n" + far + "o.fetch(1, \"KEY_NAME\"); o.fetch(\"NOT_A_KEY\"); o.fetch(\"a,b\", \"KEY_TWO\"); o.fetch(`a,b`, \"KEY_THREE\"); o.fetch(f(a, b), \"KEY_FOUR\");", []string{"name KEY_FOUR", "name KEY_NAME", "name KEY_THREE", "name KEY_TWO", "dynamic k 1"}},
-		{"function outer(k) { function inner(k) { return process.env[k]; } }\n" + far + "inner(\"INNER_NAME\"); outer(\"NOT_A_KEY\");", []string{"name INNER_NAME", "dynamic k 1"}},
-		{"function wrap(k) { return f(k, process.env[k2]); } function pick({ a, b }, k) { return process.env[k]; }\n" + far + "wrap(\"NOT_A_KEY\"); pick(o, \"NOT_A_KEY\", \"NOT_A_KEY\");", []string{"dynamic k 2"}},
-		{"function getEnv(k) { return process.env[k]; }\n" + far + "getEnv(`${k}`); getEnv(\"ENV_NAMED\");", []string{"name ENV_NAMED", "dynamic getEnv(`${k}`) 1", "dynamic k 1"}},
+		{"function outer(k) { function inner(k) { return process.env[k]; }\n" + far + "return inner(\"INNER_NAME\"); } inner(\"NOT_A_KEY\"); outer(\"NOT_A_KEY\");", []string{"name INNER_NAME", "dynamic k 1"}},
+		{"function wrap(k) { return f(k, process.env[k2]); } function pick({ a, b }, k) { return process.env[k]; }\n" + far + "wrap(\"NOT_A_KEY\"); pick(o, \"PICKED\", \"NOT_A_KEY\");", []string{"name PICKED", "dynamic k 2"}},
+		{"function getEnv(k) { return process.env[k]; }\n" + far + "getEnv(`${k}`); getEnv(\"ENV_NAMED\"); getEnv(`ENV_TEMPLATE`); x.getEnvVar(`OTHER_FILE_TEMPLATE`); getEnv?.(`OPT_${a}_END`);", []string{"name ENV_NAMED", "name ENV_TEMPLATE", "name OTHER_FILE_TEMPLATE", "family OPT_*_END", "dynamic getEnv(`${k}`) 1", "dynamic k 1"}},
+		{"var read = function impl(k) { return process.env[k]; };\n" + far + "read(\"NAMED_EXPR\"); impl(\"NOT_IN_SCOPE\");", []string{"name NAMED_EXPR", "dynamic k 1"}},
+		{"function readSetting(name, fallback = \"\") { return process.env[name] ?? fallback; } const r = (k, o = {}) => process.env[k];\n" + far + "readSetting(\"WITH_DEFAULT\", \"off\"); r(\"ARROW_DEFAULT\");", []string{"name ARROW_DEFAULT", "name WITH_DEFAULT", "dynamic k 1", "dynamic name 1"}},
+		{"function a(n) { return n in process.env } function b(n) { return Object.hasOwn(process.env, n) } function c(n) { return Reflect.get(process.env, n) } function d(n) { const v = process.env; return v[n] } function e(n) { return (process.env)?.[ n ] } function f(n) { return globalThis.process.env[n] } function g(n) { return Object.prototype.hasOwnProperty.call(process.env, n) } function h(n) { return process.env.hasOwnProperty(n) }\n" + far + "a(\"IN\"); b(\"HAS_OWN\"); c(\"REFLECT\"); d(\"ALIASED\"); e(\"OPTIONAL\"); f(\"GLOBAL\"); g(\"PROTO\"); h(\"METHOD\");", []string{"name ALIASED", "name GLOBAL", "name HAS_OWN", "name IN", "name METHOD", "name OPTIONAL", "name PROTO", "name REFLECT", "dynamic n 2"}},
+		{"function get(k) { return process.env[k]; }\n" + far + "get(...xs); get?.(\"OPTIONAL_CALL\"); (0, get)(\"COMMA_CALL\"); get(" + strings.Repeat("a.b + ", 30) + "c); function of(k) { return process.env[k]; } for (const x of of(z)) {}", []string{"name COMMA_CALL", "name OPTIONAL_CALL", "dynamic get(...) 2", "dynamic k 2", "dynamic unsure place of 1", "dynamic z 1"}},
+		{"import K from \"m\"; var K = \"IMPORTED\"; export const vars = process.env; function get(k) { return process.env[k]; } var v = process.env; var env2 = process.env;\n" + far + "get(K); vars.EXPORTED; f(v /* v */, 1); g(v // v\n, 2); h(v, \"v\"); { const { ...v } = o; } x = v.AFTER_REST; try {} catch (v) {} y = v.AFTER_CATCH; spawn(c, { env: env2 }); if (x === env2 || typeof env2) {}", []string{"name AFTER_CATCH", "name AFTER_REST", "name EXPORTED", "dynamic ( v , 3", "dynamic : env } 1", "dynamic K 1", "dynamic k 1"}},
+		{"var p1 = require(\"node:process\").env, p2 = foo.process.env, p3 = global[\"process\"].env, p4 = foo[\"process\"].env, p5 = need(\"process\").env, p6 = process[\"env\"], p7 = process[\"other\"], p8 = process.argv, e = process.env, a = e && x, c = y ? {} : e, o = e || {}, m = (0, e), f2 = e, f3 = f2, f4 = f3, n; n ??= process.env; o1.get = function (k) { return process.env[k]; }; class C { read = (k) => process.env[k] } q = { look(k) { return process.env[k]; } };\n" + far + "p1.NODE; p2.NOT_FOO; p3.GLOBAL_INDEX; p4.NOT_FOO_INDEX; p5.NOT_NEED; p6.INDEX_ENV; p7.NOT_OTHER; p8.NOT_ENV; a.NOT_AND; c.COND_ELSE; o.OR_VAR; m.COMMA_VAR; f4.CHAIN4; n.NULLISH_ASSIGN; o1.get(\"DOT_ASSIGN\"); r.read(\"CLASS_FIELD\"); q.look(\"OBJ_METHOD\");", []string{"name CHAIN4", "name CLASS_FIELD", "name COMMA_VAR", "name COND_ELSE", "name DOT_ASSIGN", "name GLOBAL_INDEX", "name INDEX_ENV", "name NODE", "name NULLISH_ASSIGN", "name OBJ_METHOD", "name OR_VAR", "dynamic \"process\" handed out 1", "dynamic ).env 2", "dynamic = e & 1", "dynamic = process[\"env\"] , 1", "dynamic ].env 2", "dynamic k 3", "dynamic process handed out 1"}},
+		{"x = process.env.BEFORE_ERROR; (", []string{"name BEFORE_ERROR", "dynamic unsure parse-error 1 1"}},
 	} {
 		var got []string
 		for _, entry := range ParseBundleEnv(tc.src) {
 			if entry.Kind != "dynamic" {
 				got = append(got, entry.Kind+" "+entry.Key)
-			} else if entry.Key[0] != '=' { // but the alias itself, = process.env ;
+			} else if !strings.Contains(entry.Key, "process.env") {
 				got = append(got, fmt.Sprint(entry.Kind, " ", entry.Key, " ", entry.Count))
 			}
 		}
@@ -683,6 +700,7 @@ func TestEnvContexts(t *testing.T) {
 		{use, ends + use}: true, {use, use + ends}: true, {use, "/* x */ leak(process.env[k], 1) // x\n;"}: true,
 		{use, "leak2(process.env[ab], 9);"}: true, {use, "keep(process.env[k], 1);"}: false, {use, "leak(process.env[k], x);"}: false,
 		{"f(process.env[k], 'a');", "f(process.env[k], 'b');"}: false, {"if (process.env[k]);", "do (process.env[k]);"}: false,
+		{"function of(zz) { return process.env[zz]; } for (const x of of(zy)) {}", "y(1);" + envFileSeparator + "function of(zz) { return process.env[zz]; } for (const x of of(zy)) {}"}: true,
 	} {
 		if got := context(pair[0]) == context(pair[1]); got != same {
 			t.Errorf("context of %q equals that of %q: %v, want %v", pair[0], pair[1], got, same)
@@ -734,7 +752,7 @@ func TestParseBundleEnvWorkGrowsLinearly(t *testing.T) {
 		for i := range n {
 			fmt.Fprintf(&src, "const KEY_%d = \"NAME_%d\"; process.env[KEY_%d]; var pad%d = 1;\n", i, i, i, i)
 		}
-		entries, read := parseBundleEnv(src.String())
+		entries, read := parseBundleEnv(src.String(), nil)
 		for _, want := range []string{"NAME_0", fmt.Sprintf("NAME_%d", n-1)} {
 			if !slices.Contains(entries, EnvInventoryEntry{Kind: "name", Key: want, Class: envClassUnclassified}) {
 				t.Fatalf("parseBundleEnv() with %d keys misses %s", n, want)
@@ -756,7 +774,7 @@ func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 	bundle := t.TempDir()
 	mustWriteText(t, filepath.Join(bundle, "a.js"), `x = "SPLIT_NAME"`)
 	mustWriteText(t, filepath.Join(bundle, "b.js"), `in process.env;`)
-	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) {
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "unsure parse-error b.js" }) {
 		t.Fatalf("ReadBundleEnv() = %v, %v; want no name across files", entries, err)
 	}
 	for _, link := range []string{"link.js", "link.txt", "dir"} {
@@ -808,6 +826,8 @@ func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
 		"a run of member targets":   func(n int) string { return strings.Repeat("[process.env, (", n) },
 		"a run of arrows":           func(n int) string { return strings.Repeat("process.on(\"x\", () => (", n) },
 		"a run of prototypes":       func(n int) string { return strings.Repeat("getPrototypeOf(x.prototype[", n) },
+		"a stretch of prototypes":   func(n int) string { return "x = \"" + strings.Repeat("Object.prototype ", n) + "\";" },
+		"a path of modules":         func(n int) string { return "\"vm/" + strings.Repeat("inspector/worker_threads/", n) + "\";" },
 		"a run of comment lines":    func(n int) string { return strings.Repeat("/* \"\\\n", n) },
 		"a nest of helpers":         func(n int) string { return strings.Repeat("function f(k) { process.env[k]; f(\"A_B\"); f(k);", n) },
 		"a nest of aliases":         func(n int) string { return strings.Repeat("{ e = process.env; e[k]; e.A_B; ", n) },
