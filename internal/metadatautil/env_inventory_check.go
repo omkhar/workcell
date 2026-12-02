@@ -413,10 +413,8 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 // envSystemNames. A name that envHeldName gives or the runtime sets waits for
 // a review. Any other name is denied: the reconcile adds unset -v NAME to
 // sanitize_gemini_sandbox_env and classes it pinned. A new or changed family
-// or dynamic entry is recorded, as runtime/container/gemini-env-guard.mjs
-// covers its reads of process.env, unless a review gave its kind and key
-// another class or envObjectKey holds: it waits, but a pinned family
-// stays pinned while the check passes. It returns what it cannot classify.
+// or dynamic entry takes envReconcileClass, and a pinned family stays pinned
+// while the check passes. It returns what it cannot classify.
 func ReconcileEnvInventory(root, dir string) ([]string, error) {
 	// Without the classes of the current fixture, the reconcile would pin or
 	// record every entry, so a missing or broken fixture stops it.
@@ -447,10 +445,10 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 			continue
 		}
 		class := ""
-		switch system, old := envSystemNames[entry.Key], prior[entry.Kind+"\t"+entry.Key]; {
-		case entry.Kind != "name" && (old == envClassRecorded || old == "") && !envObjectKey(entry.Key):
+		switch system, auto := envSystemNames[entry.Key], envReconcileClass(entry.Kind, entry.Key, prior[entry.Kind+"\t"+entry.Key]); {
+		case auto == envClassRecorded:
 			class, inv.Reasons[envClassRecorded] = envClassRecorded, envRecordedReason
-		case entry.Kind == "family" && old == envClassPinned:
+		case auto == envClassPinned:
 			class, kept = envClassPinned, append(kept, i)
 		case entry.Kind != "name":
 		case pinned[entry.Key]:
@@ -486,6 +484,17 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 		return nil, err
 	}
 	return held, writeEnvFixture(root, RenderEnvInventory(inv))
+}
+
+// envReconcileClass is the one class that the reconcile gives and the scope
+// guard admits for a changed family or dynamic entry of class old ("" if new):
+// recorded unless a review classed it or envObjectKey holds, pinned for a
+// family that was pinned, or "", which waits for a review.
+func envReconcileClass(kind, key, old string) string {
+	if kind != "name" && (old == envClassRecorded || old == "") && !envObjectKey(key) {
+		return envClassRecorded
+	}
+	return map[bool]string{true: envClassPinned}[kind == "family" && old == envClassPinned]
 }
 
 // envObjectEnvRE finds an env member or a variable named env or ending in Env.

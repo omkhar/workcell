@@ -150,10 +150,10 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		{"env reconcile holds a reason and its users reclassed in place", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\twhole-env\t3\t0123456789ab", "+dynamic\tp[...]\trecorded\t3\t0123456789ab", "-reason\twhole-env\tA reason."}, ""), "dynamic p[...] becomes recorded"},
 		{"env reconcile holds a dropped reason with no removed user", inScope + scopeGuardEnvDenyPatch([]string{"-reason\twhole-env\tA reason."}, ""), "reason whole-env goes"},
 		{"env reconcile holds a dropped reason that an entry still uses", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\trecorded\t1\t0123456789ab", "+dynamic\tq[...]\trecorded\t2\tba9876543210", "-reason\trecorded\tA reason."}, ""), "reason recorded goes"},
-		// A changed entry stays recorded only if it was, and a new env
-		// object, which the env guard does not cover, waits for a review.
+		// An entry stays recorded only if it was; an env object waits for a review.
 		{"env reconcile holds a reviewed entry recorded at a new count", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\twhole-env\t3\t0123456789ab", "+dynamic\tp[...]\trecorded\t4\t0123456789ab", "-reason\twhole-env\tA reason."}, ""), "dynamic p[...] becomes recorded"},
 		{"env reconcile holds a new env object recorded", inScope + scopeGuardEnvDenyPatch([]string{"+dynamic\thook[\"env\"]\trecorded\t1\t0123456789ab"}, ""), "dynamic hook[\"env\"] becomes recorded"},
+		{"env reconcile holds a recorded env object at a new count", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\t: sandboxEnv }\trecorded\t1\t184ab7c889bd", "+dynamic\t: sandboxEnv }\trecorded\t2\t57d5b984cbea"}, ""), "dynamic : sandboxEnv } becomes recorded"}, {"env reconcile holds a pinned dynamic entry", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\tpinned\t1\t0123456789ab", "+dynamic\tp[...]\tpinned\t2\tba9876543210"}, ""), "dynamic p[...] becomes pinned"},
 		{"env reconcile records a recorded entry at a new count", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\teval(...)\trecorded\t92\t0123456789ab", "+dynamic\teval(...)\trecorded\t93\tba9876543210"}, ""), ""},
 		// A pin of a name that bash, the loader or glibc reads holds the PR.
 		{"pin of POSIXLY_CORRECT", inScope + scopeGuardEnvDenyPatch([]string{"+name\tPOSIXLY_CORRECT\tpinned"}, `+  unset -v POSIXLY_CORRECT`), "the pin of POSIXLY_CORRECT needs"},

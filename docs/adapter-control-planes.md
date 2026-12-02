@@ -178,21 +178,16 @@ entry is pinned, set by Workcell, or passed for a reason that the fixture
 states. `internal/metadatautil/env_inventory_check.go` fails on a new, an
 unclassified or an unpinned entry.
 
-The upstream refresh adds `unset -v NAME` for each new name under the marker of
-`sanitize_gemini_sandbox_env`, as a presence test reads an empty value as set.
-It records a new or changed family or dynamic entry, whose reads of
-`process.env` the env guard covers. It holds a class a person gave, a hook's or
-other child's env object, and a name that bash, the loader or the runtime sets.
-`EnvRuntimeNames` in `internal/metadatautil/env_runtime_names.go` fails on a
-form that it cannot read, such as `eval`.
+The upstream refresh adds `unset -v NAME` for each new name under the marker of `sanitize_gemini_sandbox_env`, as a presence test reads an empty value as set.
+It records a new or changed family or dynamic entry, whose reads of `process.env` the env guard covers.
+It holds a class a person gave, a hook's or other child's env object, and a name that bash, the loader or the runtime sets.
+`EnvRuntimeNames` in `internal/metadatautil/env_runtime_names.go` fails on a form that it cannot read, such as `eval`.
 
-The scan in `internal/metadatautil/env_inventory.go` reads the package's
-`bundle/`. It fails on a file there that is neither JavaScript nor data of a
-past bundle. It fails on anything in the package but `bundle/`, `package.json`,
-`README.md` and `LICENSE`. Gemini also loads `@lydell/node-pty`,
-`@github/keytar` and `node-pty` from `providers/node_modules`, which the scan
-does not read. The lockfile pins them, and the scope guard holds a refresh that
-changes any lockfile entry but Gemini's.
+The scan in `internal/metadatautil/env_inventory.go` reads the package's `bundle/`.
+It fails on a file there that is neither JavaScript nor data of a past bundle.
+It fails on anything in the package but `bundle/`, `package.json`, `README.md` and `LICENSE`.
+Gemini also loads `@lydell/node-pty`, `@github/keytar` and `node-pty` from `providers/node_modules`, which the scan does not read.
+The lockfile pins them, and the scope guard holds a refresh that changes any lockfile entry but Gemini's.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

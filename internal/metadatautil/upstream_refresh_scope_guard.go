@@ -109,7 +109,7 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 	var lockBlocks []scopeGuardLockBlock
 	var changedBefore, flagFixture bool
 	var prevLine string
-	env := scopeGuardEnvChange{removed: map[string][]string{}}
+	env := scopeGuardEnvChange{removed: map[string][]string{}, prior: map[string]string{}}
 	closeSection := func() {
 		switch {
 		case file == "":
@@ -317,6 +317,7 @@ type scopeGuardEnvChange struct {
 	pins, removedReasons         []string
 	added                        [][]string          // kind, key, class and the rest of an added entry
 	removed                      map[string][]string // the fields of a removed entry, by kind and key
+	prior                        map[string]string   // the class of a removed entry, by kind and key
 }
 
 func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
@@ -339,18 +340,18 @@ func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
 		case line[0] == '+':
 			c.added = append(c.added, fields)
 		default:
-			c.removed[fields[0]+"\t"+fields[1]] = fields
+			c.removed[fields[0]+"\t"+fields[1]], c.prior[fields[0]+"\t"+fields[1]] = fields, fields[2]
 		}
 	}
 }
 
 // problems returns what an honest reconcile cannot write: a pin that is not
 // a new pinned name, or a name that bash or the loader reads; a class that
-// changes at the same count and fingerprint; a family pinned that was not; a
-// changed entry recorded that a review classed, or a new env object recorded;
-// a reason that goes before its last user; or a wrapper or digest change
-// without the other or a restamp. env-inventory check then fails on a pin of
-// a name that the wrapper or the runtime sets.
+// changes at the same count and fingerprint; a family or dynamic entry
+// recorded or pinned in a class other than envReconcileClass; a reason that
+// goes before its last user; or a wrapper or digest change without the other
+// or a restamp. env-inventory check then fails on a pin of a name that the
+// wrapper or the runtime sets.
 func (c *scopeGuardEnvChange) problems() []string {
 	var problems []string
 	if (c.wrapper || c.manifest) && !c.restamped || c.wrapper != c.manifest {
@@ -358,8 +359,8 @@ func (c *scopeGuardEnvChange) problems() []string {
 	}
 	for _, fields := range c.added {
 		old, removed := c.removed[fields[0]+"\t"+fields[1]]
-		if removed && slices.Equal(old[3:], fields[3:]) && old[2] != fields[2] || fields[0] == "family" && fields[2] == envClassPinned && (!removed || old[2] != envClassPinned) ||
-			fields[2] == envClassRecorded && (removed && old[2] != envClassRecorded || !removed && envObjectKey(fields[1])) {
+		if removed && slices.Equal(old[3:], fields[3:]) && old[2] != fields[2] ||
+			fields[0] != "name" && (fields[2] == envClassRecorded || fields[2] == envClassPinned) && fields[2] != envReconcileClass(fields[0], fields[1], c.prior[fields[0]+"\t"+fields[1]]) {
 			problems = append(problems, fmt.Sprintf("%s: %s %s becomes %s; the reconcile keeps the class of an entry", scopeGuardEnvFixture, fields[0], fields[1], fields[2]))
 		}
 	}
