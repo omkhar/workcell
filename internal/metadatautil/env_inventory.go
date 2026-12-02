@@ -1791,8 +1791,8 @@ func compareEnvEntries(a, b EnvInventoryEntry) int {
 
 // ReadBundleEnv returns the entries of the .js, .mjs and .cjs files under dir,
 // in any case. It fails on a symlink, a file that is not regular, any other
-// file that is not data (envDataFile), or past envBundleFiles files or
-// envBundleLimit bytes.
+// file that is not data (envDataFile), a load of a data file (envDataLoad), or
+// past envBundleFiles files or envBundleLimit bytes.
 func ReadBundleEnv(dir string) ([]EnvInventoryEntry, error) {
 	return readBundleEnv(dir, envBundleLimit, envBundleFiles)
 }
@@ -1832,6 +1832,161 @@ func envDataFile(path string) (bool, error) {
 	return !slices.ContainsFunc(envLoadableMagic, func(magic string) bool { return strings.HasPrefix(string(head[:n]), magic) }), nil
 }
 
+// envLoadCallees end the names of the calls that load or run a file: require
+// in any form, import(), fork, a Worker, spawn, execFile and dlopen.
+var envLoadCallees = []string{"equire", "import", "fork", "Worker", "spawn", "spawnSync", "execFile", "execFileSync", "dlopen"}
+
+// envDataLoad returns the first call in src that loads a file whose name ends
+// in a data extension but .json, or THIRD_PARTY_NOTICES: Node runs such a file
+// as JavaScript when it is required or forked, and the scan does not read it.
+// The path is a string, or a template or an expression with one, in the
+// arguments, such as a script that spawn hands node, or in the value that a
+// variable that is the whole of the first argument is assigned. A path that
+// names no data file in a string, such as a config path, stays a dynamic
+// require(...) or import(...) entry.
+func envDataLoad(src string) string {
+	bound := map[string]string{}
+	for _, word := range envLoadCallees {
+		for from := 0; ; {
+			at := strings.Index(src[from:], word)
+			if at < 0 {
+				break
+			}
+			start, end := envIdentStart(src, from+at), from+at+len(word)
+			from = end
+			callee, open := src[start:end], envSkipSpace(src, end)
+			if open == len(src) || src[open] != '(' || start > 0 && src[start-1] == '#' ||
+				word == "import" && start > 0 && src[envSkipSpaceBack(src, start)-1] == '.' ||
+				(word == "equire" && !strings.HasSuffix(strings.ToLower(callee), "require") || word != "equire" && strings.TrimLeft(callee, "$_") != word) {
+				continue
+			}
+			args, close := envArguments(src, open)
+			// createRequire(url)(path) loads path.
+			if then := envSkipSpace(src, close); word == "equire" && then < len(src) && src[then] == '(' {
+				callee += "(" + args + ")"
+				args, _ = envArguments(src, then)
+			}
+			if envNamesData(args) {
+				return callee + "(" + args + ")"
+			}
+			arg, _, _ := strings.Cut(args, ",")
+			if trimmed := strings.TrimSpace(arg); envNameRE.MatchString(strings.TrimPrefix(trimmed, "$")) {
+				bound[trimmed] = callee + "(" + args + ")"
+			}
+		}
+	}
+	// A variable that a load takes is checked at each assignment to it.
+	for from := 0; len(bound) > 0; {
+		at := strings.IndexByte(src[from:], '=')
+		if at < 0 {
+			break
+		}
+		eq := from + at
+		from = eq + 1
+		if eq+1 < len(src) && (src[eq+1] == '=' || src[eq+1] == '>') {
+			continue
+		}
+		last := envSkipSpaceBack(src, eq)
+		start := envIdentStart(src, last)
+		if start == last || start > 0 && (src[start-1] == '.' || src[start-1] == '#') {
+			continue
+		}
+		value := src[eq+1 : min(len(src), eq+400)]
+		if stop := strings.IndexAny(value, ";\n"); stop >= 0 {
+			value = value[:stop]
+		}
+		if call, ok := bound[src[start:last]]; ok && envNamesData(value) {
+			return call
+		}
+	}
+	return ""
+}
+
+// envIdentStart returns where the JavaScript identifier that ends at end in
+// src starts, or end if none does.
+func envIdentStart(src string, end int) int {
+	start := end
+	for start > 0 && (src[start-1] == '_' || src[start-1] == '$' || src[start-1] >= '0' && src[start-1] <= '9' || src[start-1]|0x20 >= 'a' && src[start-1]|0x20 <= 'z') {
+		start--
+	}
+	return start
+}
+
+// envSkipSpace returns where the first byte at or after at in src that is not
+// a space is, and envSkipSpaceBack the end of the last before at, at most 64
+// bytes away.
+func envSkipSpace(src string, at int) int {
+	window := src[at:min(len(src), at+64)]
+	return at + len(window) - len(strings.TrimLeft(window, " \t\r\n"))
+}
+
+func envSkipSpaceBack(src string, at int) int {
+	return max(0, at-64) + len(strings.TrimRight(src[max(0, at-64):at], " \t\r\n"))
+}
+
+// envArguments returns the arguments of the call whose open parenthesis is at
+// open in src, to its close or for at most 400 bytes, and where they end.
+func envArguments(src string, open int) (string, int) {
+	text, depth, quote := src[open+1:min(len(src), open+401)], 0, byte(0)
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case quote != 0 && c == '\\':
+			i++
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+		case c == '"' || c == '\'' || c == '`':
+			quote = c
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case depth > 0 && (c == ')' || c == ']' || c == '}'):
+			depth--
+		case c == ')':
+			return text[:i], open + i + 2
+		}
+	}
+	return text, open + 1 + len(text)
+}
+
+// envNamesData reports whether a string in text, or a piece of a template
+// between its substitutions, ends in a data extension but .json, in any case,
+// or in THIRD_PARTY_NOTICES.
+func envNamesData(text string) bool {
+	for i := 0; i < len(text); i++ {
+		quote := text[i]
+		if quote != '"' && quote != '\'' && quote != '`' {
+			continue
+		}
+		var piece strings.Builder
+		for i++; i < len(text) && text[i] != quote; i++ {
+			switch {
+			case text[i] == '\\' && i+1 < len(text):
+				i++
+				piece.WriteByte(text[i])
+			case quote == '`' && strings.HasPrefix(text[i:], "${"):
+				if envDataName(piece.String()) {
+					return true
+				}
+				piece.Reset()
+				i += max(0, strings.IndexByte(text[i:], '}'))
+			default:
+				piece.WriteByte(text[i])
+			}
+		}
+		if envDataName(piece.String()) {
+			return true
+		}
+	}
+	return false
+}
+
+// envDataName reports whether name ends in a data extension but .json, or is
+// THIRD_PARTY_NOTICES.
+func envDataName(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext != ".json" && slices.Contains(envDataExts, ext) || strings.HasSuffix(name, "THIRD_PARTY_NOTICES")
+}
+
 func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEntry, error) {
 	var src strings.Builder
 	var names []string
@@ -1860,6 +2015,9 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			return err
 		}
 		read += int64(len(data))
+		if call := envDataLoad(string(data)); call != "" {
+			return fmt.Errorf("%s: %s loads a data file, which Node may run unscanned", path, call)
+		}
 		rel, _ := filepath.Rel(dir, path)
 		names = append(names, filepath.ToSlash(rel))
 		src.Write(data)

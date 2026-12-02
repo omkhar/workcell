@@ -497,13 +497,26 @@ func envReconcileClass(kind, key, old string) string {
 	return map[bool]string{true: envClassPinned}[kind == "family" && old == envClassPinned]
 }
 
-// envObjectEnvRE finds an env member or a variable named env or ending in Env.
-var envObjectEnvRE = regexp.MustCompile(`([\w$#)\]]*)(?:\??\.env[\w$]*\b|\??\.?\[["'\x60]env["'\x60]\])|(?:^|[^\w$.])(?:env|[\w$]*[a-z0-9_$]Env)(?:[^\w$]|$)`)
+// envObjectEnvRE finds an env member or a variable named env or ending in Env,
+// envObjectWordRE each word of a key, and envObjectMemberRE the object of a
+// member that ends a text.
+var (
+	envObjectEnvRE    = regexp.MustCompile(`([\w$#)\]]*)(?:\??\.env[\w$]*\b|\??\.?\[["'\x60]env["'\x60]\])|(?:^|[^\w$.])(?:env|[\w$]*[a-z0-9_$]Env)(?:[^\w$]|$)`)
+	envObjectWordRE   = regexp.MustCompile(`[\w$#]+`)
+	envObjectMemberRE = regexp.MustCompile(`([\w$#)\]]*)(?:\??\.|\??\.?\[["'\x60])$`)
+)
+
+// envObjectSuffixes end the name of a variable or member that may hold an
+// env object, in any case.
+var envObjectSuffixes = []string{"env", "envs", "vars", "variables", "environ", "environment", "environments"}
 
 // envObjectKey reports whether a family or dynamic key may be an env object
 // other than process.env, such as the env of a hook or an MCP server: an env
 // member of an object that is not a process, a variable named env or ending
-// in Env, or {env} taken from anything but a process.
+// in Env, or {env} taken from anything but a process. So does any variable or
+// member whose name ends in one of envObjectSuffixes, but the env of a
+// process, and a use that hands the env on to an object or a call: a spread,
+// or a value after :, = or ( or , that is not the env of a process.
 func envObjectKey(key string) bool {
 	if source, ok := strings.CutPrefix(key, "{env} = "); ok {
 		return !isEnvProcessName(source[strings.LastIndexByte(source, '.')+1:])
@@ -513,7 +526,18 @@ func envObjectKey(key string) bool {
 			return true
 		}
 	}
-	return false
+	processEnv := func(text string) bool {
+		m := envObjectMemberRE.FindStringSubmatch(strings.TrimSuffix(text, "env"))
+		return strings.HasSuffix(text, "env") && m != nil && isEnvProcessName(m[1])
+	}
+	for _, at := range envObjectWordRE.FindAllStringIndex(key, -1) {
+		word := strings.ToLower(strings.TrimRight(key[at[0]:at[1]], "0123456789_"))
+		if slices.ContainsFunc(envObjectSuffixes, func(suffix string) bool { return strings.HasSuffix(word, suffix) }) && !processEnv(key[:at[1]]) {
+			return true
+		}
+	}
+	fields := strings.Fields(key)
+	return len(fields) > 1 && (fields[0] == "..." || slices.Contains([]string{":", "=", "(", ","}, fields[0]) && !processEnv(strings.TrimRight(fields[1], `"'`+"`]")))
 }
 
 // pinGeminiEnv adds unset -v NAME for each of names under envWrapperMarker,

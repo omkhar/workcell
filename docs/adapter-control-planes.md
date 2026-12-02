@@ -189,6 +189,10 @@ It fails on anything in the package but `bundle/`, `package.json`, `README.md` a
 Gemini also loads `@lydell/node-pty`, `@github/keytar` and `node-pty` from `providers/node_modules`, which the scan does not read.
 The lockfile pins them, and the scope guard holds a refresh that changes any lockfile entry but Gemini's.
 
+`envDataLoad` in `internal/metadatautil/env_inventory.go` also fails on a load of a data file other than JSON, as Node would run that file unscanned.
+A load is a `require`, `import()`, `fork`, `spawn`, `execFile`, `Worker` or `dlopen` call whose path is a string or a variable assigned one.
+A path that names no file in a string stays a recorded dynamic `require(...)` or `import(...)` entry.
+
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
 `--is-command` (`internal/providerpolicy/providerpolicy.go`).

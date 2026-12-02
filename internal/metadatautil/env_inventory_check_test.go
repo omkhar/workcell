@@ -287,6 +287,23 @@ func TestReconcileEnvInventory(t *testing.T) {
 // A pinned family keeps its class at a new fingerprint while the wrapper
 // still pins it as the check requires, and waits for a review otherwise, as
 // does a family that a review classed; a recorded family stays recorded.
+// An env object is any key whose word names an env, and a spread or a field
+// of an unknown value; the env of the process is not one.
+func TestEnvObjectKey(t *testing.T) {
+	t.Parallel()
+
+	for key, object := range map[string]bool{
+		": envVars }": true, ": environment }": true, "= childEnvironments ;": true, "( ENV_VARS2 )": true, ": vars }": true,
+		"Object.keys(environ)": true, "Object.keys(envVars2)": true, "... o ,": true, ": o }": true, "{env} = hook": true, ": sandboxEnv }": true, "= p.env |": true,
+		": process.env }": false, "= process.env ;": false, "Object.keys(process.env)": false, "{env} = process": false,
+		"\"process\" handed out": false, "Function(...)": false, "$process[...]": false, ": process[\"env\"] }": false,
+	} {
+		if got := envObjectKey(key); got != object {
+			t.Errorf("envObjectKey(%q) = %v, want %v", key, got, object)
+		}
+	}
+}
+
 func TestReconcileEnvInventoryKeepsPinnedFamilies(t *testing.T) {
 	t.Parallel()
 
@@ -333,18 +350,22 @@ func writeEnvCheckRepo(t *testing.T, fixture string) string {
 var envRuntimeSources = map[string]string{
 	"runtime/container/Dockerfile": "FROM node AS base\nENV IMAGE_ONE=1 IMAGE_TWO=\"a b\"\nFROM golang AS builder\nENV BUILDER_ONLY=1\nFROM base AS runtime\nENV LEGACY_ONE value\n" +
 		"RUN x \\\n  ENV=no\n# a comment \\\nENV AFTER_COMMENT=1\nFROM runtime AS runtime-extra\nENV \\\n  EXTRA_ONE=1\nFROM base AS sibling\nENV SIBLING_ONLY=1\n" +
+		"ENV BLANKS_ONE=1 \\ \t\n  BLANKS_TWO=1\r\nENV CRLF_ONE=1 \\\r\n  CRLF_TWO=1\r\n" +
 		"COPY runtime/container/lib.sh /usr/local/libexec/workcell/lib.sh\nCOPY runtime/container/dev.sh /usr/local/libexec/workcell/dev-wrapper.sh\n",
 	"scripts/workcell": "#!/bin/bash\nDOCKER_RUN_BASE+=(\n  -e LAUNCH_ONE=\"${X}\"\n  -e \"LAUNCH_TWO=1\"\n)\n[[ -e NOT_A_NAME ]]\ngit cat-file -e \"${x}\"\n" +
-		"args+=(--rm -e LAUNCH_FOUR --env LAUNCH_FIVE=1 --env=LAUNCH_SIX -eLAUNCH_SEVEN=1 \"-e\" \"LAUNCH_EIGHT=1\")\n",
+		"args+=(--rm -e LAUNCH_FOUR --env LAUNCH_FIVE=1 --env=LAUNCH_SIX -eLAUNCH_SEVEN=1 \"-e\" \"LAUNCH_EIGHT=1\")\n" +
+		"args+=(\n  -e\n  LAUNCH_NINE=1\n)\ndocker run --rm \\\n  --env \\\n  LAUNCH_TEN=1 image\nset -e\nnot_a_name\ncase x in\n  --env-file | -e) ;;\nesac\n",
 	"scripts/lib/launcher/egress.sh": "args=(\n    -e LAUNCH_THREE\n)\n",
 	"runtime/container/rust/src/bin/launcher.rs": "fn main() { launcher_common::set_env_var(\"RUST_ONE\", \"1\"); }\n#[cfg(test)]\nfn helper() { cmd.env(\"RUST_THREE\", \"1\"); }\n" +
+		"fn spaced() { cmd.env (\"RUST_FIVE\", \"1\").env::<&str, &str>(\"RUST_SIX\", \"1\"); }\nfn run() { libc::execve(a.as_ptr(), argv.as_ptr(), environ.cast()); }\n" +
 		"#[cfg(test)]\nmod tests {\n    fn t() { set_var(\"RUST_TEST_ONLY\", \"1\"); }\n}\nfn after() { cmd.env(\"RUST_FOUR\", \"1\"); }\n",
 	"runtime/container/rust/src/bin/common/common.rs": "pub fn set_env_var(key: &str, value: &str) {\n    unsafe { env::set_var(key, value) };\n}\npub fn f() { unsafe { env::set_var(\"RUST_TWO\", \"x\") }; }\n",
 	"runtime/container/entrypoint.sh":                 "#!/bin/bash\nsource /usr/local/libexec/workcell/lib.sh\nexport ENTRY_ONE=1\n# export COMMENT_ONLY=1\nexec /usr/local/libexec/workcell/dev-wrapper.sh\n",
 	"runtime/container/dev.sh":                        "command export DEV_ONE=1\nbuiltin declare -x DEV_TWO\ncase x in a)CASE_ONE=1;; esac\nexec {FD_ONE}>/dev/null\n",
 	"runtime/container/lib.sh": "f() {\n  if true; then\n    export LIB_ONE=1 LIB_TWO\n  fi\n  for name in LOOP_ONE \\\n    LOOP_TWO; do\n    export \"${name}=x\"\n  done\n  local lower_one=\"read ${x}\"\n" +
 		"  declare -gx DECL_ONE=1; typeset -x TYPESET_ONE; declare -a DECL_ARR=(a \"$b\") DECL_BARE\n  read -r -p \"${prompt}\" -a READ_ARR\n  PREFIX_ONE=1 exec true\n  env ENVCMD_ONE=1 true\n  printf -v PRINTF_ONE %s x\n  while IFS= read -r READ_ONE READ_TWO; do :; done <x\n" +
-		"  mapfile -t MAP_ONE <x\n  ARR_ONE+=(1) ARR_TWO[3]=x\n  : \"${DEFAULT_ONE:=1}\"\n  (( MATH_ONE++ ))\n  getopts ab OPT_ONE\n  jq '(. >= 1)' x\n}\n",
+		"  mapfile -t MAP_ONE <x\n  ARR_ONE+=(1) ARR_TWO[3]=x\n  : \"${DEFAULT_ONE:=1}\"\n  (( MATH_ONE++ ))\n  getopts ab OPT_ONE\n  jq '(. >= 1)' x\n}\n" +
+		"printf -vPRINTF_TWO %s x\nread -r -p \"$p\" -aREAD_THREE\ncase x in \".\" | \"..\") ;; esac\necho \"export\"\n",
 }
 
 // envRuntimeRefusals are forms that may set a name that the scan cannot read,
@@ -379,9 +400,27 @@ var envRuntimeRefusals = []struct{ path, text string }{
 	{"scripts/workcell", "docker run --rm -e$X image\n"},
 	{"scripts/workcell", "docker run --env \"$x\" image\n"},
 	{"scripts/workcell", "docker run --env-file env image\n"},
+	{"scripts/workcell", "args+=(\n  -e\n  \"${name}=1\"\n)\n"},
+	{"scripts/workcell", "args+=(\n  -e\n)\n"},
+	{"scripts/workcell", "docker run -e \\\n  \"$X\" image\n"},
+	{"scripts/workcell", "docker run -e \"$X\" image\n"},
+	{"scripts/workcell", "docker run --env \\\r\n  \"$X\" image\n"},
+	{"scripts/workcell", "docker run --env-file \\\n  env image\n"},
+	{"scripts/workcell", "args+=(\n  --env-file\n  env\n)\n"},
+	{"runtime/container/lib.sh", "\"export\" \"$x\"\n"},
+	{"runtime/container/lib.sh", "\\export \"$x\"\n"},
+	{"runtime/container/lib.sh", "$'declare' -x \"$x\"\n"},
+	{"runtime/container/lib.sh", "\"command\" export \"$x=1\"\n"},
+	{"runtime/container/lib.sh", "x=$(\"source\" /tmp/x.sh)\n"},
 	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { cmd.env(name, \"1\"); }\n"},
 	{"runtime/container/rust/src/bin/launcher.rs", "const KEY: &str = \"X\";\nfn f() { cmd.env(KEY, \"1\"); }\n"},
 	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { cmd.envs(vars); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { cmd.env (name, \"1\"); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { cmd.env::<&str, &str>(KEY, \"1\"); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { unsafe { libc::setenv(c\"X\".as_ptr(), c\"1\".as_ptr(), 1) }; }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { unsafe { libc::putenv(s.as_ptr() as *mut _) }; }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { unsafe { libc::execve(p.as_ptr(), argv.as_ptr(), envp.as_ptr()) }; }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { let e = environ.cast(); unsafe { libc::execve(p.as_ptr(), argv.as_ptr(), e) }; }\n"},
 	{"runtime/container/rust/src/bin/launcher.rs", "#[cfg(test)]\nmod tests {\n    fn t() {}\n"},
 }
 
@@ -395,10 +434,10 @@ func TestEnvRuntimeNames(t *testing.T) {
 	}
 	// The wrapper exports PATH, HOME and LD_PRELOAD outside
 	// sanitize_gemini_sandbox_env; its pins are no runtime names.
-	want := []string{"AFTER_COMMENT", "ARR_ONE", "ARR_TWO", "BUILDER_ONLY", "CASE_ONE", "DECL_ARR", "DECL_BARE", "DECL_ONE", "DEFAULT_ONE", "DEV_ONE", "DEV_TWO", "ENTRY_ONE", "ENVCMD_ONE", "EXTRA_ONE",
-		"FD_ONE", "HOME", "IFS", "IMAGE_ONE", "IMAGE_TWO", "LAUNCH_EIGHT", "LAUNCH_FIVE", "LAUNCH_FOUR", "LAUNCH_ONE", "LAUNCH_SEVEN", "LAUNCH_SIX", "LAUNCH_THREE", "LAUNCH_TWO",
-		"LD_PRELOAD", "LEGACY_ONE", "LIB_ONE", "LIB_TWO", "LOOP_ONE", "LOOP_TWO", "MAP_ONE", "MATH_ONE", "NODE_VERSION", "OPT_ONE", "PATH", "PREFIX_ONE", "PRINTF_ONE", "READ_ARR",
-		"READ_ONE", "READ_TWO", "RUST_FOUR", "RUST_ONE", "RUST_THREE", "RUST_TWO", "SET_ONE", "SIBLING_ONLY", "TYPESET_ONE", "YARN_VERSION", "env_name", "lower_one", "name"}
+	want := []string{"AFTER_COMMENT", "ARR_ONE", "ARR_TWO", "BLANKS_ONE", "BLANKS_TWO", "BUILDER_ONLY", "CASE_ONE", "CRLF_ONE", "CRLF_TWO", "DECL_ARR", "DECL_BARE", "DECL_ONE", "DEFAULT_ONE", "DEV_ONE", "DEV_TWO", "ENTRY_ONE", "ENVCMD_ONE", "EXTRA_ONE",
+		"FD_ONE", "HOME", "IFS", "IMAGE_ONE", "IMAGE_TWO", "LAUNCH_EIGHT", "LAUNCH_FIVE", "LAUNCH_FOUR", "LAUNCH_NINE", "LAUNCH_ONE", "LAUNCH_SEVEN", "LAUNCH_SIX", "LAUNCH_TEN", "LAUNCH_THREE", "LAUNCH_TWO",
+		"LD_PRELOAD", "LEGACY_ONE", "LIB_ONE", "LIB_TWO", "LOOP_ONE", "LOOP_TWO", "MAP_ONE", "MATH_ONE", "NODE_VERSION", "OPT_ONE", "PATH", "PREFIX_ONE", "PRINTF_ONE", "PRINTF_TWO", "READ_ARR",
+		"READ_ONE", "READ_THREE", "READ_TWO", "RUST_FIVE", "RUST_FOUR", "RUST_ONE", "RUST_SIX", "RUST_THREE", "RUST_TWO", "SET_ONE", "SIBLING_ONLY", "TYPESET_ONE", "YARN_VERSION", "env_name", "lower_one", "name"}
 	if got := slices.Sorted(maps.Keys(names)); !slices.Equal(got, want) {
 		t.Errorf("EnvRuntimeNames() = %q, want %q", got, want)
 	}

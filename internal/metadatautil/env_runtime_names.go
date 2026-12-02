@@ -53,9 +53,11 @@ var (
 	envDockerEnvRE    = regexp.MustCompile(`(?im)^[ \t]*ENV[ \t]+(.*)$`)
 	envDockerEscRE    = regexp.MustCompile(`(?im)^[ \t]*#[ \t]*escape[ \t]*=`)
 	envDockerCopyRE   = regexp.MustCompile(`(?m)^COPY[ \t]+runtime/container/(\S+)[ \t]+/usr/local/libexec/workcell/(\S+)[ \t]*$`)
-	envLauncherRE     = regexp.MustCompile(`(?m)(?:^|[ \t(])["']?(--env-file|--env|-e)["']?(?:[ \t]+|=|)(["']?)(\$|[A-Za-z_][A-Za-z0-9_]*)`)
+	envLauncherRE     = regexp.MustCompile(`(?m)(?:^|[ \t(])["']?(--env-file|--env|-e)["']?(?:(?:[ \t]|\\?\r?\n)+|=|)(["']?)(\$|[A-Za-z_][A-Za-z0-9_]*)?`)
 	envShellLibRE     = regexp.MustCompile(`/usr/local/libexec/workcell/([A-Za-z0-9_.-]+\.sh)\b`)
-	envRustEnvRE      = regexp.MustCompile(`(?:\bset_env_var|\bset_var|\.envs?)\(\s*([^,)]*)`)
+	envRustEnvRE      = regexp.MustCompile(`(?:\bset_env_var|\bset_var|\.envs?|\bsetenv|\bputenv)\s*(?:::\s*<[^()]*>\s*)?\(\s*([^,)]*)`)
+	envRustExecRE     = regexp.MustCompile(`(?:^|[^\w"])(?:execve|execvpe|execle|fexecve|posix_spawnp?)\s*\(`)
+	envDockerContRE   = regexp.MustCompile(`\\[ \t\r]*\n`)
 	envRustTestsRE    = regexp.MustCompile(`(?m)^#\[cfg\(test\)\]\nmod [a-z_]+ \{\n`)
 	envLauncherGlobs  = []string{"scripts/workcell", "scripts/lib/launcher/*.sh"}
 	envRustLaunchGlob = []string{"runtime/container/rust/src/bin/*.rs", "runtime/container/rust/src/bin/common/*.rs"}
@@ -142,7 +144,7 @@ func EnvRuntimeNames(root string) (map[string]bool, error) {
 
 // envRustNames adds the name of each Rust call that sets or passes an env
 // name, test modules aside. A name that is not a string literal is an error,
-// outside set_env_var itself.
+// outside set_env_var itself, as is an exec whose envp is not libc's environ.
 func envRustNames(text string, names map[string]bool) error {
 	for at := envRustTestsRE.FindStringIndex(text); at != nil; at = envRustTestsRE.FindStringIndex(text) {
 		end := strings.Index(text[at[1]:], "\n}\n")
@@ -155,6 +157,11 @@ func envRustNames(text string, names map[string]bool) error {
 		_, after, _ := strings.Cut(rest, "\n}\n")
 		text = before + after
 	}
+	for _, at := range envRustExecRE.FindAllStringIndex(text, -1) {
+		if args := envRustArgs(text[at[1]:]); len(args) == 0 || !slices.Contains([]string{"environ", "environ.cast()"}, args[len(args)-1]) {
+			return fmt.Errorf("%s...) passes an env that the scan cannot read", strings.TrimLeft(text[at[0]:at[1]], " \t\n=(;{"))
+		}
+	}
 	for _, m := range envRustEnvRE.FindAllStringSubmatch(text, -1) {
 		name, ok := strings.CutPrefix(strings.TrimSpace(m[1]), `"`)
 		if name, ok = strings.CutSuffix(name, `"`); !ok || !isEnvName(name) {
@@ -165,11 +172,34 @@ func envRustNames(text string, names map[string]bool) error {
 	return nil
 }
 
-// envLauncherNames adds the name of each docker -e or --env of the launcher.
-// A -e at the start of a line or of an array, or after another option, is a
-// docker one; one after a test word tests a file, and one after another word
-// may belong to that command, such as git cat-file -e. A name that is a
-// variable and --env-file are errors.
+// envRustArgs returns the arguments of the call whose text follows its open
+// parenthesis, each trimmed, or none if the call does not end.
+func envRustArgs(text string) []string {
+	var args []string
+	depth, start := 0, 0
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			if depth--; depth < 0 {
+				return append(args, strings.TrimSpace(text[start:i]))
+			}
+		case ',':
+			if depth == 0 {
+				args, start = append(args, strings.TrimSpace(text[start:i])), i+1
+			}
+		}
+	}
+	return nil
+}
+
+// envLauncherNames adds the name of each docker -e or --env of the launcher,
+// whose value may follow on the next line. A -e at the start of a line or of
+// an array, or after another option, is a docker one; one after a test word
+// tests a file, and one after docker run, create or exec is a docker one too;
+// one after another word may belong to that command, such as git cat-file -e. A name that is a variable, a docker -e or --env with no
+// name, and --env-file are errors.
 func envLauncherNames(text string, names map[string]bool) error {
 	for _, at := range envLauncherRE.FindAllStringSubmatchIndex(text, -1) {
 		prev := strings.TrimRight(text[strings.LastIndexByte(text[:at[2]], '\n')+1:at[2]], " \t\"'")
@@ -178,11 +208,17 @@ func envLauncherNames(text string, names map[string]bool) error {
 		} else {
 			prev = "-"
 		}
-		switch flag, quote, name := text[at[2]:at[3]], text[at[4]:at[5]], text[at[6]:at[7]]; {
+		// A value on the next line, past no \, belongs to a -e only as a
+		// docker option, and a -e) or -e | is a case pattern.
+		docker := strings.HasPrefix(prev, "-") || slices.Contains([]string{"run", "create", "exec"}, prev)
+		gap, after := strings.NewReplacer("\\\r\n", "", "\\\n", "").Replace(text[at[3]:at[4]]), strings.TrimLeft(text[at[3]:], "\"' \t")
+		switch flag, quote, name := text[at[2]:at[3]], text[at[4]:at[5]], text[max(at[6], 0):max(at[7], 0)]; {
 		case slices.Contains([]string{"[[", "[", "!", "||", "&&", "test"}, prev):
-		case flag == "--env-file" || name == "$" && quote != "'" && (flag == "--env" || strings.HasPrefix(prev, "-")):
+		case name == "" && after != "" && strings.ContainsAny(after[:1], ")|"):
+		case strings.Contains(gap, "\n") && flag == "-e" && !docker:
+		case flag == "--env-file" || (name == "$" && quote != "'" || name == "") && (flag == "--env" || docker):
 			return fmt.Errorf("%s %s%s names no fixed env name", flag, quote, name)
-		case name != "$":
+		case isEnvName(name):
 			names[name] = true
 		}
 	}
@@ -218,8 +254,9 @@ func envGlob(root string, patterns []string) ([]string, error) {
 }
 
 // envDockerfileNames adds each ENV name of the Dockerfile, in any stage. It
-// drops comment lines before it joins continued lines, as Docker does, and
-// refuses an escape directive, which changes the continuation.
+// drops comment lines before it joins continued lines, as Docker does, also
+// past trailing blanks or a CRLF, and refuses an escape directive, which
+// changes the continuation.
 func envDockerfileNames(dockerfile string, names map[string]bool) error {
 	if envDockerEscRE.MatchString(dockerfile) {
 		return fmt.Errorf("an escape directive changes the line continuation")
@@ -230,7 +267,7 @@ func envDockerfileNames(dockerfile string, names map[string]bool) error {
 			code.WriteString(line)
 		}
 	}
-	for _, m := range envDockerEnvRE.FindAllStringSubmatch(strings.ReplaceAll(code.String(), "\\\n", " "), -1) {
+	for _, m := range envDockerEnvRE.FindAllStringSubmatch(envDockerContRE.ReplaceAllString(code.String(), " "), -1) {
 		fields := strings.Fields(m[1])
 		if len(fields) > 0 && !strings.Contains(fields[0], "=") {
 			fields = fields[:1] // the legacy ENV NAME value form
@@ -270,6 +307,8 @@ func envShellNames(script string, names map[string]bool) error {
 	script, err := envShellCode(script)
 	if err != nil {
 		return err
+	} else if word := envShellQuotedCommand(script); word != "" {
+		return fmt.Errorf("%s quotes or escapes a command that may set a variable, which the scan does not read", word)
 	}
 	tainted, loops := map[string]bool{}, map[string][]string{}
 	for _, at := range envShellAssignRE.FindAllStringSubmatchIndex(script, -1) {
@@ -326,22 +365,32 @@ func envShellNames(script string, names map[string]bool) error {
 			}
 			continue
 		case "printf", "getopts":
+			if command == "printf" && len(words) > 0 && len(words[0]) > 2 && strings.HasPrefix(words[0], "-v") {
+				words = []string{"-v", words[0][2:]} // printf -vNAME
+			}
 			if command == "printf" && (len(words) < 2 || words[0] != "-v") || command == "getopts" && len(words) < 2 {
 				continue
 			}
 			words = words[1:2]
 		}
-		// argOptions take the next word as a value; read -a takes a name,
-		// which the next pass reads as any other word.
-		argOptions := map[string]string{"read": "dinNptu", "mapfile": "dnOsuCc", "readarray": "dnOsuCc"}[command]
+		// argOptions take the rest of their word or the next word as a value,
+		// as getopts reads them; the value of read -a is a name.
+		argOptions := map[string]string{"read": "dinNptua", "mapfile": "dnOsuCc", "readarray": "dnOsuCc"}[command]
 		var targets []string
 		for i := 0; i < len(words); i++ {
 			if word := words[i]; len(word) < 2 || !strings.ContainsAny(word[:1], "-+") {
 				targets = append(targets, word)
 			} else if slices.Contains([]string{"declare", "typeset", "local"}, command) && strings.Contains(word, "n") {
 				return fmt.Errorf("%s %s makes a nameref", command, word)
-			} else if strings.ContainsAny(argOptions, word[len(word)-1:]) {
-				i++
+			} else if at := strings.IndexAny(word[1:], argOptions) + 1; at > 0 {
+				value := word[at+1:]
+				if value == "" && i+1 < len(words) {
+					i++
+					value = words[i]
+				}
+				if word[at] == 'a' {
+					targets = append(targets, value)
+				}
 			}
 		}
 		if !slices.Contains([]string{"declare", "typeset", "local", "export", "readonly"}, command) {
@@ -396,6 +445,59 @@ func envShellCode(script string) (string, error) {
 		}
 	}
 	return strings.ReplaceAll(string(code), "\\\n", " "), nil
+}
+
+// envShellCommandWords are the commands that envShellCommandRE reads, and
+// the command and builtin that may come before one.
+const envShellCommandWords = " declare typeset local export readonly read mapfile readarray printf getopts for select let eval coproc source . command builtin "
+
+// envShellQuotedCommand returns the first word of code that quotes or escapes
+// one of envShellCommandWords and has an argument after it, as in "export" X
+// or \export X, which bash runs as that command. It reads quotes as
+// envShellCode does, so it may refuse such a word in a string too.
+func envShellQuotedCommand(code string) string {
+	var plain strings.Builder
+	start, quote, quoted := -1, byte(0), false
+	for i := 0; i <= len(code); i++ {
+		c := byte(' ') // the end of code ends its last word
+		if i < len(code) {
+			c = code[i]
+		}
+		if start < 0 && strings.IndexByte(" \t\n;&|()<>`", c) < 0 {
+			start = i
+		}
+		switch {
+		case quote == '\'' && c == '\'', quote == '"' && c == '"':
+			quote = 0
+		case quote == '\'':
+			plain.WriteByte(c)
+		case c == '\\' && i+1 < len(code):
+			i, quoted = i+1, true
+			plain.WriteByte(code[i])
+		case quote == '"':
+			plain.WriteByte(c)
+		case c == '$' && i+1 < len(code) && (code[i+1] == '\'' || code[i+1] == '"'):
+			i, quote, quoted = i+1, code[i+1], true // $'...' or $"..."
+		case c == '\'' || c == '"':
+			quote, quoted = c, true
+		case strings.IndexByte(" \t\n;&|()<>`", c) >= 0:
+			if quoted && strings.Contains(envShellCommandWords, " "+plain.String()+" ") && envShellArgued(code[i:]) {
+				return code[start:i]
+			}
+			start, quoted = -1, false
+			plain.Reset()
+		default:
+			plain.WriteByte(c)
+		}
+	}
+	return ""
+}
+
+// envShellArgued reports whether a word starts the text after the end of a
+// command word, on the same command.
+func envShellArgued(rest string) bool {
+	rest = strings.TrimLeft(rest, " \t")
+	return rest != "" && strings.IndexByte("\n;&|)<>`", rest[0]) < 0
 }
 
 // envShellWords returns the words of the command at the start of text,

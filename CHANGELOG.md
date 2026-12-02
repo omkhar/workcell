@@ -281,6 +281,14 @@ The fixes are below.
 - `internal/metadatautil/env_runtime_names.go` reads the names that the runtime
   sets and fails on a form that it cannot read, such as `eval`. The env reader
   fails on a file under `bundle/` that is neither JavaScript nor known data.
+- `internal/metadatautil/env_inventory.go` fails on a load, fork or spawn of a
+  data file other than JSON, which Node would run unscanned. The scope guard
+  holds an env object under any key that names an env, such as `envVars`.
+  `internal/metadatautil/env_runtime_names.go` reads or refuses each form that
+  it skipped. The forms are a launcher `-e` value on the next line, a quoted or
+  escaped command word and `printf -vNAME`. They also cover Rust `.env (` and
+  `libc::setenv`, an exec call's own env, and a Dockerfile line continued with
+  blanks after the backslash or CRLF.
 
 ### Fixed
 

@@ -891,6 +891,34 @@ func TestReadBundleEnvRefusesLoadableFiles(t *testing.T) {
 	}
 }
 
+// A load of a data file other than JSON runs it as JavaScript unscanned, so
+// the read refuses it, whether the path is a string, a template or a variable.
+func TestReadBundleEnvRefusesDataLoads(t *testing.T) {
+	t.Parallel()
+
+	for _, src := range []string{
+		`require("./notes.md");`, `__require('./x.TOML');`, "import(`./${dir}/run.mdx`);",
+		`fork(path.join(__dirname, "p.toml"));`, `new Worker("./w.png", {});`, `require ( "THIRD_PARTY_NOTICES" )`,
+		`cp.spawnSync(process.execPath, [join(d, "x.sb")]);`, `execFile("node", ["a.mmd"]);`, `process.dlopen(m, "a.md");`,
+		`let p; p = "./run.md"; require(p);`, `const s = dir + '/x.toml'; createRequire(u)(s)`, `fork($s); var $s = "y.md"`, "fork(`${d}/w.sb${s}`);", `fork("a\")", "b.md");`,
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.A;\n"+src)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "loads a data file") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want an error", src, err)
+		}
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), strings.Join([]string{
+		`process.env.A;`, `require("./data.json"); require("fs"); import("./chunk.js");`,
+		`const c = "/etc/x.json"; require(c); fs.readFileSync("README.md"); p.require; x.import("a.md");`,
+		`requireX("a.md"); xequire("a.md"); const n = "notes.md"; require(m); spawn("git", ["log"]); #fork("a.md");`,
+	}, "\n"))
+	if entries, err := ReadBundleEnv(bundle); err != nil || len(entries) == 0 || entries[0].Key != "A" {
+		t.Fatalf("ReadBundleEnv() with loads of code = %v, %v, want A", entries, err)
+	}
+}
+
 // TestParseBundleEnvWalksInLinearWork feeds the reader shapes that once
 // rescanned a chain, a name or a list per use, and counts the bytes it walks
 // and the heap bytes it allocates for n and 4n. It warms up at 4n, and holds
