@@ -2,7 +2,7 @@
   "host_artifacts": [
     {
       "repo_path": "scripts/workcell",
-      "sha256": "9cbba2dcd6475a4313b9b232f5a2419b1488c1b668a5e2a8cdff6924390e96c0"
+      "sha256": "1aab09f3ac046537fb60dc0f1bfa88540b971bad1e7176c58d98ecb563f658b1"
     },
     {
       "repo_path": "scripts/check-publish-commit-signatures.sh",
