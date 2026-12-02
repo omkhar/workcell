@@ -37,7 +37,7 @@ internal/metadatautil	CheckHardenedIO	61762c72,79a072eb	the prefix checks a repo
 internal/metadatautil	CheckProviderBumpPolicy	1f13431f,af3fe681,c21ac8c0,d846cb62	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	CheckRetentionPolicy	d283c5af	the prefix checks a decoded workflow step uses: value
 internal/metadatautil	CheckShellPortability	eab50892	unreviewed debt: review the subject, then port or justify
-internal/metadatautil	checkUpstreamRefreshScopePatch	08c8273a,195f2d2f,267e1d13,3b9e35f7,403d437c,46e75f55,4f7261cd,522f3ee5,5cf7749c,5f5f1bd7,644ce5ab,681bc890,6bf5d008,77f5ca38,8014271c,93f3731a,9b16614c,9b16614c,a18e721f,ae313b5a,b49b7042,b4c40b22,d7796e1b,ea9117b3,f1803ee9,f1803ee9	the prefix reads the unified-diff line marker of a patch
+internal/metadatautil	checkUpstreamRefreshScopePatch	08c8273a,195f2d2f,267e1d13,3b9e35f7,403d437c,46e75f55,4f7261cd,522f3ee5,5cf7749c,5f5f1bd7,644ce5ab,681bc890,6bf5d008,77f5ca38,8014271c,93f3731a,9b16614c,9b16614c,a18e721f,ae313b5a,b144f85e,b49b7042,b4c40b22,c31a637a,d5bb3b80,d7796e1b,ea9117b3,f1803ee9,f1803ee9,fdcb0cae	the prefix reads the unified-diff line marker of a patch
 internal/metadatautil	CheckV1ContractFreezeGitHistory	955393cb,b52743e3	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	ControlPlaneParityRows	5c9accb0	the prefix checks a decoded manifest path
 internal/metadatautil	ExtractClaudeSHA	12673cae,434decf4,52c2bb79	debt: regexp over Dockerfile text; read the parsed RUN case arm

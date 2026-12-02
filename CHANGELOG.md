@@ -272,10 +272,13 @@ The fixes are below.
   CLI. It fails when the CLI help shows an option or a top-level command that
   the adapter manifest does not classify. The provider pin updater restamps
   the fixtures.
-- Container smoke checks the env inventory of the Gemini CLI bundle in
-  `tests/fixtures/env/gemini.txt`, and repository validation checks its classes.
-- The upstream refresh unsets each new Gemini env name in the provider wrapper.
-  The scope guard does not yet admit this, so such a bump waits for a person.
+- Container smoke now checks the env inventory of the Gemini CLI bundle. The
+  fixture `tests/fixtures/env/gemini.txt` lists each named read and dynamic
+  use. Each entry is pinned, set by Workcell or
+  passed for a stated reason, and repository validation checks the classes.
+- The upstream refresh unsets each new Gemini env name in the provider wrapper,
+  and classes a new or changed dynamic entry `recorded`. A name that the
+  refresh cannot pin waits for a person, with `needs-human-review`.
 
 ### Fixed
 
