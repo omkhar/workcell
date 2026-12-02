@@ -635,6 +635,15 @@ func TestRuntimeScriptProloguesClearBashStartupFilesForChildren(t *testing.T) {
 	}
 }
 
+// safeGitWrapperProbe gives a probe the launcher's safe Git wrapper, which the
+// index helpers read through, and plain stand-ins for the two host command
+// runners. %[1]s is the launcher path, as in each probe that uses it.
+const safeGitWrapperProbe = `eval "$(sed -n -e '/^workspace_git_filter_override_args() {$/,/^}$/p' -e '/^run_workspace_safe_git_command_in_dir() {$/,/^}$/p' %[1]s)"
+run_clean_host_command() { "$@"; }
+run_clean_host_command_in_dir() { local dir="$1"; shift; (cd "${dir}" && "$@"); }
+HOST_GIT_BIN="$(command -v git)"
+`
+
 // Gemini reads <cwd>/.gemini/.env ahead of the managed ~/.gemini/.env, and
 // advanced.ignoreLocalEnv does not cover that path, so the control-plane mask
 // must not materialize a tracked .gemini/.env.
@@ -646,8 +655,7 @@ func TestWorkcellShadowDirSkipsGeminiDotEnv(t *testing.T) {
 	shadowRoot := t.TempDir()
 	probe := fmt.Sprintf(`set -euo pipefail
 eval "$(sed -n -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^git_index_materialize_regular_file() {$/,/^}$/p' -e '/^git_index_populate_shadow_dir() {$/,/^}$/p' %[1]s)"
-run_clean_host_command() { "$@"; }
-CONTROL_PLANE_SHADOW_ROOT=%[3]s
+`+safeGitWrapperProbe+`CONTROL_PLANE_SHADOW_ROOT=%[3]s
 cd %[2]s
 git init -q
 for dir in .gemini nested/.gemini; do
@@ -681,8 +689,7 @@ func TestGitIndexControlPlaneDirRoots(t *testing.T) {
 	workspace := t.TempDir()
 	probe := fmt.Sprintf(`set -euo pipefail
 eval "$(sed -n -e '/^WORKSPACE_CONTROL_PLANE_DIRS=($/,/^)$/p' -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^git_index_control_plane_dir_roots() {$/,/^}$/p' %[1]s)"
-run_clean_host_command() { "$@"; }
-cd %[2]s
+`+safeGitWrapperProbe+`cd %[2]s
 git init -q
 for path in .amp/settings.json nested/.amp/plugins/p.js .goose/config.yaml x/.agents/plugins/p/hooks.json .codex/config.toml .github/hooks/h.json x/.agents/skills/s.md y/.github/hooks/h.json .ampx/a plain.txt; do
   mkdir -p "$(dirname "${path}")"
@@ -727,8 +734,7 @@ func TestWorkspaceControlPlaneNestedFilePaths(t *testing.T) {
 	workspace := t.TempDir()
 	probe := fmt.Sprintf(`set -euo pipefail
 eval "$(sed -n -e '/^WORKSPACE_CONTROL_PLANE_NESTED_FILES=(/p' -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^workspace_control_plane_nested_file_paths() {$/,/^}$/p' %[1]s)"
-run_clean_host_command() { "$@"; }
-cd %[2]s
+`+safeGitWrapperProbe+`cd %[2]s
 git init -q
 for path in .goosehints a/b/.goosehints e/.goosehints d/.goosehints.bak; do
   mkdir -p "$(dirname "${path}")"
@@ -748,6 +754,55 @@ workspace_control_plane_nested_file_paths %[2]s | LC_ALL=C sort -zu | tr '\0' ' 
 	want := ".goosehints a/b/.goosehints c/.goosehints e/.goosehints "
 	if code != 0 || output != want {
 		t.Fatalf("workspace_control_plane_nested_file_paths = %q (exit %d), want %q", output, code, want)
+	}
+}
+
+// TestWorkspaceIndexReadsDoNotRunWorkspaceFsmonitor reads the index of a
+// workspace whose own Git config names a core.fsmonitor program, through each
+// launcher helper that reads it. Git runs that program each time it reads an
+// index, and the config is workspace content, so no helper may run it. The
+// control reads the same index with plain git and must run it.
+func TestWorkspaceIndexReadsDoNotRunWorkspaceFsmonitor(t *testing.T) {
+	t.Parallel()
+
+	scriptPath := filepath.Join(repoRoot(t), "scripts", "workcell")
+	workspace := t.TempDir()
+	shadowRoot := t.TempDir()
+	// Git executes the program, so it needs an exec-capable directory.
+	fixtureRoot := shortStartupProbeDir(t)
+	marker := filepath.Join(fixtureRoot, "fsmonitor.marker")
+	program := filepath.Join(fixtureRoot, "fsmonitor.sh")
+	writeExecFile(t, program, []byte("#!/bin/sh\nprintf 'fsmonitor invocation\\n' >>"+ShellQuote(marker)+"\n"), 0o755)
+
+	probe := fmt.Sprintf(`set -euo pipefail
+eval "$(sed -n -e '/^WORKSPACE_CONTROL_PLANE_DIRS=($/,/^)$/p' -e '/^WORKSPACE_CONTROL_PLANE_NESTED_FILES=(/p' -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^git_index_has_path() {$/,/^}$/p' -e '/^git_index_path_mode() {$/,/^}$/p' -e '/^git_index_materialize_regular_file() {$/,/^}$/p' -e '/^git_index_populate_shadow_dir() {$/,/^}$/p' -e '/^workspace_control_plane_nested_file_paths() {$/,/^}$/p' -e '/^git_index_control_plane_dir_roots() {$/,/^}$/p' %[1]s)"
+`+safeGitWrapperProbe+`CONTROL_PLANE_SHADOW_ROOT=%[3]s
+cd %[2]s
+git init -q
+mkdir -p .codex
+printf 'x\n' >.codex/config.toml
+printf 'x\n' >.goosehints
+git add -A
+git config core.fsmonitor %[4]s
+git_index_has_path %[2]s .codex/config.toml
+[[ "$(git_index_path_mode %[2]s .codex/config.toml)" == 100644 ]]
+git_index_materialize_regular_file %[2]s .codex/config.toml %[3]s/files/config.toml
+git_index_populate_shadow_dir %[2]s .codex %[3]s/dirs/.codex
+[[ "$(workspace_control_plane_nested_file_paths %[2]s | LC_ALL=C sort -zu | tr '\0' ' ')" == ".goosehints " ]]
+[[ "$(git_index_control_plane_dir_roots %[2]s | LC_ALL=C sort -zu | tr '\0' ' ')" == ".codex " ]]
+if [[ -e %[5]s ]]; then
+  echo "a launcher index read ran the workspace core.fsmonitor program"
+  exit 1
+fi
+git ls-files >/dev/null
+if [[ ! -e %[5]s ]]; then
+  echo "control: a plain index read did not run the workspace core.fsmonitor program"
+  exit 1
+fi
+`, ShellQuote(scriptPath), ShellQuote(workspace), ShellQuote(shadowRoot), ShellQuote(program), ShellQuote(marker))
+	code, output := runBashProbe(t, probe, nil)
+	if code != 0 {
+		t.Fatalf("launcher index reads on a workspace with core.fsmonitor: exit %d: %s", code, output)
 	}
 }
 
