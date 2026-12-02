@@ -7300,6 +7300,34 @@ if [[ "$(id -u)" -ne 0 ]]; then
   grep -q 'could not inventory the Git directory for a commondir file' /tmp/workcell-commondir-walk.out
 fi
 
+# The launcher reads the workspace Git index on the host at each launch. Git
+# runs the program that core.fsmonitor names each time it reads an index, and
+# the Git config of the workspace is workspace content. A dry-run must not run
+# that program. The control reads the same index with plain git and must run it.
+INDEX_FSMONITOR_ROOT="${BARRIER_VERIFY_ROOT}/index-fsmonitor-root"
+INDEX_FSMONITOR_REPO="${INDEX_FSMONITOR_ROOT}/repo"
+INDEX_FSMONITOR_MARKER="${INDEX_FSMONITOR_ROOT}/fsmonitor.log"
+mkdir -p "${INDEX_FSMONITOR_ROOT}"
+cat >"${INDEX_FSMONITOR_ROOT}/fsmonitor.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'fsmonitor-invoked\n' >>"${INDEX_FSMONITOR_MARKER}"
+exit 0
+EOF
+chmod +x "${INDEX_FSMONITOR_ROOT}/fsmonitor.sh"
+git init -q -b master "${INDEX_FSMONITOR_REPO}"
+git -C "${INDEX_FSMONITOR_REPO}" config core.fsmonitor "${INDEX_FSMONITOR_ROOT}/fsmonitor.sh"
+run_workcell_verify --agent codex --no-default-injection-policy --workspace "${INDEX_FSMONITOR_REPO}" --dry-run >/tmp/workcell-index-fsmonitor.out 2>&1
+if [[ -e "${INDEX_FSMONITOR_MARKER}" ]]; then
+  echo "Expected the launcher to read the workspace Git index without running the workspace core.fsmonitor program" >&2
+  exit 1
+fi
+git -C "${INDEX_FSMONITOR_REPO}" ls-files >/tmp/workcell-index-fsmonitor-control.out 2>&1
+if [[ ! -e "${INDEX_FSMONITOR_MARKER}" ]]; then
+  echo "Expected a plain index read to run the fixture core.fsmonitor program" >&2
+  exit 1
+fi
+
 if ! grep -q 'WORKCELL_PROVIDER_E2E_RESTORE_ENV_FILE' "${ROOT_DIR}/scripts/provider-e2e.sh"; then
   echo "Expected provider-e2e secret preservation to use a restore env file" >&2
   exit 1
