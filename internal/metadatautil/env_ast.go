@@ -41,10 +41,13 @@ type envAST struct {
 	ofs         map[js.IExpr]envOf  // what of found for a node
 	props       map[envProp]*js.Var // what a property or a function's return holds
 	propReads   []envPropRead
-	named       *js.Var  // the holder of this.p, and of p by name alone
-	global      *js.Var  // the holder of globalThis.p, window.p, global.p and self.p
-	self        *js.Var  // the object literal whose method this is, if any
-	close       js.IExpr // the read in groups before a property: (getEnv()).X
+	named       *js.Var              // the holder of this.p, and of p by name alone
+	global      *js.Var              // the holder of globalThis.p, window.p, global.p and self.p
+	self        *js.Var              // the object literal whose method this is, if any
+	thises      map[*js.Var]*js.Var  // that of const that = this, and the holder of this there
+	copies      map[js.IExpr]*js.Var // what a copy a pattern takes keys of holds: {A} = {...process.env}
+	names       []envRef             // the keys such patterns take, "" for a computed one
+	close       js.IExpr             // the read in groups before a property: (getEnv()).X
 	closes      int
 	fn          envFn // the function whose body this is
 	params      map[*js.Var]envParam
@@ -288,8 +291,10 @@ var envEntryMethods = map[string]bool{"filter": true, "map": true, "sort": true,
 func (a *envAST) holder(x js.IExpr) *js.Var {
 	switch n := envUnwrap(x).(type) {
 	case *js.Var:
-		if a.of(n).k == envKindGlobal {
+		if root := envRoot(n); root.Decl == js.NoDecl && a.of(n).k == envKindGlobal { // not var self = this
 			return a.global
+		} else if this, ok := a.thises[root]; ok { // const that = this
+			return this
 		}
 		return envRoot(n)
 	case *js.LiteralExpr:
@@ -301,6 +306,19 @@ func (a *envAST) holder(x js.IExpr) *js.Var {
 }
 
 // lookup returns the variable that holds what key holds, or one of its name
+// stores returns the keys a store to property y of x goes to: its holder's
+// and, for this in an object literal's method, named's too, since the method
+// may run on another object (Object.create, a mixin, setup.call(this)).
+func (a *envAST) stores(x js.IExpr, y string) []envProp {
+	if h := a.holder(x); h == nil {
+		return nil
+	} else if h == a.self {
+		return []envProp{{h, y}, {a.named, y}}
+	} else {
+		return []envProp{{h, y}}
+	}
+}
+
 // alone, if pass one met it.
 func (a *envAST) lookup(key envProp) *js.Var {
 	if v := a.props[key]; v != nil {
@@ -348,10 +366,17 @@ func (a *envAST) into(e js.IExpr, key envProp) {
 		a.into(n.X, key)
 		a.into(n.Y, key)
 	case *js.BinaryExpr:
-		if n.Op == js.OrToken || n.Op == js.NullishToken {
+		op := slices.Index(envAssignOps, n.Op)
+		if x, ok := n.X.(*js.Var); ok && op >= 0 && op < 4 { // o.p = v = process.env: v's value, walked with v
+			a.keep(envOf{v: envRoot(x)}, key)
+		} else if x, ok := n.X.(*js.DotExpr); ok && op >= 0 && op < 4 { // o.p = o.q = process.env: o.q's
+			if y, ok := envName(x.Y); ok && a.holder(x.X) != nil {
+				a.keep(envOf{v: a.prop(a.stores(x.X, string(y))[0])}, key)
+			}
+		} else if n.Op == js.OrToken || n.Op == js.NullishToken {
 			a.into(n.X, key)
-		}
-		if op := slices.Index(envAssignOps, n.Op); op >= 0 && op < 4 || n.Op == js.OrToken || n.Op == js.NullishToken || n.Op == js.AndToken {
+			a.into(n.Y, key)
+		} else if op >= 0 && op < 4 || n.Op == js.AndToken {
 			a.into(n.Y, key)
 		}
 	case *js.ObjectExpr:
@@ -685,7 +710,41 @@ func (a *envAST) element(element js.BindingElement, decl bool) {
 	if value, ok := envLiteralString(element.Default); decl && ok && !a.second {
 		a.values[envRoot(v)] = value
 	}
+	if this, ok := element.Default.(*js.LiteralExpr); ok && this.TokenType == js.ThisToken && !a.second {
+		a.thises[envRoot(v)] = a.holder(this) // const that = this
+	}
 	a.value(element.Default, v, envFn{v: envRoot(v)})
+}
+
+// copied gives a pattern that takes keys of a copy of an object, such as
+// const {A} = {...process.env} or Object.freeze(process.env), what the copy
+// holds, and in pass two notes its literal keys as names when that is
+// process.env: no receiver's text shows them.
+func (a *envAST) copied(e js.IExpr, keys []*js.PropertyName) (envOf, bool) {
+	switch n := envUnwrap(e).(type) {
+	case *js.ObjectExpr:
+	case *js.CallExpr:
+		if !envCopies[envPath(n.X)] && envPath(n.X) != "Object.assign" && envCopied(n) == nil {
+			return envOf{}, false
+		}
+	default:
+		return envOf{}, false
+	}
+	v := a.copies[e]
+	if v == nil {
+		v = &js.Var{}
+		a.copies[e] = v
+	}
+	a.into(e, envProp{v, ""})
+	held := a.prop(envProp{v, ""})
+	if a.second && a.isEnv(held) {
+		for _, key := range keys {
+			if key != nil {
+				a.names = append(a.names, envRef{name: envKeyName(*key), gap: a.prev})
+			}
+		}
+	}
+	return envOf{v: held}, true
 }
 
 // destructure gives each name of pattern b what its part of e, holding o,
@@ -696,6 +755,13 @@ func (a *envAST) destructure(e js.IExpr, o envOf, b js.IBinding) {
 	case *js.Var:
 		a.seed(o, n)
 	case *js.BindingObject:
+		keys := make([]*js.PropertyName, len(n.List))
+		for i, item := range n.List {
+			keys[i] = item.Key
+		}
+		if c, ok := a.copied(e, keys); ok { // const {A, ...rest} = {...process.env}
+			o = c
+		}
 		for _, item := range n.List {
 			if item.Key != nil {
 				a.destructure(nil, step(o, envKeyName(*item.Key)), item.Value.Binding)
@@ -727,11 +793,18 @@ func (a *envAST) target(e js.IExpr, o envOf, x js.IExpr) {
 		a.seed(o, t)
 	case *js.DotExpr: // ({env: o.e} = process)
 		if y, ok := envName(t.Y); ok {
-			if h := a.holder(t.X); h != nil {
-				a.keep(o, envProp{h, string(y)})
+			for _, key := range a.stores(t.X, string(y)) {
+				a.keep(o, key)
 			}
 		}
 	case *js.ObjectExpr:
+		keys := make([]*js.PropertyName, len(t.List))
+		for i, property := range t.List {
+			keys[i] = property.Name
+		}
+		if c, ok := a.copied(e, keys); ok { // ({A, ...rest} = {...process.env})
+			o = c
+		}
 		for _, property := range t.List {
 			if property.Name != nil {
 				a.target(nil, step(o, envKeyName(*property.Name)), property.Value)
@@ -986,20 +1059,25 @@ func (a *envAST) walk(e js.IExpr, to *js.Var, fn envFn, role int) {
 			if into = into && to == nil; into {
 				to = t // the copy is t itself
 			}
-			key := envProp{}
+			var keys []envProp
 			if d, ok := n.Args.List[0].Value.(*js.DotExpr); ok { // Object.assign(o.vars, process.env)
 				if y, ok := envName(d.Y); ok {
-					key = envProp{a.holder(d.X), string(y)}
+					keys = a.stores(d.X, string(y))
 				}
 			}
+			this, _ := n.Args.List[0].Value.(*js.LiteralExpr)
 			for _, arg := range n.Args.List {
 				if t != nil && arg.Value != t {
 					a.seed(a.of(arg.Value), t)
 				}
-				if key.v != nil {
+				for _, key := range keys {
 					a.into(arg.Value, key)
 				}
-				a.walk(arg.Value, to, envFn{}, role)
+				if _, ok := arg.Value.(*js.ObjectExpr); ok && to == nil && this != nil && this.TokenType == js.ThisToken {
+					a.walk(arg.Value, a.holder(this), envFn{}, role) // Object.assign(this, {vars: process.env})
+				} else {
+					a.walk(arg.Value, to, envFn{}, role)
+				}
 			}
 			return
 		}
@@ -1045,8 +1123,8 @@ func (a *envAST) binary(n *js.BinaryExpr) {
 			return
 		}
 		if y, ok := envName(x.Y); ok && op < 4 { // opts.vars = process.env
-			if h := a.holder(x.X); h != nil {
-				a.into(n.Y, envProp{h, string(y)})
+			for _, key := range a.stores(x.X, string(y)) {
+				a.into(n.Y, key)
 			}
 		}
 		a.expr(x, envRoleBind)
@@ -1135,6 +1213,7 @@ func (a *envAST) analyze(ast *js.AST) {
 	a.kinds, a.flows, a.steps, a.params = map[*js.Var]int{}, map[*js.Var][]*js.Var{}, map[*js.Var][]envStep{}, map[*js.Var]envParam{}
 	a.writes, a.values, a.helpers, a.imported, a.imports = map[*js.Var]int{}, map[*js.Var]string{}, map[envFn][]int{}, map[string]bool{}, map[string]int{}
 	a.top, a.ofs, a.props, a.named, a.global = &ast.Scope, map[js.IExpr]envOf{}, map[envProp]*js.Var{}, &js.Var{}, &js.Var{}
+	a.thises, a.copies = map[*js.Var]*js.Var{}, map[js.IExpr]*js.Var{}
 	a.stmts(ast.List)
 	for _, r := range a.propReads {
 		if v := a.lookup(r.key); v != nil {
@@ -1254,6 +1333,11 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 				dynamic.add("unsure place "+text, ref.gap)
 			} else {
 				reads = append(reads, envReceiver{start: ref.at, end: end, direct: !ref.alone, positional: true, member: ref.member, text: text})
+			}
+		}
+		for _, ref := range a.names { // const {A} = {...process.env}
+			if ref.name == "" || !add(ref.name, true) {
+				dynamic.add("{...} = copy", ref.gap)
 			}
 		}
 		for _, k := range a.keys {
