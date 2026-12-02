@@ -109,7 +109,7 @@ internal/metadatautil	TestParseBundleEnvAliases	d32018da	test filter: leaves out
 internal/metadatautil	envAST.helperCall	2a9eb810,5172a0df,b72b00aa,bf404752,e0d9282a	reads a callee name the syntax tree gives (a helper named for env) and the text of a call argument, which parseEnvKey reads as a bracket key
 internal/metadatautil	envASTScan	487009ec	strips the digits a minifier adds to a variable name the syntax tree gives, so an entry reads the same across bundles
 internal/metadatautil	GeminiWrapperEnv	1b88d16b,48b9dee7,605b23ac,a9a8781c,b12e986c	unreviewed debt: the Gemini exec sits in a case branch that ShellInvocations drops, so its assignments and the pin_runtime_env and sanitize_provider_env calls are matched as text; the pins read GeminiWrapperPins
-internal/metadatautil	GeminiWrapperPins	30242f21,4ebf027b,97dcab27,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text, as are the unset -v lines under the reconcile marker; the single exports read ShellInvocations
+internal/metadatautil	GeminiWrapperPins	4ebf027b,8068afbf,97dcab27,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text, as are the lines under the reconcile marker, where any line but unset -v NAME fails closed; the single exports read ShellInvocations
 internal/metadatautil	ParseEnvInventory	089fe9c5,25b89065,66d48dcc,ccc391d7	the patterns check a field of the tab-separated fixture that the parser split, not free text
 internal/metadatautil	TestEnvInventoryWriteKeepsClasses	658ef26c,bbf60aaa,f6026108	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	TestReconcileEnvInventory	0a77f476,119fa2c0,54e71c59,5a32c2f7,6940581b,7b2a614e,ad5095c6,c04b23fb,cedd0a88	a test assertion on the refusal text or rendered output that the test itself produces
@@ -117,10 +117,13 @@ internal/metadatautil	TestReconcileEnvInventoryKeepsPinnedFamilies	ba44e7a3,ecbb
 internal/metadatautil	checkPinnedEnvFamily	129feb29,52c7fa12,a9172efd	the patterns compare decoded fixture keys and pinned names, not file content
 internal/metadatautil	envExportedNames	2dfef71a	the cut splits an export argument that ShellInvocations decoded, not file content
 internal/metadatautil	envFamilyStar	0f4fd849,45e5b267,c510c0a0,f670c9b1,f819eaeb	the patterns compare a decoded fixture key with a pinned name, not file content
-internal/metadatautil	EnvRuntimeNames	418afed3,4b3e0c2f,51275ece,523fedbb,528c0798,b35207f6,c94d39a7,cfd13f52	the patterns read the -e, set_var, source and export lines of the runtime sources, which have no decoder here; an extra name only holds a new read for a review
+internal/metadatautil	EnvRuntimeNames	10799b90,2ff6a402,3ee522fd,4b3e0c2f,51275ece,523fedbb,6a75edf9,79eb2ffe,80570c80,b35207f6,cfd13f52,f674b63d	the patterns read the -e, --env, set_var and source lines of the runtime sources, which have no decoder here, and fail closed on a name that they cannot spell; an extra name only holds a new read for a review
+internal/metadatautil	envShellNames	08f426be,0ec49a8e,25fa450f,30a919b0,3b5946a1,5b14d073,6cee0990,739af6b4,791b8feb,9de045f6,b0b6b2ed,d4f191c2,e016435a,e93a10a7	the patterns read every assignment and declaration of the runtime scripts as text, comments aside, so a branch or a function that never runs still counts; a dynamic name, a nameref or eval fails closed, and an extra name only holds a new read for a review
+internal/metadatautil	envShellWords	33d56f0d	the scan splits the words of one declaration with its quotes and substitutions, as bash does; a word that it cannot read as a name is not held, and envShellNames fails closed on one that starts with a variable
 internal/metadatautil	TestEnvHeldNamesCoverBash	95594e2a	a test that reads the variable listing of a clean bash
 internal/metadatautil	TestEnvRuntimeNames	05280464	a test assertion on the refusal text or rendered output that the test itself produces
-internal/metadatautil	envDockerfileNames	1a333dff,6feb4b7a,df6fbd65,f837012c	the patterns read the FROM and ENV instructions of the Dockerfile, which has no decoder here; an extra name only holds a new read for a review
+internal/metadatautil	envDockerfileNames	1a333dff,4919afa1,6feb4b7a,df6fbd65,f837012c	the patterns read the FROM and ENV instructions of the Dockerfile, which has no decoder here, and fail closed on an ENV key with a variable in it; an extra name only holds a new read for a review
+internal/metadatautil	envLoadable	5d8a2c74	the checks read a file name extension and the first four bytes of a bundle file against fixed magic numbers; a match fails the scan closed
 internal/metadatautil	envHeldName	7e7b0b8a	the prefixes compare a decoded fixture key with the static bash, loader and glibc families, not file content
 internal/metadatautil	envContextTokens	08247807,33e9136f,37719ecc,a7c6742d,b8c06228	the tokenizer only fingerprints the code around a use that the parser already found; it skips comments and keeps short keywords, and decides no entry or class
 internal/metadatautil	pinGeminiEnv	0391297c,55c95ed6,89ca9d1f,d7852a86	the cuts find the one marker line in sanitize_gemini_sandbox_env and fail closed unless it is there exactly once; check then reads the pins back through GeminiWrapperPins
@@ -414,7 +417,7 @@ internal/metadatautil	rustupChecksumRequest	82097558	unreviewed debt: review the
 internal/metadatautil	sanitizedScriptEnvironment	1a8ceb50,2fada460	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scanDebianPackageStanzas	2f2776d5,6c69f878,f89ede85	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scanDocLanguage	07905f3a,103fdf3f,1ce242b0,33dee461,92ab844e,9c21c578,b4dbdf15,e0bbc22e,f65b939e	unreviewed debt: review the subject, then port or justify
-internal/metadatautil	scopeGuardEnvChange.add	4fa055f0,dfb92eac	the prefix reads the unified-diff line marker of a patch
+internal/metadatautil	scopeGuardEnvChange.add	17a3e309,dfb92eac	the prefix reads the unified-diff line marker of a patch and the fixed unset -v of a pin line that the pin pattern already matched
 internal/metadatautil	scopeGuardFlagStampOf	b2828d84,d41f08d7	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scopeGuardLockProblem	a2aec4e9,bb6c3c04,becf82f2,c1db2e6b	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	scopeGuardLockResolvedRE	4db60d5f	unreviewed debt: review the subject, then port or justify

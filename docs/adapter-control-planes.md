@@ -190,11 +190,16 @@ dynamic entry `recorded`, which only the env guard covers. A name that the
 refresh cannot pin holds the PR with `needs-human-review`.
 
 A name that bash, the loader or glibc reads also waits for a person. The pin
-runs in the middle of the wrapper. So an unset `POSIXLY_CORRECT` would change
-nothing, but an unset `IFS` or `PATH` would change the wrapper, and an unset of
-the readonly `UID` would stop it. A name that the runtime sets waits too.
+runs in the middle of the wrapper. An unset `PATH` or `LD_PRELOAD` would change
+the rest of the wrapper and its children. An unset of the readonly `UID` would
+stop it. A name that the runtime sets waits too.
+
 `EnvRuntimeNames` in `internal/metadatautil/env_runtime_names.go` reads those
-names from the Dockerfile, the launcher, the entrypoint and its libraries.
+names from the Dockerfile and the launcher. It also holds each variable that
+the entrypoint, the wrapper or one of their libraries assigns, in any form. It
+fails on a name that it cannot spell, such as an `eval`. The bundle reader in
+`internal/metadatautil/env_inventory.go` fails on a file under `bundle/` that
+Node can load besides JavaScript, such as a `.node` addon.
 
 The refresh unsets a name rather than set it empty, because an empty value
 reads as set where Gemini tests for presence or uses `??`. An empty

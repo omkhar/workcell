@@ -45,11 +45,11 @@ var envRuntimeNames = []string{
 }
 
 // envSystemNames are standard names that the reconcile does not pin, because
-// an empty value would break Gemini or its children, or, for "_", because bash
-// sets it for each command it runs, so a pin has no effect. Each takes the class
-// given here when the wrapper sets it or the fixture defines the reason, and
-// otherwise waits for a review. A name that envHeldName gives or the runtime
-// sets waits for a review too.
+// an unset or empty value would break Gemini or its children, or, for "_",
+// because bash sets it for each command it runs, so a pin has no effect. Each
+// takes the class given here when the wrapper sets it or the fixture defines
+// the reason, and otherwise waits for a review. A name that envHeldName gives
+// or the runtime sets waits for a review too.
 var envSystemNames = map[string]string{
 	"COLORTERM": "terminal", "COLUMNS": "terminal", "DISPLAY": "terminal", "LANG": "terminal", "LANGUAGE": "terminal",
 	"LC_ALL": "terminal", "LC_CTYPE": "terminal", "LC_MESSAGES": "terminal", "LC_NUMERIC": "terminal", "LC_TIME": "terminal",
@@ -364,8 +364,9 @@ func isEnvName(name string) bool {
 
 // GeminiWrapperPins returns the variables that sanitize_gemini_sandbox_env in
 // the provider wrapper always exports with a value, one by one or in its loop,
-// or unsets under envWrapperMarker. ShellInvocations drops comments, heredocs
-// and compound bodies, so an export under a condition does not count.
+// or unsets under envWrapperMarker, where any line but unset -v NAME is an
+// error. ShellInvocations drops comments, heredocs and compound bodies, so an
+// export under a condition does not count.
 func GeminiWrapperPins(wrapper string) (map[string]bool, error) {
 	_, body, ok := strings.Cut(wrapper, "\nsanitize_gemini_sandbox_env() {\n")
 	if ok {
@@ -377,7 +378,11 @@ func GeminiWrapperPins(wrapper string) (map[string]bool, error) {
 	pinned := map[string]bool{}
 	envExportedNames(body, true, pinned)
 	_, block, _ := strings.Cut(body, envWrapperMarker+"\n")
-	for _, m := range envMarkerPinRE.FindAllStringSubmatch(block, -1) {
+	for line := range strings.Lines(block) {
+		m := envMarkerPinRE.FindStringSubmatch(strings.TrimSuffix(line, "\n"))
+		if m == nil {
+			return nil, fmt.Errorf("sanitize_gemini_sandbox_env holds %q under its marker line, where only unset -v NAME lines go", line)
+		}
 		pinned[m[1]] = true
 	}
 	for _, m := range envWrapperLoopRE.FindAllStringSubmatch(body, -1) {
@@ -562,9 +567,8 @@ func CheckEnvInventory(root string) error {
 	if err != nil {
 		return err
 	}
-	// An empty pin would blank a value that the wrapper or the runtime sets
-	// before it, or change bash, the loader or glibc for the rest of the
-	// wrapper.
+	// A pin would drop a value that the wrapper or the runtime sets before
+	// it, or change bash, the loader or glibc for the rest of the wrapper.
 	for name := range pinned {
 		switch {
 		case set[name]:
@@ -580,7 +584,7 @@ func CheckEnvInventory(root string) error {
 		switch {
 		case entry.Kind == "name" && entry.Class == envClassPinned:
 			if !pinned[entry.Key] {
-				problems = append(problems, fmt.Sprintf("%s: %s is pinned, but sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh does not export it", path, entry.Key))
+				problems = append(problems, fmt.Sprintf("%s: %s is pinned, but sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh does not pin it", path, entry.Key))
 			}
 		case entry.Kind == "name" && entry.Class == envClassSet:
 			if !set[entry.Key] {

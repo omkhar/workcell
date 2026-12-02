@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"regexp"
@@ -1789,9 +1790,43 @@ func compareEnvEntries(a, b EnvInventoryEntry) int {
 }
 
 // ReadBundleEnv returns the entries of the .js, .mjs and .cjs files under dir.
-// It fails on a symlink, or past envBundleFiles files or envBundleLimit bytes.
+// It fails on a symlink, a file that is not regular, a file that Node or the
+// loader can run besides JavaScript (envLoadable), or past envBundleFiles
+// files or envBundleLimit bytes.
 func ReadBundleEnv(dir string) ([]EnvInventoryEntry, error) {
 	return readBundleEnv(dir, envBundleLimit, envBundleFiles)
+}
+
+// envLoadableExts and envLoadableMagic mark a native addon, WebAssembly, a
+// shared library, an executable, a script or TypeScript, which Node can load
+// or run and whose env reads the scan would miss.
+var (
+	envLoadableExts  = []string{".node", ".wasm", ".so", ".dylib", ".dll", ".exe", ".ts", ".mts", ".cts", ".tsx", ".jsx"}
+	envLoadableMagic = []string{"\x7fELF", "\x00asm", "MZ", "#!", "\xfe\xed\xfa\xce", "\xfe\xed\xfa\xcf", "\xce\xfa\xed\xfe", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe"}
+)
+
+// envLoadable reports whether the file at path is loadable, by its extension
+// or its first four bytes.
+func envLoadable(path string) (bool, error) {
+	if slices.Contains(envLoadableExts, strings.ToLower(filepath.Ext(path))) {
+		return true, nil
+	}
+	parent, leaf, err := rootio.OpenParentDirectoryNoFollow(path)
+	if err != nil {
+		return false, err
+	}
+	defer parent.Close()
+	file, err := rootio.OpenRegularFileAtNoFollow(parent, filepath.Base(leaf), "bundle")
+	if err != nil {
+		return false, err
+	}
+	defer file.Close()
+	head := make([]byte, 4)
+	n, err := io.ReadFull(file, head)
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return false, err
+	}
+	return slices.ContainsFunc(envLoadableMagic, func(magic string) bool { return strings.HasPrefix(string(head[:n]), magic) }), nil
 }
 
 func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEntry, error) {
@@ -1804,10 +1839,15 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			return err
 		case entry.Type()&fs.ModeSymlink != 0:
 			return fmt.Errorf("%s: a symlink", path)
-		case entry.IsDir() || !slices.Contains([]string{".js", ".mjs", ".cjs"}, filepath.Ext(path)):
+		case entry.IsDir():
 			return nil
 		case !entry.Type().IsRegular():
 			return fmt.Errorf("%s: not a regular file", path)
+		case !slices.Contains([]string{".js", ".mjs", ".cjs"}, filepath.Ext(path)):
+			if loadable, err := envLoadable(path); err != nil || loadable {
+				return cmp.Or(err, fmt.Errorf("%s: Node or the loader can run it, but the scan reads only JavaScript", path))
+			}
+			return nil
 		}
 		if files++; files > fileLimit {
 			return fmt.Errorf("%s holds more than %d JavaScript files", dir, fileLimit)

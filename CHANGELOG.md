@@ -282,8 +282,10 @@ The fixes are below.
   waits for a person, with `needs-human-review`.
 - The refresh also holds a new Gemini env name that bash, the loader or glibc
   reads, such as `POSIXLY_CORRECT` or `UID`. It holds a name that the runtime
-  sets, too. That is an `ENV` of the image, a `-e` of the launcher or an
-  export of the entrypoint or its libraries.
+  sets, too. That is an `ENV` of the image or a `-e` of the launcher. It is
+  also any variable that the entrypoint, the wrapper or their libraries assign.
+  `internal/metadatautil/env_runtime_names.go` fails on a form that names no
+  fixed variable, such as `eval`.
 - The scope guard admits a new pin only with a new pinned name in the fixture
   and a Gemini restamp. The env check in
   `internal/metadatautil/env_inventory_check.go` fails on a pin of a name that
@@ -292,7 +294,12 @@ The fixes are below.
 - The scope guard refuses an env entry that changes class at the same count
   and fingerprint, and a reason that goes with no user. Container smoke in
   `scripts/container-smoke.sh` fails when the Gemini package holds more than
-  `bundle/` and its package files.
+  `bundle/` and its package files. The env reader in
+  `internal/metadatautil/env_inventory.go` fails on a file under `bundle/`
+  that Node can load besides JavaScript, such as a `.node` addon.
+- The scope guard in `internal/metadatautil/upstream_refresh_scope_guard.go`
+  and the env check admit only `unset -v NAME` under the wrapper's marker
+  line, so an empty export fails.
 
 ### Fixed
 

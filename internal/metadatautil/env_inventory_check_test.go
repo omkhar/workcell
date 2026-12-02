@@ -28,13 +28,14 @@ sanitize_provider_env() {
 }
 
 sanitize_gemini_sandbox_env() {
+  local env_name=""
   export PINNED_ONE=""
-  # New Gemini env names: env-inventory reconcile pins each one below.
   for env_name in \
     LOOP_LOGS_ENDPOINT LOOP_TRACES_ENDPOINT \
     LOOP_LOGS_HEADERS LOOP_TRACES_HEADERS; do
     export "${env_name}="
   done
+  # New Gemini env names: env-inventory reconcile pins each one below.
 }
 
 pin_runtime_env
@@ -225,7 +226,7 @@ func TestReconcileEnvInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{envWrapperMarker + "\n  unset -v GOOGLE_API_CERTIFICATE_CONFIG\n", "\n  unset -v NEW_ONE\n", "\n  unset -v new_two\n  for env_name"} {
+	for _, want := range []string{envWrapperMarker + "\n  unset -v GOOGLE_API_CERTIFICATE_CONFIG\n", "\n  unset -v NEW_ONE\n", "\n  unset -v new_two\n}"} {
 		if !strings.Contains(string(wrapper), want) {
 			t.Errorf("wrapper lacks %q:\n%s", want, wrapper)
 		}
@@ -345,12 +346,32 @@ func writeEnvCheckRepo(t *testing.T, fixture string) string {
 var envRuntimeSources = map[string]string{
 	"runtime/container/Dockerfile": "FROM node AS base\nENV IMAGE_ONE=1 IMAGE_TWO=\"a b\"\nFROM golang AS builder\nENV BUILDER_ONLY=1\nFROM base AS runtime\nENV LEGACY_ONE value\n" +
 		"RUN x \\\n  ENV=no\nFROM runtime AS runtime-extra\nENV \\\n  EXTRA_ONE=1\nFROM base AS sibling\nENV SIBLING_ONLY=1\n",
-	"scripts/workcell":                                "#!/bin/bash\nDOCKER_RUN_BASE+=(\n  -e LAUNCH_ONE=\"${X}\"\n  -e \"LAUNCH_TWO=1\"\n)\n[[ -e NOT_A_NAME ]]\ngrep -e pattern file\n",
+	"scripts/workcell":                                "#!/bin/bash\nDOCKER_RUN_BASE+=(\n  -e LAUNCH_ONE=\"${X}\"\n  -e \"LAUNCH_TWO=1\"\n)\n[[ -e NOT_A_NAME ]]\ngit cat-file -e \"${x}\"\nargs+=(--rm -e LAUNCH_FOUR --env LAUNCH_FIVE=1 --env=LAUNCH_SIX)\n",
 	"scripts/lib/launcher/egress.sh":                  "args=(\n    -e LAUNCH_THREE\n)\n",
 	"runtime/container/rust/src/bin/launcher.rs":      "fn main() { launcher_common::set_env_var(\"RUST_ONE\", \"1\"); }\n#[cfg(test)]\nmod tests { fn t() { set_var(\"RUST_TEST_ONLY\", \"1\"); } }\n",
 	"runtime/container/rust/src/bin/common/common.rs": "pub fn f() { unsafe { env::set_var(\"RUST_TWO\", \"x\") }; }\n",
 	"runtime/container/entrypoint.sh":                 "#!/bin/bash\nsource /usr/local/libexec/workcell/lib.sh\nexport ENTRY_ONE=1\n# export COMMENT_ONLY=1\n",
-	"runtime/container/lib.sh":                        "f() {\n  if true; then\n    export LIB_ONE=1 LIB_TWO\n  fi\n  export \"${name}=x\"\n}\n",
+	"runtime/container/lib.sh": "f() {\n  if true; then\n    export LIB_ONE=1 LIB_TWO\n  fi\n  for name in LOOP_ONE \\\n    LOOP_TWO; do\n    export \"${name}=x\"\n  done\n  local lower_one=\"read ${x}\"\n" +
+		"  declare -gx DECL_ONE=1; typeset -x TYPESET_ONE; declare -a DECL_ARR=(a \"$b\") DECL_BARE\n  read -r -p \"${prompt}\" -a READ_ARR\n  PREFIX_ONE=1 exec true\n  env ENVCMD_ONE=1 true\n  printf -v PRINTF_ONE %s x\n  while IFS= read -r READ_ONE READ_TWO; do :; done <x\n" +
+		"  mapfile -t MAP_ONE <x\n  ARR_ONE+=(1) ARR_TWO[3]=x\n  : \"${DEFAULT_ONE:=1}\"\n  (( MATH_ONE++ ))\n  getopts ab OPT_ONE\n}\n",
+}
+
+// envRuntimeRefusals are forms that name no fixed variable, by the file that
+// holds them.
+var envRuntimeRefusals = []struct{ path, text string }{
+	{"runtime/container/lib.sh", "export \"${x}=1\"\n"},
+	{"runtime/container/lib.sh", "for x in \"$@\"; do export \"$x\"; done\n"},
+	{"runtime/container/lib.sh", "for x in A B; do :; done\nfor x in \"$@\"; do export \"${x}=1\"; done\n"},
+	{"runtime/container/lib.sh", "f() { eval \"$1=x\"; }\n"},
+	{"runtime/container/lib.sh", "declare -n ref=x\n"},
+	{"runtime/container/lib.sh", "if true; then read -r \"$x\"; fi\n"},
+	{"runtime/container/lib.sh", "printf -v \"$x\" y\n"},
+	{"runtime/container/entrypoint.sh", "source ./other.sh\n"},
+	{"runtime/container/Dockerfile", "FROM node AS runtime\nARG X\nENV ${X}=1\n"},
+	{"scripts/workcell", "args+=(\n  -e \"${name}=1\"\n)\n"},
+	{"scripts/workcell", "args+=(--rm -e \"${name}=1\")\n"},
+	{"scripts/workcell", "docker run --env \"$x\" image\n"},
+	{"scripts/workcell", "docker run --env-file env image\n"},
 }
 
 func TestEnvRuntimeNames(t *testing.T) {
@@ -363,9 +384,19 @@ func TestEnvRuntimeNames(t *testing.T) {
 	}
 	// The wrapper exports PATH, HOME and LD_PRELOAD outside
 	// sanitize_gemini_sandbox_env; its pins are no runtime names.
-	want := []string{"ENTRY_ONE", "EXTRA_ONE", "HOME", "IMAGE_ONE", "IMAGE_TWO", "LAUNCH_ONE", "LAUNCH_THREE", "LAUNCH_TWO", "LD_PRELOAD", "LEGACY_ONE", "LIB_ONE", "LIB_TWO", "NODE_VERSION", "PATH", "RUST_ONE", "RUST_TWO", "YARN_VERSION"}
+	want := []string{"ARR_ONE", "ARR_TWO", "DECL_ARR", "DECL_BARE", "DECL_ONE", "DEFAULT_ONE", "ENTRY_ONE", "ENVCMD_ONE", "EXTRA_ONE", "HOME", "IFS", "IMAGE_ONE", "IMAGE_TWO",
+		"LAUNCH_FIVE", "LAUNCH_FOUR", "LAUNCH_ONE", "LAUNCH_SIX", "LAUNCH_THREE", "LAUNCH_TWO", "LD_PRELOAD", "LEGACY_ONE", "LIB_ONE", "LIB_TWO", "LOOP_ONE", "LOOP_TWO",
+		"MAP_ONE", "MATH_ONE", "NODE_VERSION", "OPT_ONE", "PATH", "PREFIX_ONE", "PRINTF_ONE", "READ_ARR", "READ_ONE", "READ_TWO", "RUST_ONE", "RUST_TWO", "SET_ONE", "TYPESET_ONE",
+		"YARN_VERSION", "env_name", "lower_one", "name"}
 	if got := slices.Sorted(maps.Keys(names)); !slices.Equal(got, want) {
 		t.Errorf("EnvRuntimeNames() = %q, want %q", got, want)
+	}
+	for _, refusal := range envRuntimeRefusals {
+		root := writeEnvCheckRepo(t, envInventoryFixture)
+		mustWriteText(t, filepath.Join(root, refusal.path), refusal.text)
+		if _, err := EnvRuntimeNames(root); err == nil || !strings.Contains(err.Error(), refusal.path) {
+			t.Errorf("EnvRuntimeNames() with %s %q = %v, want an error", refusal.path, refusal.text, err)
+		}
 	}
 	// Each source must be there, and the Dockerfile must have a runtime stage.
 	for path := range envRuntimeSources {
@@ -477,9 +508,17 @@ func TestCheckEnvInventory(t *testing.T) {
 	// and a pin of a bash, loader or glibc name changes the wrapper.
 	for name, why := range map[string]string{"HOME": "the wrapper sets", "LD_PRELOAD": "the wrapper sets", "SET_ONE": "the wrapper sets", "PATH": "the wrapper sets", "LIB_ONE": "the runtime sets", "EXTRA_ONE": "the runtime sets", "POSIXLY_CORRECT": "bash, the loader or glibc reads", "LD_BIND_NOW": "bash, the loader or glibc reads"} {
 		root := writeEnvCheckRepo(t, envInventoryFixture)
-		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", envWrapperMarker+"\n  export "+name+"=\"\"\n", 1))
+		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", envWrapperMarker+"\n  unset -v "+name+"\n", 1))
 		if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "pins "+name+", which "+why) {
 			t.Errorf("CheckEnvInventory() = %v, want the pin of %s refused", err, name)
+		}
+	}
+	// Under the marker, only unset -v NAME goes: an empty export reads as set.
+	for _, line := range []string{`  export PINNED_TWO=""`, "  unset PINNED_TWO", "  unset -v PINNED_TWO OTHER", "  if true; then unset -v PINNED_TWO; fi"} {
+		root := writeEnvCheckRepo(t, envInventoryFixture)
+		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", envWrapperMarker+"\n"+line+"\n", 1))
+		if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "under its marker line") {
+			t.Errorf("CheckEnvInventory() with %q = %v, want it refused", line, err)
 		}
 	}
 	// Each function that sets a name must be defined and called.

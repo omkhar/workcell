@@ -35,11 +35,11 @@ const (
 	scopeGuardManifestWrapperContext = " " + `      "runtime_path": "/usr/local/libexec/workcell/provider-wrapper.sh",`
 )
 
-// env-inventory reconcile denies a new Gemini env name: it adds an empty pin
+// env-inventory reconcile denies a new Gemini env name: it adds unset -v NAME
 // under the marker of sanitize_gemini_sandbox_env and a pinned name to the
 // fixture, and the refresh regenerates the wrapper digest in the manifest.
 var (
-	scopeGuardEnvPinRE         = regexp.MustCompile(`^\+  export [A-Za-z_][A-Za-z0-9_]*=""$`)
+	scopeGuardEnvPinRE         = regexp.MustCompile(`^\+  unset -v [A-Za-z_][A-Za-z0-9_]*$`)
 	scopeGuardManifestDigestRE = regexp.MustCompile(`^[-+]      "sha256": "[0-9a-f]{64}"$`)
 )
 
@@ -325,8 +325,8 @@ func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
 	switch {
 	case file == scopeGuardWrapperPath:
 		c.wrapper = true
-		if name, ok := strings.CutPrefix(line, "+  export "); ok && scopeGuardEnvPinRE.MatchString(line) {
-			c.pins = append(c.pins, strings.TrimSuffix(name, `=""`))
+		if name, ok := strings.CutPrefix(line, "+  unset -v "); ok && scopeGuardEnvPinRE.MatchString(line) {
+			c.pins = append(c.pins, name)
 		}
 	case file == scopeGuardManifestPath:
 		c.manifest = true
@@ -348,7 +348,7 @@ func (c *scopeGuardEnvChange) add(file, line string, stamp bool) {
 
 // problems returns what an honest reconcile cannot write. A new pin must be
 // a new name that the fixture adds as pinned, and not a standard name that an
-// empty value breaks or a name that bash, the loader or glibc reads. An entry
+// unset breaks or a name that bash, the loader or glibc reads. An entry
 // keeps its class at the same count and fingerprint, and a family stays
 // pinned at a new fingerprint only if it was pinned; any other changed family
 // or dynamic entry is recorded. A reason goes only with the last of its users,

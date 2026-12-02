@@ -865,6 +865,29 @@ func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 	}
 }
 
+// TestReadBundleEnvRefusesLoadableFiles fails on a file that Node or the loader
+// can run besides JavaScript, by its extension or its first bytes, and reads
+// past data files.
+func TestReadBundleEnvRefusesLoadableFiles(t *testing.T) {
+	t.Parallel()
+
+	for name, text := range map[string]string{"addon.node": "x", "m.wasm": "x", "lib.so": "x", "x.ts": "x", "x.JSX": "x", "addon": "\x7fELF", "blob.bin": "\x00asm", "run": "#!/usr/bin/env node\n", "a.png": "MZ"} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM;")
+		mustWriteText(t, filepath.Join(bundle, "notes.md"), "# Notes")
+		if err := os.Mkdir(filepath.Join(bundle, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadBundleEnv(bundle); err != nil {
+			t.Fatalf("ReadBundleEnv() with data files = %v, want nil", err)
+		}
+		mustWriteText(t, filepath.Join(bundle, "sub", name), text)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "can run it") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want a loadable-file error", name, err)
+		}
+	}
+}
+
 // TestParseBundleEnvWalksInLinearWork feeds the reader shapes that once
 // rescanned a chain, a name or a list per use, and counts the bytes it walks
 // and the heap bytes it allocates for n and 4n. It warms up at 4n, and holds

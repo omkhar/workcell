@@ -74,7 +74,7 @@ const (
 	envGuardWrapperMarker        = "   # New Gemini env names: env-inventory reconcile pins each one below."
 	envGuardManifestPath         = "runtime/container/control-plane-manifest.json"
 	envGuardWrapperDigestContext = `       "runtime_path": "/usr/local/libexec/workcell/provider-wrapper.sh",`
-	envGuardNewPin               = `+  export NEW_NAME=""`
+	envGuardNewPin               = `+  unset -v NEW_NAME`
 )
 
 var (
@@ -84,7 +84,7 @@ var (
 
 // scopeGuardEnvDenyPatch is the change that env-inventory reconcile and the
 // manifest generator make for a Gemini bump that reads one new name: the
-// stamp and the added fixture entries, the empty pin under the marker, and
+// stamp and the added fixture entries, the unset -v pin under the marker, and
 // the new wrapper digest. With no pin, it is the fixture change alone.
 func scopeGuardEnvDenyPatch(entries []string, pin string) string {
 	fixture := append([]string{"-# gemini-version: 0.71.1", "+# gemini-version: 0.72.0", " context"}, entries...)
@@ -152,18 +152,18 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		{"env reconcile holds a dropped reason that an entry still uses", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\trecorded\t1\t0123456789ab", "+dynamic\tq[...]\trecorded\t2\tba9876543210", "-reason\trecorded\tA reason."}, ""), "reason recorded goes"},
 		{"env reconcile records a dynamic entry at a new count", inScope + scopeGuardEnvDenyPatch([]string{"-dynamic\tp[...]\twhole-env\t3\t0123456789ab", "+dynamic\tp[...]\trecorded\t4\t0123456789ab", "-reason\twhole-env\tA reason."}, ""), ""},
 		// A pin of a name that bash, the loader or glibc reads holds the PR.
-		{"pin of POSIXLY_CORRECT", inScope + scopeGuardEnvDenyPatch([]string{"+name\tPOSIXLY_CORRECT\tpinned"}, `+  export POSIXLY_CORRECT=""`), "the pin of POSIXLY_CORRECT needs"},
-		{"pin of UID", inScope + scopeGuardEnvDenyPatch([]string{"+name\tUID\tpinned"}, `+  export UID=""`), "the pin of UID needs"},
-		{"pin of a loader name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tLD_BIND_NOW\tpinned"}, `+  export LD_BIND_NOW=""`), "the pin of LD_BIND_NOW needs"},
+		{"pin of POSIXLY_CORRECT", inScope + scopeGuardEnvDenyPatch([]string{"+name\tPOSIXLY_CORRECT\tpinned"}, `+  unset -v POSIXLY_CORRECT`), "the pin of POSIXLY_CORRECT needs"},
+		{"pin of UID", inScope + scopeGuardEnvDenyPatch([]string{"+name\tUID\tpinned"}, `+  unset -v UID`), "the pin of UID needs"},
+		{"pin of a loader name", inScope + scopeGuardEnvDenyPatch([]string{"+name\tLD_BIND_NOW\tpinned"}, `+  unset -v LD_BIND_NOW`), "the pin of LD_BIND_NOW needs"},
 		// A pin may blank only a new name that the fixture adds as pinned,
 		// so a tamper after the reconcile cannot blank HOME, LANG or any
 		// name that the wrapper sets, and a wrapper change needs a bump.
-		{"pin of HOME", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, `+  export HOME=""`), "the pin of HOME needs"},
-		{"pin of HOME reclassed from set", inScope + scopeGuardEnvDenyPatch([]string{"-name\tHOME\tset", "+name\tHOME\tpinned"}, `+  export HOME=""`), "name HOME becomes pinned"},
-		{"pin of a standard name with a new pinned entry", inScope + scopeGuardEnvDenyPatch([]string{"+name\tTMPDIR\tpinned"}, `+  export TMPDIR=""`), "the pin of TMPDIR needs"},
+		{"pin of HOME", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, `+  unset -v HOME`), "the pin of HOME needs"},
+		{"pin of HOME reclassed from set", inScope + scopeGuardEnvDenyPatch([]string{"-name\tHOME\tset", "+name\tHOME\tpinned"}, `+  unset -v HOME`), "name HOME becomes pinned"},
+		{"pin of a standard name with a new pinned entry", inScope + scopeGuardEnvDenyPatch([]string{"+name\tTMPDIR\tpinned"}, `+  unset -v TMPDIR`), "the pin of TMPDIR needs"},
 		{"pin with no fixture entry", inScope + scopeGuardEnvDenyPatch(nil, envGuardNewPin), "the pin of NEW_NAME needs"},
 		{"pin with a set fixture entry", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tset"}, envGuardNewPin), "the pin of NEW_NAME needs"},
-		{"pin of LANG reclassed from terminal", inScope + scopeGuardEnvDenyPatch([]string{"-name\tLANG\tterminal", "+name\tLANG\tpinned"}, `+  export LANG=""`), "the pin of LANG needs"},
+		{"pin of LANG reclassed from terminal", inScope + scopeGuardEnvDenyPatch([]string{"-name\tLANG\tterminal", "+name\tLANG\tpinned"}, `+  unset -v LANG`), "the pin of LANG needs"},
 		{"name reclassed to pinned", inScope + scopeGuardEnvDenyPatch([]string{"-name\tDEV\tdebug", "+name\tDEV\tpinned"}, envGuardNewPin), "name DEV becomes pinned"},
 		{"wrapper pin without a bump", scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, envGuardNewPin, " }") + scopeGuardHunkPatch(envGuardManifestPath, envGuardWrapperDigestContext, envGuardOldDigest, envGuardNewDigest), "with a restamp of tests/fixtures/env/gemini.txt"},
 		{"wrapper pin without its digest", inScope + scopeGuardHunkPatch("tests/fixtures/env/gemini.txt", "-# gemini-version: 0.71.1", "+# gemini-version: 0.72.0", "+name\tNEW_NAME\tpinned") + scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, envGuardNewPin, " }"), "change only together"},
@@ -174,9 +174,13 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		{"env fixture header edit", inScope + scopeGuardEnvDenyPatch([]string{"-# A comment.", "+# Another comment."}, envGuardNewPin), "line -# A comment."},
 		{"env fixture entry without the stamp", inScope + scopeGuardFilePatch("tests/fixtures/env/gemini.txt", "name\tOLD\tpinned", "name\tNEW_NAME\tpinned"), "exactly one version stamp line"},
 		{"wrapper pin with a value", inScope + scopeGuardEnvDenyPatch(nil, `+  export NEW_NAME="x"`), "provider-wrapper.sh: line +  export NEW_NAME=\"x\""},
-		{"wrapper pin away from the marker", inScope + scopeGuardHunkPatch(envGuardWrapperPath, " pin_runtime_env() {", envGuardNewPin, " }"), "provider-wrapper.sh: line +  export NEW_NAME"},
+		// An empty export reads as set to a presence test, so only unset -v passes.
+		{"wrapper pin as an empty export", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, `+  export NEW_NAME=""`), "provider-wrapper.sh: line +  export NEW_NAME=\"\""},
+		{"wrapper pin as a plain unset", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, `+  unset NEW_NAME`), "provider-wrapper.sh: line +  unset NEW_NAME"},
+		{"wrapper pin of two names", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, `+  unset -v NEW_NAME HOME`), "provider-wrapper.sh: line +  unset -v NEW_NAME HOME"},
+		{"wrapper pin away from the marker", inScope + scopeGuardHunkPatch(envGuardWrapperPath, " pin_runtime_env() {", envGuardNewPin, " }"), "provider-wrapper.sh: line +  unset -v NEW_NAME"},
 		{"executable mode on another file", inScope + strings.Replace(scopeGuardHunkPatch("tests/fixtures/env/gemini.txt", " context", "-name\tOLD\tpinned"), "100644", "100755", 1), "gemini.txt: index"},
-		{"wrapper pin removed", inScope + scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, `-  export OLD=""`, " }"), "provider-wrapper.sh: line -  export OLD"},
+		{"wrapper pin removed", inScope + scopeGuardHunkPatch(envGuardWrapperPath, envGuardWrapperMarker, `-  unset -v OLD`, " }"), "provider-wrapper.sh: line -  unset -v OLD"},
 		{"manifest digest of another file", inScope + scopeGuardHunkPatch(envGuardManifestPath, `       "runtime_path": "/usr/local/libexec/workcell/other.sh",`, envGuardOldDigest, envGuardNewDigest), "control-plane-manifest.json: line -"},
 		{"manifest digest removed", inScope + scopeGuardHunkPatch(envGuardManifestPath, envGuardWrapperDigestContext, envGuardOldDigest, "     },"), "replaced one for one"},
 		{"manifest digest added", inScope + scopeGuardHunkPatch(envGuardManifestPath, envGuardWrapperDigestContext, envGuardOldDigest, envGuardNewDigest, strings.Replace(envGuardNewDigest, "b", "c", 64)), "control-plane-manifest.json: line +"},
