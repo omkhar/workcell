@@ -1521,12 +1521,14 @@ func (a *envAST) settle(at int) {
 // a receiver for each use of a variable that holds process.env, each constant
 // key by its offset, the lookups of the arguments of each helper call, and
 // the first load that envLoadCheck refuses (with envOutside), or envUnparsed
-// for a file that does not parse, each after the name of its file.
-func envASTScan(src string, files []string, add func(string, bool) bool, families, dynamic envUses) (reads []envReceiver, keys map[int]string, lookups []envLookup, load string) {
+// for a file that does not parse, each after the name of its file, and the
+// offset at which each file starts.
+func envASTScan(src string, files []string, add func(string, bool) bool, families, dynamic envUses) (reads []envReceiver, keys map[int]string, lookups []envLookup, load string, starts []int) {
 	keys = map[int]string{}
 	at := 0
 	for n, text := range strings.Split(src, envFileSeparator) {
 		start, name := at, strconv.Itoa(n+1)
+		starts = append(starts, start)
 		if at += len(text) + len(envFileSeparator); n < len(files) {
 			name = files[n]
 		}
@@ -1578,7 +1580,7 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 			lookups = append(lookups, a.helperCall(src, start, call, add, families, dynamic)...)
 		}
 	}
-	return reads, keys, lookups, load
+	return reads, keys, lookups, load, starts
 }
 
 // helperCall adds the entry of each key argument of a helper call: a string or

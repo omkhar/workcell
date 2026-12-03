@@ -26,9 +26,10 @@ import (
 
 // EnvInventoryEntry is one fixture line. Kind is "name", "family" (a computed
 // name with "*" for each computed part) or "dynamic" (a use that names no
-// variable). Count is the number of distinct contexts of the uses that share a
-// dynamic key, and Context fingerprints the contexts of each family or dynamic
-// key (envContexts), so that new code at a use, or a new use, changes the entry.
+// variable). Count is the number of uses that share a dynamic key, each file
+// of the same uses as another counted once, and Context fingerprints their
+// contexts for each family or dynamic key (envContexts), so that new code at a
+// use, a new use or a new copy of one changes the entry.
 type EnvInventoryEntry struct {
 	Kind, Key, Class, Context string
 	Count                     int
@@ -1080,7 +1081,7 @@ func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int, strin
 	envProcessKeys(src, "OCESS", dynamic, aliases)
 	envProcessKeys(src, "lobal", dynamic, aliases)
 	envAliasKeys(src, aliases, dynamic)
-	reads, keys, lookups, load := envASTScan(decoded, files, add, families, dynamic)
+	reads, keys, lookups, load, starts := envASTScan(decoded, files, add, families, dynamic)
 	for _, receiver := range append(findEnvReceivers(src, aliases), reads...) {
 		if receiver.escape != "" {
 			dynamic.add(receiver.escape, receiver.start)
@@ -1260,11 +1261,11 @@ func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int, strin
 	}
 	for kind, uses := range map[string]envUses{"family": families, "dynamic": dynamic} {
 		for key, sites := range uses {
-			contexts := envContexts(src, sites)
+			contexts, count := envContexts(src, starts, sites)
 			sum := sha256.Sum256([]byte(strings.Join(contexts, "\n")))
 			entry := EnvInventoryEntry{Kind: kind, Key: key, Class: envClassUnclassified, Context: hex.EncodeToString(sum[:6])}
 			if kind == "dynamic" {
-				entry.Count = len(contexts)
+				entry.Count = count
 			}
 			entries = append(entries, entry)
 			shellScanned.Add(uint64(len(sites) * 2 * envContextReach))
@@ -1476,18 +1477,27 @@ const (
 	envContextAfter  = 14
 )
 
-// envContexts returns the distinct contexts of the uses at sites, sorted.
-// The bundle repeats a chunk in near copies, and their uses share a context,
-// so a new copy changes neither the count nor the fingerprint of an entry.
-// Code that changes around a use, or a new use, changes them.
-func envContexts(src string, sites []int) []string {
-	contexts, known := make([]string, 0, len(sites)), map[[2]string]bool{}
+// envContexts returns the contexts of the uses at sites, sorted, and their
+// count. Each use counts, so a new copy of a use changes the count and the
+// fingerprint of its entry even when its text is the same. The bundle repeats
+// a chunk in near copies, whose number changes between releases, so the uses
+// of one file count once for each distinct list of contexts that a file
+// holds: a file that holds the same uses as another adds nothing. Code that
+// changes around a use, or a new use, changes them. starts holds the offset
+// at which each file of src starts.
+func envContexts(src string, starts, sites []int) ([]string, int) {
+	sites = slices.Compact(slices.Sorted(slices.Values(sites)))
+	known, files := map[[2]string]string{}, map[int][]string{}
 	for _, at := range sites {
 		window := [2]string{src[max(0, at-envContextReach):at], src[at:min(len(src), at+envContextReach)]}
-		if known[window] { // the same text reads the same
+		file, start := slices.BinarySearch(starts, at)
+		if !start {
+			file--
+		}
+		if context, ok := known[window]; ok { // the same text reads the same
+			files[file] = append(files[file], context)
 			continue
 		}
-		known[window] = true
 		before, after := envContextTokens(window[0]), envContextTokens(window[1])
 		// The source starts and ends as a file separator does, so the first
 		// and the last file read like a copy of either in between.
@@ -1499,10 +1509,18 @@ func envContexts(src string, sites []int) []string {
 		}
 		before = before[max(0, len(before)-envContextBefore):]
 		after = after[:min(len(after), envContextAfter)]
-		contexts = append(contexts, strings.Join(before, " ")+" | "+strings.Join(after, " "))
+		known[window] = strings.Join(before, " ") + " | " + strings.Join(after, " ")
+		files[file] = append(files[file], known[window])
 	}
+	var lists []string
+	for _, contexts := range files {
+		slices.Sort(contexts)
+		lists = append(lists, strings.Join(contexts, "\n"))
+	}
+	slices.Sort(lists)
+	contexts := strings.Split(strings.Join(slices.Compact(lists), "\n"), "\n")
 	slices.Sort(contexts)
-	return slices.Compact(contexts)
+	return contexts, len(contexts)
 }
 
 // envJSWords are the short keywords that envContextTokens keeps.

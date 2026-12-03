@@ -334,6 +334,9 @@ The fixes are below.
 - `envRunKey` in `internal/metadatautil/env_inventory_check.go` holds each
   change to `eval`, `Function`, a computed `require` or `import` and a
   prototype write. It also holds `process` or an alias of it handed out.
+- A Gemini env inventory entry counts each use, and a file that repeats
+  another counts once. A new copy of a reviewed use changes the entry
+  (`internal/metadatautil/env_inventory.go`).
 
 ### Fixed
 

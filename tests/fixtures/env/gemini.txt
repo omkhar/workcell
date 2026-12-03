@@ -12,7 +12,7 @@ reason	agent-reach	Names a program, home or file that Gemini starts or reads, su
 reason	auth	Picks the account, project, region or model. The wrapper sets the Gemini auth names from the mounted auth env file, and the env guard keeps a .env file from setting the others.
 reason	auth-override	Gemini deletes it from its environment when it reads it, so the wrapper unsets it instead of pinning it. It only picks the authentication type.
 reason	child-env	Builds the env or options of a child process, hands process.env to a helper or reads a process binding: the shell, pty, git, hook and MCP children, dotenv, variable expansion, shell parsing and the lodash type check, which asks process.binding for "util". The NODE_OPTIONS that Gemini builds are for its relaunch and its sandbox container, which do not run under Workcell (GEMINI_CLI_NO_RELAUNCH=1, GEMINI_SANDBOX=false), and take only the options Gemini started with and its own memory flags.
-reason	code-run	Starts a child process, a worker, Node's inspector, a native extension or a module that runs a string as code, or reaches how Node resolves a load: a use of child_process, worker_threads, inspector, sqlite, v8 or vm, process.kill or getBuiltinModule, a load of a name that the scan cannot read, a shell option, a Node child, a module internal, Gemini's own loadExtension, eval, Function, a vm Script, a constructor call, a require or import of a computed name, a prototype write, or process, the global object or a variable that may hold either handed out or taken by a computed key. These are the shell, git, editor, browser, hook, MCP and clipboard children, OpenTelemetry's module hooks, the devtools inspector, heap statistics, the bundlers' module loaders, polyfills and template compilers, and the relaunch, which does not run under Workcell (GEMINI_CLI_NO_RELAUNCH=1). Each keeps its class only at its count and fingerprint, so a new use waits for a review.
+reason	code-run	Starts a child process, a worker, Node's inspector, a native extension or a module that runs a string as code, or reaches how Node resolves a load: a use of child_process, worker_threads, inspector, sqlite, v8 or vm, process.kill or getBuiltinModule, a load of a name that the scan cannot read, a shell option, a Node child, a module internal, Gemini's own loadExtension, eval, Function, a vm Script, a constructor call, a require or import of a computed name, a prototype write, or process, the global object or a variable that may hold either handed out or taken by a computed key. These are the shell, git, editor, browser, hook, MCP and clipboard children, OpenTelemetry's module hooks, the devtools inspector, heap statistics, the bundlers' module loaders, polyfills and template compilers, and the relaunch, which does not run under Workcell (GEMINI_CLI_NO_RELAUNCH=1). Each keeps its class only at its count and fingerprint, so a new use, or a new copy of one, waits for a review.
 reason	debug	Diagnostic output or monitors. It writes to the terminal or stderr, not to a file.
 reason	detect	IDE, cloud or CI detection for display names, telemetry labels and install hints. An IDE connection needs the pinned GEMINI_CLI_IDE_* variables.
 reason	egress	An endpoint or proxy. The egress controls decide where a request can go.
@@ -438,17 +438,17 @@ name	npm_config_proxy	egress
 name	systemroot	other-os
 name	windir	other-os
 family	GEMINI_PROMPT_*	pinned	2fbe40402424
-family	OTEL_EXPORTER_OTLP_*_CERTIFICATE	pinned	91346f67e035
-family	OTEL_EXPORTER_OTLP_*_CLIENT_CERTIFICATE	pinned	5539f66480b9
-family	OTEL_EXPORTER_OTLP_*_CLIENT_KEY	pinned	1f8986f5513a
+family	OTEL_EXPORTER_OTLP_*_CERTIFICATE	pinned	de80def92fb5
+family	OTEL_EXPORTER_OTLP_*_CLIENT_CERTIFICATE	pinned	41c1e3c12fad
+family	OTEL_EXPORTER_OTLP_*_CLIENT_KEY	pinned	49548381b0c7
 family	OTEL_EXPORTER_OTLP_*_COMPRESSION	pinned	1d194bb0a524
-family	OTEL_EXPORTER_OTLP_*_ENDPOINT	pinned	bd83ef9d86f6
+family	OTEL_EXPORTER_OTLP_*_ENDPOINT	pinned	6f60edfdb838
 family	OTEL_EXPORTER_OTLP_*_HEADERS	pinned	7004a7e7a920
 family	OTEL_EXPORTER_OTLP_*_INSECURE	pinned	4e436e62fe5b
 family	OTEL_EXPORTER_OTLP_*_TIMEOUT	pinned	021045b56133
 family	npm_config_*	npm-config	47fd99b4c485
-dynamic	"node:process" handed out	code-run	5	6aa8c4b7a8d5
-dynamic	"process" handed out	code-run	8	c82c8f2fa28c
+dynamic	"node:process" handed out	code-run	11	122440e8252d
+dynamic	"process" handed out	code-run	9	ec56d7e27878
 dynamic	#availableCSSVariables: new Map()	not-env	1	2b70a5dd7489
 dynamic	#computedCSSVariables: new Map()	not-env	1	574b5b04c7a6
 dynamic	#environmentVariables: ...	object-env	2	17fea8aeed61
@@ -456,28 +456,28 @@ dynamic	#environmentVariables: {}	object-env	2	b870106ccaa9
 dynamic	#seenOriginalScopeVariables: false	not-env	2	612adb0e256e
 dynamic	#seenOriginalScopeVariables: true	not-env	1	0ed6764e8780
 dynamic	$process[...]	not-env	1	e000ab1122a0
-dynamic	& process.env &	whole-env	5	46577ee5b686
+dynamic	& process.env &	whole-env	6	67ff52741b55
 dynamic	& process.env )	whole-env	1	ee4b363007c6
-dynamic	( expansionEnv ,	recorded	3	9e77c79a9750
+dynamic	( expansionEnv ,	recorded	21	e70593a0b52d
 dynamic	( process.env &	whole-env	1	7efffed4c6c5
 dynamic	( process.env ,	whole-env	3	739517835fb2
 dynamic	( processEnv ,	recorded	2	f74325021470
 dynamic	( sourceEnv ,	recorded	1	22e83c8ab782
 dynamic	).env	object-env	4	bfedda1651a2
 dynamic	, env ,	recorded	1	05fecb7a9cb3
-dynamic	, process.env )	whole-env	6	7c5066390c18
-dynamic	, process.env ,	whole-env	2	4e454d44ebf7
+dynamic	, process.env )	whole-env	33	1ceb744e323b
+dynamic	, process.env ,	whole-env	3	9dcf5c45e467
 dynamic	, processEnv ,	recorded	1	1caf3066b8b9
 dynamic	... o ,	recorded	1	b77d187e2161
-dynamic	... process.env ,	whole-env	10	e9cd69bb0c71
+dynamic	... process.env ,	whole-env	26	a687e5a9a045
 dynamic	... process.env }	whole-env	1	296234f55572
 dynamic	: env ,	recorded	3	a3c6d3dd505d
-dynamic	: env }	recorded	2	cdf7b56cbfa0
+dynamic	: env }	recorded	3	b5e7c1bc7528
 dynamic	: finalEnv }	recorded	3	f3108035b8b2
 dynamic	: newEnv }	recorded	1	b26f9bf2a00f
-dynamic	: process.env )	whole-env	1	3c119eba7d34
-dynamic	: process.env ,	whole-env	5	907a73381c18
-dynamic	: process.env }	whole-env	1	5576810f8aaf
+dynamic	: process.env )	whole-env	8	d3b169a77877
+dynamic	: process.env ,	whole-env	34	9abf7f30c8cd
+dynamic	: process.env }	whole-env	3	0b8b88b2cd14
 dynamic	: sandboxEnv }	recorded	1	184ab7c889bd
 dynamic	; process.env =	whole-env	1	0d3c3e1e79fc
 dynamic	= getEnv() ;	recorded	2	a67e5fb4c49c
@@ -490,19 +490,19 @@ dynamic	? process.env ;	whole-env	1	13d55d3a8a59
 dynamic	? process.env }	whole-env	3	1b5582f8bde4
 dynamic	@types/webpack-env: "1.18.8"	not-env	1	c933d537a29d
 dynamic	DotenvModule.configDotenv	object-env	1	4619dec6a6aa
-dynamic	Function(...)	code-run	200	353636c61207
-dynamic	GCPEnv: {enumerable, get}	object-env	1	661055352041
-dynamic	GCPEnv: {}	object-env	1	fb50579e458d
+dynamic	Function(...)	code-run	343	543bce978481
+dynamic	GCPEnv: {enumerable, get}	object-env	3	96dd6eb784c4
+dynamic	GCPEnv: {}	object-env	3	4ba0df59b0e3
 dynamic	NODE_OPTIONS ....trim()	child-env	1	9b74c1bd3d70
-dynamic	NODE_OPTIONS=...	child-env	3	e86b1397b225
+dynamic	NODE_OPTIONS=...	child-env	17	de8a7951eef8
 dynamic	Object.entries(baseEnv)	env-copy	1	644f6b420e93
 dynamic	Object.entries(env)	env-copy	1	592a01ff6208
-dynamic	Object.entries(mcpServer.env)	env-copy	1	da414278fa83
+dynamic	Object.entries(mcpServer.env)	env-copy	5	dbbf65e22dac
 dynamic	Object.entries(mcpServerConfig.env)	env-copy	1	cd7476220691
 dynamic	Object.entries(options.env)	env-copy	1	251ad56509c7
 dynamic	Object.entries(parsedEnv)	env-copy	1	58d941fcd6c7
 dynamic	Object.entries(sanitizedEnv)	env-copy	1	42f944a23ffd
-dynamic	Object.keys(env)	prefix-scan	8	7ddf27d001ba
+dynamic	Object.keys(env)	prefix-scan	13	ba538454bb2e
 dynamic	Object.keys(environment)	recorded	2	f8977c24963e
 dynamic	Object.keys(hookEnv)	env-copy	1	633fcbf5d7f5
 dynamic	Object.keys(mcpServer.env)	env-copy	1	d71539ff17af
@@ -512,25 +512,25 @@ dynamic	Object.keys(s.env)	env-copy	1	814b93d8cf38
 dynamic	Object.keys(safeEnv)	env-copy	2	35fad6ab1953
 dynamic	Object.keys(shadowRepoEnv)	env-copy	1	dccefa5fcbcb
 dynamic	POWERSHELL_COMMAND_ENV: command	object-env	2	39782ca99088
-dynamic	SchemaEnv: SchemaEnv	not-env	2	b3f14b12cede
-dynamic	Script(...)	code-run	112	03a06515d58d
+dynamic	SchemaEnv: SchemaEnv	not-env	5	dc59e0e6546d
+dynamic	Script(...)	code-run	180	409d10c118d2
 dynamic	TRUST_WORKSPACE_ENV: "true" ?: "false"	object-env	1	ef116310b0ec
 dynamic	[...] env?: descriptor	object-env	1	639a07974a61
 dynamic	[...] env?: value	object-env	1	f5540a791b37
 dynamic	[...] env?: {...descriptor, value}	object-env	2	8bb689ff80e7
-dynamic	__require("node:process") handed out	code-run	1	30a0cc00f350
-dynamic	__require("process") handed out	code-run	1	38c9358c5cb7
+dynamic	__require("node:process") handed out	code-run	2	aee5a881d499
+dynamic	__require("process") handed out	code-run	4	ba74dd9c695d
 dynamic	_a[...]	object-env	1	69f7533b9dd5
 dynamic	_process handed out	code-run	1	9e0b38c2001d
 dynamic	`process` handed out	code-run	1	270325bc89c5
 dynamic	a	recorded	1	ce05426232bd
 dynamic	activeSettings.advanced.excludedEnvVars	object-env	1	4619dec6a6aa
-dynamic	allowEnvironment: Object.keys()	object-env	3	deaaa3157443
+dynamic	allowEnvironment: Object.keys()	object-env	4	96f6a3882786
 dynamic	allowedEnvironmentVariables: ...	object-env	3	ee0f345355f2
 dynamic	allowedEnvironmentVariables: params.allowedEnvironmentVariables ?? ...	object-env	1	dc278f962e39
 dynamic	allowedEnvironmentVariables: settings.security?.environmentVariableRedaction?.allowed	object-env	1	a90b5626160a
 dynamic	allowedEnvironmentVariables: this.allowedEnvironmentVariables	object-env	1	bc55b6a763ec
-dynamic	anyProcess handed out	code-run	94	a44e4c4af63a
+dynamic	anyProcess handed out	code-run	97	3b195c652a6f
 dynamic	argv["env"]	object-env	1	852aa29fb9d7
 dynamic	base.env	object-env	1	d20770b4dd3b
 dynamic	baseConfig?.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
@@ -545,29 +545,29 @@ dynamic	cc.env	prefix-scan	1	31961bf3157f
 dynamic	checkId.i handed out	code-run	1	a7c6ee0cf9a9
 dynamic	color.p handed out	code-run	2	ba1939b81a51
 dynamic	compile_.SchemaEnv	not-env	3	bf75ce08d262
-dynamic	componentInfo.env	object-env	6	4ea3f6f1677e
+dynamic	componentInfo.env	object-env	8	94daf206461c
 dynamic	config.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	config.blockedEnvironmentVariables	object-env	1	4619dec6a6aa
-dynamic	config.env	object-env	5	4a19acee85f6
+dynamic	config.env	object-env	23	17b83cc7b56d
 dynamic	config?.env	object-env	1	6ab69b31211a
 dynamic	configDotenv: DotenvModule.configDotenv	object-env	1	d25d8ddf90c1
-dynamic	constructor(...)	code-run	342	26ef9f7e0cf6
+dynamic	constructor(...)	code-run	1537	6c45ed77ac20
 dynamic	container[...]	not-env	1	e513937e9e2c
 dynamic	context.environment	object-env	1	4619dec6a6aa
 dynamic	currentLine[...]	not-env	2	8c21242f86a7
-dynamic	data handed out	code-run	34	84300f8dc713
+dynamic	data handed out	code-run	55	eb2018e1dfc6
 dynamic	data.env	object-env	2	4469e07b36fe
 dynamic	data[...]	not-env	3	2c0bf26f337d
 dynamic	debugEntry.env	object-env	3	b96150e01c42
-dynamic	dotnet.process handed out	code-run	3	ef88509e24c6
+dynamic	dotnet.process handed out	code-run	6	0d92fd2cf7f2
 dynamic	e.i handed out	code-run	4	e064c66ece02
 dynamic	entry.env	object-env	1	659a2cf36732
 dynamic	env	recorded	2	ec1700e1819c
-dynamic	env: Object.assign()	object-env	1	8ce6ae59cc4c
+dynamic	env: Object.assign()	object-env	3	1ebf4a774e37
 dynamic	env: Object.keys().reduce()	object-env	1	9d20a7274da5
 dynamic	env: argv["env"]	object-env	1	5b371d759d6e
 dynamic	env: baseEnv	object-env	1	7966bdfac9e9
-dynamic	env: env	object-env	21	8112e18547ec
+dynamic	env: env	object-env	28	cb9ededc6c3f
 dynamic	env: env ?: ...	object-env	1	23e9ceab3361
 dynamic	env: env?.reduce()	object-env	1	4be6310e2326
 dynamic	env: external_exports.array()	object-env	1	4de404bcf075
@@ -575,13 +575,13 @@ dynamic	env: external_exports.array().optional()	object-env	1	df54d3c2522d
 dynamic	env: external_exports.record().optional()	object-env	2	e8d69d0955ca
 dynamic	env: finalEnv	object-env	9	bfe6371d1217
 dynamic	env: getEnv()	object-env	2	aa79076bf289
-dynamic	env: getSafeGitEnv()	object-env	17	8f2785ef765b
+dynamic	env: getSafeGitEnv()	object-env	71	ebf2a63f7ee4
 dynamic	env: new Set()	object-env	1	6b35a273d784
 dynamic	env: newEnv	object-env	2	6e47511c0b4c
-dynamic	env: options?.env ?? process.env	object-env	1	3608d9bb72a4
+dynamic	env: options?.env ?? process.env	object-env	2	0fb85894c5a1
 dynamic	env: params.env	object-env	1	82099a0891bd
 dynamic	env: prepared.env	object-env	2	f3538672e8e2
-dynamic	env: process.env	object-env	6	28cc4d49ece8
+dynamic	env: process.env	object-env	40	6dc83c11444f
 dynamic	env: proxy	object-env	1	ee46e331c0c9
 dynamic	env: sandboxEnv	object-env	1	184ab7c889bd
 dynamic	env: sandboxedCommand.env	object-env	1	b62e8af138af
@@ -594,14 +594,14 @@ dynamic	env: wasmImports	not-env	1	e144ae861fa8
 dynamic	env: {...getDefaultEnvironment(), ...this._serverParams.env}	object-env	1	1e30f47fc665
 dynamic	env: {...hook.env, ...hookEnv}	object-env	1	532f608f2052
 dynamic	env: {...o, GIT_TEST_DISALLOW_ABBREVIATED_OPTIONS}	object-env	1	8697f95694d1
-dynamic	env: {...process.env, ...Object.fromEntries()}	object-env	1	fbb32eb65e01
-dynamic	env: {...process.env, ...this.contextBuilder.config.env}	object-env	1	e4ee4a904360
+dynamic	env: {...process.env, ...Object.fromEntries()}	object-env	3	ee4a26e5f5e2
+dynamic	env: {...process.env, ...this.contextBuilder.config.env}	object-env	13	e424b074848e
 dynamic	env: {...process.env, GEMINI_SANDBOX}	object-env	1	06a5309f9466
 dynamic	env: {...process.env, INK_WORKER}	object-env	1	a934c70404e0
 dynamic	env: {...process.env, SHELL}	object-env	1	aec3e35de76a
-dynamic	env: {...process.env, [...]}	object-env	1	c682fdfcf0de
+dynamic	env: {...process.env, [...]}	object-env	2	4184a5f535f3
 dynamic	env: {...this.env}	object-env	1	93173a35b891
-dynamic	env: {nodeEnables}	object-env	1	06b98153c12c
+dynamic	env: {nodeEnables}	object-env	3	83f532178c61
 dynamic	env: {type, description, additionalProperties}	object-env	1	da5a393e715b
 dynamic	env: {wasm_on_url, wasm_on_status, wasm_on_message_begin, wasm_on_header_field, wasm_on_header_value, wasm_on_headers_complet	not-env	1	21d0a4c8972e
 dynamic	env: {}	object-env	2	f02526bce0a6
@@ -615,48 +615,48 @@ dynamic	environment_.getBooleanFromEnv	object-env	1	4619dec6a6aa
 dynamic	environment_.getNumberFromEnv	object-env	1	4619dec6a6aa
 dynamic	environment_.getStringFromEnv	object-env	1	4619dec6a6aa
 dynamic	environment_.getStringListFromEnv	object-env	1	4619dec6a6aa
-dynamic	eval(...)	code-run	92	0b77dbed6f94
+dynamic	eval(...)	code-run	192	73e2e7d67127
 dynamic	excludedEnvVars: {type, label, category, requiresRestart, default, description, showInDialog, items, mergeStrategy}	object-env	1	f7118c1a10b1
-dynamic	exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE	module-name	1	59d7063e3785
-dynamic	exports.env	prefix-scan	6	8dcab690097d
-dynamic	exports.env.nodeEnables	module-name	3	ef570807691d
+dynamic	exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE	module-name	2	0a9134772a8d
+dynamic	exports.env	prefix-scan	15	87a9f27c2c69
+dynamic	exports.env.nodeEnables	module-name	6	98a83f0c6898
 dynamic	extendEnv: extendEnv	object-env	1	4cc22839d706
 dynamic	extendEnv: true	object-env	1	39660aa7cc30
-dynamic	f.i handed out	code-run	17	cdf77b1c0536
+dynamic	f.i handed out	code-run	20	729779c3d8bd
 dynamic	f.prototype.env	object-env	1	1628d37cae6f
 dynamic	frame.i handed out	code-run	1	f78980c31880
 dynamic	freeProcess handed out	code-run	1	e2656f8932bd
-dynamic	getBooleanFromEnv: {enumerable, get}	object-env	1	0c12f193984d
-dynamic	getNumberFromEnv: {enumerable, get}	object-env	1	39b1b8be1476
+dynamic	getBooleanFromEnv: {enumerable, get}	object-env	3	7e15a1e46c8d
+dynamic	getNumberFromEnv: {enumerable, get}	object-env	3	f3789a4e1c51
 dynamic	getPathKey({ env })	path-key	1	e3b84de0ac33
 dynamic	getPathKey({ env: env })	path-key	1	ee3ab2539889
-dynamic	getStringFromEnv: {enumerable, get}	object-env	1	64b47b49d6c0
-dynamic	getStringListFromEnv: {enumerable, get}	object-env	1	1c03ff33bb7d
-dynamic	global handed out	code-run	65	3a6ce44b39d8
+dynamic	getStringFromEnv: {enumerable, get}	object-env	3	7753d63035ba
+dynamic	getStringListFromEnv: {enumerable, get}	object-env	3	a8bbd4b16a0d
+dynamic	global handed out	code-run	128	d50429753bda
 dynamic	global.GCLOUD_SANDBOX_ENV	object-env	1	4619dec6a6aa
-dynamic	global.process handed out	code-run	6	e776304739d5
-dynamic	globalThis handed out	code-run	32	f6e2d6cb872f
-dynamic	globalThis[...]	code-run	25	0823a7c4856b
-dynamic	global[...]	code-run	3	fcb11bf94db2
+dynamic	global.process handed out	code-run	18	7698329e2820
+dynamic	globalThis handed out	code-run	34	cb733bfac32c
+dynamic	globalThis[...]	code-run	33	f45b338bc78c
+dynamic	global[...]	code-run	5	35d00a55b103
 dynamic	google_auth_library_.GCPEnv	object-env	1	4619dec6a6aa
-dynamic	hook.env	object-env	3	26bc56dab297
-dynamic	hookConfig.env	object-env	1	e3a6c3491004
-dynamic	i	path-key	3	935f1771c034
-dynamic	i handed out	code-run	2148	6d787ef6fb60
+dynamic	hook.env	object-env	4	1fcda9c25c36
+dynamic	hookConfig.env	object-env	11	37b3e63ecf2e
+dynamic	i	path-key	4	ef5594a498ed
+dynamic	i handed out	code-run	4071	176a0a9dacd8
 dynamic	i.i handed out	code-run	2	f862a4e746bf
-dynamic	i[...]	not-env	55	bd611d04b913
+dynamic	i[...]	not-env	95	1d322aba490a
 dynamic	id.i handed out	code-run	2	2975453ae2d1
 dynamic	ignoreLocalEnv: {type, label, category, requiresRestart, default, description, showInDialog}	object-env	1	4ccaf1f34e74
 dynamic	import(...)	code-run	7	e057c42df9e9
-dynamic	in env	accessor	3	fc0d38c822fc
+dynamic	in env	accessor	4	cb83cb05a8a3
 dynamic	in parsedEnv	env-copy	1	eaf1d9d7df71
 dynamic	in processEnv	env-copy	2	e0029477b93c
 dynamic	in sourceEnv	env-copy	1	049e94f8049c
-dynamic	inspector(...)	code-run	11	b0e88df18f6f
+dynamic	inspector(...)	code-run	15	147814b8b84d
 dynamic	it.schemaEnv	not-env	3	bf75ce08d262
 dynamic	itemForDisplay.sandboxEnv	object-env	1	4619dec6a6aa
 dynamic	k	env-copy	2	468e6f22c882
-dynamic	key	recorded	34	38084e7a3391
+dynamic	key	recorded	72	1da4b765ea93
 dynamic	key.toLowerCase()	accessor	1	763552d21796
 dynamic	key.toUpperCase()	accessor	2	79c499a923f2
 dynamic	keyVar	env-copy	1	7f787345d7cd
@@ -666,8 +666,8 @@ dynamic	load "/bundled/core/sdk/sdk.js"	outside-load	1	8d0c775cee9e
 dynamic	load "/bundled/ui/legacy/legacy.js"	outside-load	1	482c191b9bd4
 dynamic	load "@modelcontextprotocol/sdk/server/mcp.js"	outside-load	1	a03c227ee71a
 dynamic	load "@modelcontextprotocol/sdk/server/stdio.js"	outside-load	1	dce6970ac1f3
-dynamic	load "AppKit"	outside-load	2	e62bd027ea35
-dynamic	load "Foundation"	outside-load	2	c562cc3d9622
+dynamic	load "AppKit"	outside-load	3	eb44492f44e8
+dynamic	load "Foundation"	outside-load	3	a3ef5394e633
 dynamic	load "bufferutil"	outside-load	3	921e350de444
 dynamic	load "encoding"	outside-load	1	e71b2636279b
 dynamic	load "macos-temperature-sensor"	outside-load	2	4b4bebe0a189
@@ -697,7 +697,7 @@ dynamic	options args	child-env	2	ea0ff0b5ccd7
 dynamic	options childProcessOptions	child-env	1	3df11f1291d5
 dynamic	options options	child-env	2	7da008497cda
 dynamic	options parsed.options	child-env	4	ce3beb7ec0cd
-dynamic	options util.execOptsWin	child-env	2	035980c6b3da
+dynamic	options util.execOptsWin	child-env	12	55bc3aff8397
 dynamic	options {...options, env, windowsHide}	child-env	1	6b791268573f
 dynamic	options {...options, env}	child-env	1	14b88eb790f7
 dynamic	options {...util.execOptsLinux, stdio}	child-env	5	ce95e8267fcb
@@ -705,13 +705,13 @@ dynamic	options {cwd, name, cols, rows, env, handleFlowControl, ...{useConpty} ?
 dynamic	options {encoding, ...execFileOptions}	child-env	1	9c218309613c
 dynamic	options {env, stdio, windowsHide, ...{signal} ?: {}}	child-env	1	c682fdfcf0de
 dynamic	options {stdio, env, ...{cwd} ?: {}}	child-env	1	e55a6f4666ea
-dynamic	options.env	object-env	4	4483edf3f7c7
+dynamic	options.env	object-env	5	b6a31aa049ed
 dynamic	options.processEnv	object-env	1	4619dec6a6aa
 dynamic	options?.env	object-env	2	975e2dd17727
-dynamic	opts.code.process handed out	code-run	1	d864e8ccd0a4
+dynamic	opts.code.process handed out	code-run	5	76e3ddcfaa74
 dynamic	opts.env	object-env	2	dfc56ec00f24
 dynamic	override.env	object-env	1	82bf6cb7b921
-dynamic	p handed out	code-run	1339	7b7ff9c0983a
+dynamic	p handed out	code-run	3853	1abd1aaef7c6
 dynamic	p[...]	not-env	13	223660fccdd5
 dynamic	params.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	params.blockedEnvironmentVariables	object-env	1	4619dec6a6aa
@@ -720,8 +720,8 @@ dynamic	parsed.options.env	object-env	1	6ad488cdffb7
 dynamic	pass process.env to DotenvModule.populate	child-env	2	a49e960a33a3
 dynamic	pass process.env to envReplace	child-env	2	bdde273a605f
 dynamic	pass process.env to expandValue	child-env	1	1ca1415b1fa2
-dynamic	pass process.env to import_shell_quote.parse	child-env	4	686b562458c3
-dynamic	pass process.env to sanitizeEnvironment	child-env	6	c09ab2013b0d
+dynamic	pass process.env to import_shell_quote.parse	child-env	31	e5aefc45af47
+dynamic	pass process.env to sanitizeEnvironment	child-env	27	660c5e6c4994
 dynamic	path	path-key	2	76a3b2cb2eb3
 dynamic	pathEnv: pathEnv	object-env	3	dc5c5a001c1d
 dynamic	pathKey()	path-key	2	fa9038d5def7
@@ -732,76 +732,76 @@ dynamic	platform_.getStringFromEnv	object-env	1	4619dec6a6aa
 dynamic	platform_.getStringListFromEnv	object-env	1	4619dec6a6aa
 dynamic	pos.to.env	not-env	1	40de1b04a399
 dynamic	prepared.env	object-env	5	55f0cc0c0caf
-dynamic	proc handed out	code-run	19	d4d50ae11619
+dynamic	proc handed out	code-run	44	175535e5b3f6
 dynamic	proc[...]	not-env	7	a971fd6ababe
 dynamic	process binding	child-env	2	e77fbfc86a93
-dynamic	process handed out	code-run	208	b7b904edee75
+dynamic	process handed out	code-run	510	8017c8f287fd
 dynamic	process.config?.variables	not-env	1	4619dec6a6aa
 dynamic	processEnv: processEnv	object-env	1	3fc7ab90fd13
 dynamic	processKey	env-copy	1	515670d7102a
 dynamic	processToClose handed out	code-run	2	62b133b6e8e0
 dynamic	process[...]	not-env	14	f675b3c9d6c4
 dynamic	promptForEnv: envNew.filter()	object-env	1	a4eb871ffe9b
-dynamic	prototype written	code-run	59	665e5ba6b41d
+dynamic	prototype written	code-run	60	c18a81978f1b
 dynamic	r.allowEnvironment	object-env	1	4619dec6a6aa
 dynamic	r.env	object-env	1	9815c40eef89
 dynamic	r.i handed out	code-run	1	55986cbaf3d7
 dynamic	removeEnv: envOld.filter()	object-env	1	746ddfca3e9f
-dynamic	req.env	object-env	3	4982d6439421
+dynamic	req.env	object-env	4	5e557eaca83e
 dynamic	requestedConfig.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	requestedConfig.blockedEnvironmentVariables	object-env	1	4619dec6a6aa
-dynamic	require(...)	code-run	109	1370bbe09225
+dynamic	require(...)	code-run	198	8f9a93f071ff
 dynamic	response.environmentVariables	object-env	2	b870106ccaa9
 dynamic	return env ;	recorded	5	382f2d51a15d
 dynamic	return npmRunPathEnv() ;	recorded	1	24fdc2be2d42
-dynamic	run Module._extensions	code-run	4	16ef9442a281
+dynamic	run Module._extensions	code-run	8	81907cc61f68
 dynamic	run Module._resolveFilename	code-run	3	ed1d5bc2bfac
-dynamic	run child_process	code-run	32	06c44ce0bd2e
+dynamic	run child_process	code-run	96	68ca6f9e6dce
 dynamic	run child_process.ChildProcess	code-run	3	7d7996a09526
-dynamic	run child_process.exec	code-run	164	9cddcf15ef33
-dynamic	run child_process.execFile	code-run	12	f352716fedcb
-dynamic	run child_process.execFileSync	code-run	16	e3db6a2eb631
-dynamic	run child_process.execSync	code-run	95	590986027d2e
+dynamic	run child_process.exec	code-run	194	f9a4fd7db4c5
+dynamic	run child_process.execFile	code-run	18	7923de2c684b
+dynamic	run child_process.execFileSync	code-run	18	32f72b45e15b
+dynamic	run child_process.execSync	code-run	244	3b542cf4a3bf
 dynamic	run child_process.fork	code-run	1	2dc85b0b0791
-dynamic	run child_process.spawn	code-run	48	b8b48e52bafa
-dynamic	run child_process.spawnSync	code-run	16	fa66288334f3
+dynamic	run child_process.spawn	code-run	143	3f0e3db4fd75
+dynamic	run child_process.spawnSync	code-run	27	bdc7b920c053
 dynamic	run inspector.then	code-run	1	f27c2535bb83
-dynamic	run load (computed)	code-run	65	0d4974b51535
-dynamic	run load child_process	code-run	79	17ac4b18b0d5
+dynamic	run load (computed)	code-run	116	04fd6bb641e5
+dynamic	run load child_process	code-run	212	b1a99faccb24
 dynamic	run load inspector	code-run	1	886fa130d880
 dynamic	run load sqlite	code-run	2	8c11aa8bebb2
 dynamic	run load v8	code-run	6	f47ccebbac4a
 dynamic	run load worker_threads	code-run	6	78be88abd004
 dynamic	run loadExtension	code-run	2	3ca0c62e5937
 dynamic	run node child	code-run	1	c42b93406552
-dynamic	run option shell	code-run	14	5f300a0b884c
-dynamic	run process.getBuiltinModule	code-run	4	2144d485fb02
-dynamic	run process.kill	code-run	38	59e18b7c709b
+dynamic	run option shell	code-run	61	f785719e0562
+dynamic	run process.getBuiltinModule	code-run	5	0604088d516f
+dynamic	run process.kill	code-run	97	f8bfbc040d5e
 dynamic	run sqlite.DatabaseSync	code-run	4	65273d7440c5
-dynamic	run v8	code-run	6	d2d822ab2fd5
+dynamic	run v8	code-run	7	9dd120baf3dc
 dynamic	run v8.getHeapSnapshot	code-run	1	61ba948a016e
 dynamic	run v8.getHeapSpaceStatistics	code-run	1	cbddaba919b9
-dynamic	run v8.getHeapStatistics	code-run	4	22320f388367
+dynamic	run v8.getHeapStatistics	code-run	5	b6efa26c1ff5
 dynamic	run v8.serialize	code-run	1	cd13239ecc6b
 dynamic	run v8.writeHeapSnapshot	code-run	1	0855e3d653ec
-dynamic	run worker_threads	code-run	4	08d4230c33d8
+dynamic	run worker_threads	code-run	6	a4189e2851da
 dynamic	run worker_threads.MessageChannel	code-run	4	e50e2e52df63
 dynamic	run worker_threads.Worker	code-run	1	fd5ae972c0aa
 dynamic	run worker_threads.markAsUncloneable	code-run	1	83cd308d9c6c
-dynamic	run worker_threads.parentPort	code-run	3	a8e0bd618f1b
+dynamic	run worker_threads.parentPort	code-run	4	bed7354c650a
 dynamic	s.i handed out	code-run	1	b8160cd0b0b9
 dynamic	sandboxEnv: itemForDisplay.sandboxEnv	object-env	1	08ee20e34da4
 dynamic	sandboxEnv: message.sandboxEnv	object-env	1	ddfb8bea91a0
 dynamic	sandboxEnv: sandboxEnv	object-env	1	710528b4ca21
 dynamic	sandboxedCommand.env	object-env	1	ffc3961ad251
 dynamic	sanitizationConfig.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
-dynamic	schemaEnv: sch	not-env	2	8453d62a8650
+dynamic	schemaEnv: sch	not-env	10	6aeed1c25ec1
 dynamic	scope.object().variables	not-env	2	b870106ccaa9
 dynamic	scope.variables	not-env	2	b870106ccaa9
 dynamic	server.env	object-env	1	b645786f7611
 dynamic	setImmediate(...)	recorded	24	a5ace354ca9a
 dynamic	setInterval(...)	recorded	7	6b57a66b87e1
-dynamic	setTimeout(...)	recorded	152	66667aa0c683
+dynamic	setTimeout(...)	recorded	203	aecdfc11c5c9
 dynamic	setting.envVar	object-env	5	9b135e8211ff
 dynamic	settingToUpdate.envVar	object-env	2	c119c20fd0d5
 dynamic	settings.advanced?.ignoreLocalEnv	object-env	1	4619dec6a6aa
@@ -811,23 +811,23 @@ dynamic	settingsChanges.removeEnv	object-env	1	4619dec6a6aa
 dynamic	shellExecutionConfig.env	object-env	1	5195b790dee7
 dynamic	shellExecutionConfig.sanitizationConfig.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	shim.process handed out	code-run	2	c0cb2233e1b4
-dynamic	signalSpecificEnvVar	accessor	1	f04932bcdb76
+dynamic	signalSpecificEnvVar	accessor	6	eb6e9777e479
 dynamic	space.p handed out	code-run	1	a2717a1ffc4e
 dynamic	subprocess[...]	not-env	2	ebb86be86abc
-dynamic	t.i handed out	code-run	9	038a049c2349
+dynamic	t.i handed out	code-run	10	23a36b76d80d
 dynamic	this.#availableCSSVariables	not-env	5	71501acbd0a5
 dynamic	this.#computedCSSVariables	not-env	5	6195ce0b3d3b
 dynamic	this.#environmentVariables	object-env	2	2e3cf2ceb224
 dynamic	this.#fallbackCascade.#availableCSSVariables	not-env	2	7a0aaedb2109
 dynamic	this.#fallbackCascade.#computedCSSVariables	not-env	1	730587e293cc
-dynamic	this.#i handed out	code-run	12	67326b7254f9
+dynamic	this.#i handed out	code-run	13	1ef1189da1fb
 dynamic	this.#noProxyEnv	object-env	2	eb79c51380ea
 dynamic	this.#object.variables	not-env	2	b870106ccaa9
-dynamic	this.#process handed out	code-run	20	1f2b12cccb9c
+dynamic	this.#process handed out	code-run	23	8d4a0cbaeb7c
 dynamic	this.#realm.environment	not-env	2	b870106ccaa9
-dynamic	this.#regionFromEnv	object-env	3	76fa91a4015a
+dynamic	this.#regionFromEnv	object-env	6	4c59ddc4d18a
 dynamic	this.#scope.variables	not-env	2	b870106ccaa9
-dynamic	this.#securityCredentialsFromEnv	object-env	2	86f0e6cd5bf2
+dynamic	this.#securityCredentialsFromEnv	object-env	4	b77a063a2bf9
 dynamic	this.#seenOriginalScopeVariables	not-env	2	ce56797d3a2f
 dynamic	this.C.i handed out	code-run	3	195238931368
 dynamic	this._executor.env	object-env	4	ab5190afd541
@@ -836,22 +836,22 @@ dynamic	this._serverParams.env	object-env	2	d31f3a9c18fe
 dynamic	this.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	this.blockedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	this.context.config.env	object-env	1	dc7dadf234c6
-dynamic	this.contextBuilder.config.env	object-env	1	ae898c360382
-dynamic	this.env	object-env	30	3ee9866b95b1
+dynamic	this.contextBuilder.config.env	object-env	13	6620156d3eab
+dynamic	this.env	object-env	93	7c3aff6052b7
 dynamic	this.environment	object-env	2	b870106ccaa9
 dynamic	this.i handed out	code-run	1	3041c92ab099
 dynamic	this.p handed out	code-run	4	38c03dc6271f
-dynamic	this.process handed out	code-run	2	689a4e2f7071
+dynamic	this.process handed out	code-run	14	dd5cdb6e21c5
 dynamic	this.realm.environment	not-env	2	b870106ccaa9
 dynamic	this.variables	not-env	2	b870106ccaa9
-dynamic	v	accessor	1	acfd7536e63d
+dynamic	v	accessor	2	7540bbca1dba
 dynamic	valVar	env-copy	1	a3b3ee177b7f
 dynamic	varName	accessor	3	b4fabc189710
-dynamic	variableName	accessor	2	eb70129d1691
+dynamic	variableName	accessor	20	2186c07b5077
 dynamic	variables: ...	object-env	12	e7494faf54f7
 dynamic	vars: external_exports.array()	object-env	1	fa5c7c201054
 dynamic	vm(...)	code-run	1	20c1f173d668
-dynamic	window.process handed out	code-run	4	6d5017195150
+dynamic	window.process handed out	code-run	8	47266fec3844
 dynamic	worker_threads(...)	code-run	8	ec76a51fe029
 dynamic	world.environment	not-env	2	b870106ccaa9
 dynamic	write process.env	env-write	1	0d3c3e1e79fc
@@ -865,7 +865,7 @@ dynamic	write process.env.GOOGLE_CLOUD_PROJECT	env-write	2	a1683c3f3618
 dynamic	write process.env.HOME	env-write	1	1eaff7334821
 dynamic	write process.env.HTTPS_PROXY	env-write	1	d0f1df979ab5
 dynamic	write process.env.HTTP_PROXY	env-write	1	02fe9991c62a
-dynamic	write process.env.NODE_DEBUG	env-write	1	baf648c75005
+dynamic	write process.env.NODE_DEBUG	env-write	3	ea471e7d940d
 dynamic	write process.env.NODE_OPTIONS	env-write	1	9b74c1bd3d70
 dynamic	write process.env.NO_PROXY	env-write	1	f738ccd0e9ae
 dynamic	write process.env.SEATBELT_PROFILE	env-write	1	470bd38a6e88
@@ -879,15 +879,15 @@ dynamic	write process.env.https_proxy	env-write	1	d24b76f4b792
 dynamic	write process.env.no_proxy	env-write	1	160a49a28bd1
 dynamic	x	accessor	2	99b85b2ae1fc
 dynamic	{ env }	recorded	1	10b477f05f99
-dynamic	{env} = getSpawnConfig	object-env	1	31a6a4108613
+dynamic	{env} = getSpawnConfig	object-env	13	eed44557275c
 dynamic	{env} = options	object-env	2	1b9a07e4b407
 dynamic	{env} = prepared	object-env	4	0b6391a7512c
 dynamic	{env} = process	whole-env	7	933a9570d27d
 dynamic	{env} = {	object-env	1	ece2bd03faf6
 dynamic	{env} parameter	object-env	3	278bce21d1a7
-dynamic	{env} pattern	object-env	16	d74b9bbf3064
+dynamic	{env} pattern	object-env	18	7cf39334d85c
 dynamic	{extendEnv} pattern	object-env	1	4619dec6a6aa
 dynamic	{pathEnv} pattern	object-env	3	bf75ce08d262
 dynamic	{sandboxEnv} pattern	object-env	1	4619dec6a6aa
-dynamic	{schemaEnv} pattern	not-env	6	c8235b9807d5
-dynamic	| process.env ;	whole-env	4	e8b03dc53b87
+dynamic	{schemaEnv} pattern	not-env	17	116835db74f3
+dynamic	| process.env ;	whole-env	5	bf7fe57e3025

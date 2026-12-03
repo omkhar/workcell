@@ -380,6 +380,9 @@ An entry keeps its class at the same count and fingerprint. It becomes `recorded
 A `run`, `write` or `unsure` entry never becomes `recorded`, and the guard fails a bump that records one.
 Neither does an entry that `envRunKey` in `internal/metadatautil/env_inventory_check.go` names, such as `eval(...)`, `require(...)` or `p handed out`.
 
+`envContexts` in `internal/metadatautil/env_inventory.go` counts each use, and a file that repeats another counts once.
+So a new copy of a use changes the count and the fingerprint, unless its file repeats the uses of another file.
+
 `publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).
 If the guard passes, it leaves the PR for `bot-merge.yml`, which runs the guard again.
 Every provider waits for `cooloff_hours = 48` in [`policy/provider-bumps.toml`](../policy/provider-bumps.toml) before a bump is eligible.
