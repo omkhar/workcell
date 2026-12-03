@@ -337,6 +337,11 @@ The fixes are below.
 - A Gemini env inventory entry counts each use, and a file that repeats
   another counts once. A new copy of a reviewed use changes the entry
   (`internal/metadatautil/env_inventory.go`).
+- The Gemini env inventory holds a read of `/proc/*/environ` through escapes,
+  `//`, `..`, `/dev/fd`, `path.join`, `String.raw`, a URL, a `Buffer` and
+  other decodings. It holds a `for`-`in` or `for`-`of` target that writes
+  `process.env`. It holds a prototype write through an alias, `Reflect.set` or
+  `Array.prototype` (`internal/metadatautil/env_ast.go`).
 
 ### Fixed
 

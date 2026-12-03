@@ -29,6 +29,7 @@ reason	other-os	A Windows, WSL, macOS or Android path or check. Workcell runs Ge
 reason	outside-load	A load of a package that the provider lockfile does not install, or of a path outside the bundle. bufferutil, utf-8-validate, encoding and the temperature sensors are optional modules that the image does not install, and Node does not look for them in the agent's home (--no-global-search-paths). zod and the MCP SDK load only in an example extension, AppKit, Foundation and the /bundled paths only in osascript or a browser page, and the node_modules path is a folder above the package in the image that no install fills.
 reason	path-key	Looks up PATH under its platform spelling.
 reason	prefix-scan	Reads every name with a library prefix: npm_config_, debug_, puppeteer_, or a library's own settings object.
+reason	proc-environ	Reads the environment of a process through /proc: chrome-devtools-mcp looks for DISPLAY in the environ of the user's own processes, and a file lookup resolves a /dev/fd path to compare it with an open file. It reads, and does not change, Gemini's own environment.
 reason	recorded	A family or dynamic use whose variable the scan cannot name, recorded rather than reviewed use by use. The env guard covers its reads of process.env: a .env file cannot add a name that was not set when Gemini started. It does not cover an env object that Gemini builds for a child, such as the env of a hook or an MCP server.
 reason	runtime	A library or runtime switch, often for tests. It changes how a library works, not what Gemini may do.
 reason	terminal	Terminal, colour, locale or display detection. It changes only how Gemini draws its UI.
@@ -746,6 +747,7 @@ dynamic	prototype written	code-run	60	c18a81978f1b
 dynamic	r.allowEnvironment	object-env	1	4619dec6a6aa
 dynamic	r.env	object-env	1	9815c40eef89
 dynamic	r.i handed out	code-run	1	55986cbaf3d7
+dynamic	read /proc/*/environ	proc-environ	18	e0cdaffba188
 dynamic	removeEnv: envOld.filter()	object-env	1	746ddfca3e9f
 dynamic	req.env	object-env	4	5e557eaca83e
 dynamic	requestedConfig.allowedEnvironmentVariables	object-env	1	4619dec6a6aa

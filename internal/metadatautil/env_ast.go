@@ -6,6 +6,7 @@ package metadatautil
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"maps"
@@ -1496,9 +1497,10 @@ func envASTFile(text string, at int, file string) (a *envAST, ok bool) {
 	}
 	a.analyze(ast)
 	a.settle(at)
-	check := &envLoadCheck{a: a, file: file, callees: map[js.IExpr]bool{}, aliases: map[*js.Var]byte{}, named: map[string]byte{}, browser: map[any]bool{}, modules: map[string]bool{}, written: map[js.IExpr]bool{}, environs: map[js.INode]bool{}, runs: map[int]string{}, imports: map[string]string{}, seen: map[string]int{}, found: map[string][]int{}}
+	check := &envLoadCheck{a: a, file: file, callees: map[js.IExpr]bool{}, aliases: map[*js.Var]byte{}, named: map[string]byte{}, browser: map[any]bool{}, modules: map[string]bool{}, written: map[js.IExpr]bool{}, environs: map[js.INode]bool{}, folded: map[js.INode]bool{}, protos: map[*js.Var]string{}, runs: map[int]string{}, imports: map[string]string{}, seen: map[string]int{}, found: map[string][]int{}}
 	js.Walk(&envAliasWalk{c: check}, ast)
 	check.bind()
+	check.settleProtos(ast)
 	check.ranModules = map[js.IExpr]string{}
 	js.Walk(check, ast)
 	a.load, a.sites = check.refused, check.sites
@@ -1675,18 +1677,20 @@ type envLoadCheck struct {
 	pages    int          // how many of them the walk is in
 	callees  map[js.IExpr]bool
 	sites    []envSite
-	aliases  map[*js.Var]byte  // what a variable may be bound to (envLoaderKind)
-	named    map[string]byte   // what an import binds a name to
-	edges    []envAlias        // what each variable is bound to
-	modules  map[string]bool   // a name bound to node:module (nodeModule)
-	written  map[js.IExpr]bool // a member an assignment sets, which binding does not read
-	environs map[js.INode]bool // what a held /proc/*/environ path holds
-	runs     map[int]string    // what a declared variable, by the offset of its name, runs (runOf)
-	imports  map[string]string // what an import binds a name to run; the parser declares no import
-	anchor   int               // the end of the last literal that the walk passed (at)
-	seen     map[string]int    // how many names of each the walk passed since
-	scanned  int               // how far place read the text since anchor
-	found    map[string][]int  // the identifiers of each name that it read there
+	aliases  map[*js.Var]byte   // what a variable may be bound to (envLoaderKind)
+	named    map[string]byte    // what an import binds a name to
+	edges    []envAlias         // what each variable is bound to
+	modules  map[string]bool    // a name bound to node:module (nodeModule)
+	written  map[js.IExpr]bool  // a member an assignment sets, which binding does not read
+	environs map[js.INode]bool  // what a held /proc/*/environ path holds
+	folded   map[js.INode]bool  // what an outer path took in (environ)
+	protos   map[*js.Var]string // the built-in prototype a variable may hold (protoOf)
+	runs     map[int]string     // what a declared variable, by the offset of its name, runs (runOf)
+	imports  map[string]string  // what an import binds a name to run; the parser declares no import
+	anchor   int                // the end of the last literal that the walk passed (at)
+	seen     map[string]int     // how many names of each the walk passed since
+	scanned  int                // how far place read the text since anchor
+	found    map[string][]int   // the identifiers of each name that it read there
 	// ranModules holds runModule's answers once the bindings are all made.
 	ranModules map[js.IExpr]string
 }
@@ -1923,6 +1927,7 @@ func (c *envLoadCheck) child(n js.INode) {
 	c.binding(n)
 	switch n := n.(type) {
 	case *js.CallExpr:
+		c.environ(n) // path.join("/proc", pid, "environ")
 		path := envTrailingDigits.ReplaceAllString(envPath(envUnwrap(n.X)), "$1")
 		for _, arg := range n.Args.List {
 			if !envEnvCalls[path] && c.a.is(c.a.of(arg.Value), envKindEnv) {
@@ -1932,6 +1937,7 @@ func (c *envLoadCheck) child(n js.INode) {
 		if envWrites[path] && envArg(n, 0) != nil && c.a.is(c.a.of(envArg(n, 0)), envKindEnv) {
 			c.hold("write process.env by "+path, n)
 		}
+		c.protoCall(n, path)
 		switch path {
 		case "Reflect.set": // Reflect.set(env, "NODE_OPTIONS", v)
 			c.flag(c.text(envArg(n, 1)), envArg(n, 2), n)
@@ -1952,24 +1958,37 @@ func (c *envLoadCheck) child(n js.INode) {
 	case *js.UnaryExpr:
 		if n.Op == js.DeleteToken || n.Op == js.PreIncrToken || n.Op == js.PreDecrToken || n.Op == js.PostIncrToken || n.Op == js.PostDecrToken {
 			c.write(n.X, n)
+			c.protoWrite(n.X, n)
 		}
+	case *js.ForInStmt: // for (process.env.NODE_OPTIONS in o)
+		c.loopTarget(n.Init, n, true)
+	case *js.ForOfStmt: // for (process.env.NODE_OPTIONS of list)
+		c.loopTarget(n.Init, n, true)
 	case *js.BinaryExpr:
 		if slices.Contains(envAssignOps, n.Op) {
 			c.write(n.X, n)
+			envTargets(n.X, func(member js.IExpr) { c.protoWrite(member, n) })
 			if _, y := envMember(envUnwrap(n.X)); y != nil {
 				value := n.Y
 				if n.Op != js.EqToken {
 					value = nil // += and the like add to what is there
 				}
 				c.flag(c.key(y), value, n)
+			} else if n.Op == js.EqToken { // [process.env.NODE_OPTIONS] = list
+				c.loopTarget(n.X, n, false)
 			}
 		} else if n.Op == js.AddToken {
 			c.environ(n) // "/proc/self/" + "environ"
 		}
+	case *js.NewExpr:
+		c.environ(n) // new URL("file:///proc/self/environ")
+	case *js.ArrayExpr:
+		c.environ(n) // [47, 112, ...].map(c => String.fromCharCode(c))
 	case *js.DotExpr:
 		if y, _ := envName(n.Y); string(y) == "envPairs" {
 			c.hold("envPairs", n)
 		}
+		c.environ(n)
 	case *js.LiteralExpr:
 		if text := string(n.Data); !c.environ(n) && n.TokenType == js.StringToken {
 			c.pair(text[1:len(text)-1], n)
@@ -2015,6 +2034,316 @@ func (c *envLoadCheck) write(x js.IExpr, at js.INode) {
 		c.hold("write process.env", at)
 	} else if object, y := envMember(envUnwrap(x)); y != nil && c.a.is(c.a.of(object), envKindEnv) {
 		c.hold("write process.env."+cmp.Or(c.memberKey(envUnwrap(x)), "[...]"), at)
+	}
+}
+
+// envProtoOwners are the global constructors whose prototype each object of
+// their kind reads: a write to one reaches Node's own objects, Gemini's and
+// the options a child is spawned with. A name that ends in Array is one too.
+var envProtoOwners = map[string]bool{"Object": true, "Array": true, "Function": true, "String": true, "Number": true, "Boolean": true, "Symbol": true, "BigInt": true, "Promise": true, "RegExp": true, "Date": true, "Map": true, "Set": true, "WeakMap": true, "WeakSet": true, "WeakRef": true, "Iterator": true, "AsyncIterator": true, "EventEmitter": true, "Buffer": true, "URL": true, "URLSearchParams": true, "ArrayBuffer": true, "SharedArrayBuffer": true, "DataView": true, "Error": true, "TypeError": true, "RangeError": true, "SyntaxError": true, "ReferenceError": true, "EvalError": true, "URIError": true, "AggregateError": true}
+
+// envProtoKeys are the keys of a built-in prototype, past Object's and
+// EventEmitter's (any key), whose write the scan holds: what process or a
+// spawn, fork or Worker reads off an object, how a promise resolves and the
+// chain itself; an index and a computed key are held too. A polyfill's
+// method (includes, flat, Function's once) is not one.
+var envProtoKeys = envProcessMembers + " shell env cwd stdio detached uid gid argv0 windowsHide windowsVerbatimArguments serialization envPairs file args signal timeout killSignal maxBuffer input workerData resourceLimits eval then constructor __proto__ prototype "
+
+// protoOf returns the built-in prototype that e may be: Name.prototype of
+// envProtoOwners, of a global's, or of any .constructor, one that
+// getPrototypeOf or __proto__ returns ("?", any object's), or one that a
+// variable holds (settleProtos); or "".
+func (c *envLoadCheck) protoOf(e js.IExpr) string {
+	switch n := envUnwrap(e).(type) {
+	case *js.Var:
+		return c.protos[envRoot(n)]
+	case *js.CallExpr:
+		if path := envPath(envUnwrap(n.X)); strings.HasSuffix(path, "getPrototypeOf") {
+			return "?"
+		}
+	case *js.DotExpr, *js.IndexExpr:
+		x, y := envMember(n)
+		switch c.key(y) {
+		case "__proto__":
+			return "?"
+		case "prototype":
+			owner := envPath(envUnwrap(x))
+			owner = owner[strings.LastIndexByte(owner, '.')+1:]
+			if _, k := envMember(envUnwrap(x)); k != nil && c.key(k) == "constructor" {
+				return "?"
+			}
+			if envProtoOwners[owner] || strings.HasSuffix(owner, "Array") && owner != "" {
+				return owner
+			}
+		}
+	}
+	return ""
+}
+
+// settleProtos finds each variable that a declaration, an assignment, a
+// pattern or a call of a function in the file, for its parameter, binds to a
+// built-in prototype (protoOf), through other such variables too, so that
+// const op = Object.prototype; op.shell = v holds.
+func (c *envLoadCheck) settleProtos(ast *js.AST) {
+	type edge struct {
+		v *js.Var
+		e js.IExpr
+		x js.IExpr // with e "prototype": a pattern's {prototype: p} = x
+	}
+	var edges []edge
+	var bind func(b js.IBinding, e js.IExpr)
+	bind = func(b js.IBinding, e js.IExpr) {
+		switch b := b.(type) {
+		case *js.Var:
+			edges = append(edges, edge{b, e, nil})
+		case *js.BindingObject:
+			for _, item := range b.List {
+				if key := c.key(c.propertyKey(item.Key)); key == "prototype" || key == "__proto__" {
+					edges = append(edges, edge{nil, nil, nil})
+					if v, ok := item.Value.Binding.(*js.Var); ok && e != nil {
+						edges[len(edges)-1] = edge{v, &js.DotExpr{X: e, Y: js.LiteralExpr{TokenType: js.IdentifierToken, Data: []byte(key)}}, nil}
+					}
+				}
+			}
+		}
+	}
+	params := map[envParam][]*js.Var{} // a function's parameters, by place
+	for v, param := range c.a.params {
+		params[param] = append(params[param], v)
+	}
+	js.Walk(envVisit(func(n js.INode) {
+		switch n := n.(type) {
+		case *js.CallExpr: // f(Object.prototype) binds f's parameter to it
+			if fn := envCallFn(n.X); fn.v != nil { // a function by its variable, not a method by its name
+				for i, arg := range n.Args.List {
+					for _, v := range params[envParam{fn, i}] {
+						if !arg.Rest {
+							edges = append(edges, edge{v, arg.Value, nil})
+						}
+					}
+				}
+			}
+		case *js.BindingElement:
+			if n.Default != nil {
+				bind(n.Binding, n.Default)
+			}
+		case *js.BinaryExpr:
+			if v, ok := envUnwrap(n.X).(*js.Var); ok && envAssign(n.Op) {
+				edges = append(edges, edge{v, n.Y, nil})
+			}
+		}
+	}), ast)
+	for changed := true; changed; {
+		changed = false
+		for _, edge := range edges {
+			if edge.v == nil {
+				continue
+			}
+			if label := c.protoOf(edge.e); label != "" && c.protos[envRoot(edge.v)] != label {
+				if c.protos[envRoot(edge.v)] != "" {
+					label = "?" // two prototypes: hold every key
+				}
+				if c.protos[envRoot(edge.v)] != label {
+					c.protos[envRoot(edge.v)], changed = label, true
+				}
+			}
+		}
+	}
+}
+
+// envVisit walks a tree, calling f on each node.
+type envVisit func(js.INode)
+
+func (f envVisit) Enter(n js.INode) js.IVisitor { f(n); return f }
+func (envVisit) Exit(js.INode)                  {}
+
+// protoKey holds a write of key, "" for one the scan cannot read, to a
+// built-in prototype: any key of Object's, EventEmitter's or an unknown one,
+// and a key of envProtoKeys or an index of another's.
+func (c *envLoadCheck) protoKey(object js.IExpr, key string, at js.INode, site int) {
+	label := c.protoOf(object)
+	if label == "" {
+		return
+	}
+	_, index := strconv.Atoi(key)
+	if label == "Object" || label == "EventEmitter" || label == "?" || key == "" || index == nil || strings.Contains(envProtoKeys, " "+key+" ") {
+		if site < 0 {
+			site = c.protoAt(object, at)
+		}
+		c.sites = append(c.sites, envSite{"prototype written", site})
+	}
+}
+
+// protoAt returns where a prototype write is held: at the . or [ of the
+// .prototype, ["prototype"] or .__proto__ that its object ends in, or at a
+// getPrototypeOf, where envProtoWrites places the same write, so that one
+// write counts once; and at the write itself for an alias.
+func (c *envLoadCheck) protoAt(object js.IExpr, at js.INode) int {
+	var name []byte
+	switch n := envUnwrap(object).(type) {
+	case *js.DotExpr:
+		name, _ = envName(n.Y)
+	case *js.IndexExpr:
+		name, _ = envName(n.Y)
+	case *js.CallExpr:
+		if d, ok := envUnwrap(n.X).(*js.DotExpr); ok {
+			name, _ = envName(d.Y)
+		} else if v, ok := envUnwrap(n.X).(*js.Var); ok {
+			name = v.Data
+		}
+		if offset := c.a.offset(name); offset >= 0 && string(name) == "getPrototypeOf" {
+			return offset
+		}
+		return c.at(at)
+	}
+	offset := c.a.offset(name)
+	if offset < 0 {
+		return c.at(at)
+	}
+	for offset > 0 && strings.IndexByte(" \t\n\r", c.a.buf[offset-1]) >= 0 {
+		offset--
+	}
+	if offset > 0 && (c.a.buf[offset-1] == '.' || c.a.buf[offset-1] == '[') {
+		return offset - 1
+	}
+	return c.at(at)
+}
+
+// protoWrite holds an assignment, delete, ++ or -- of a member of a
+// built-in prototype (protoKey).
+func (c *envLoadCheck) protoWrite(x js.IExpr, at js.INode) {
+	if object, y := envMember(envUnwrap(x)); y != nil {
+		c.protoKey(object, c.memberName(envUnwrap(x)), at, -1)
+	}
+}
+
+// memberName returns the key of a member, a dot's name or the text that a
+// bracket's key folds to, or "" for one the scan cannot read.
+func (c *envLoadCheck) memberName(e js.IExpr) string {
+	switch n := e.(type) {
+	case *js.DotExpr:
+		if _, private := n.Y.(*js.Var); !private {
+			return c.key(n.Y)
+		}
+	case *js.IndexExpr:
+		if path := envPath(envUnwrap(n.Y)); strings.HasPrefix(path, "Symbol.") {
+			return path // a well-known symbol, a key like a name
+		}
+		return c.text(n.Y)
+	}
+	return ""
+}
+
+// protoCall holds a call that writes a built-in prototype: Object.assign,
+// defineProperty, defineProperties, Reflect.set and deleteProperty of its
+// keys, setPrototypeOf of it, and its __defineGetter__ or __defineSetter__.
+func (c *envLoadCheck) protoCall(n *js.CallExpr, path string) {
+	keys := func(e js.IExpr) []string { // the keys an object literal gives, "" for any other
+		object, ok := envUnwrap(e).(*js.ObjectExpr)
+		if !ok {
+			return []string{""}
+		}
+		var list []string
+		for _, property := range object.List {
+			switch {
+			case property.Spread || property.Name == nil:
+				list = append(list, "")
+			case property.Name.IsComputed() && strings.HasPrefix(envPath(envUnwrap(property.Name.Computed)), "Symbol."):
+				list = append(list, envPath(envUnwrap(property.Name.Computed)))
+			case property.Name.IsComputed():
+				list = append(list, c.text(property.Name.Computed))
+			default:
+				list = append(list, c.key(&property.Name.Literal))
+			}
+		}
+		return list
+	}
+	var object js.IExpr
+	var list []string
+	switch path {
+	case "Object.assign":
+		object = envArg(n, 0)
+		for i := 1; i < len(n.Args.List); i++ {
+			if n.Args.List[i].Rest {
+				list = append(list, "")
+			} else {
+				list = append(list, keys(n.Args.List[i].Value)...)
+			}
+		}
+	case "Object.defineProperty", "Reflect.defineProperty", "Reflect.set", "Reflect.deleteProperty":
+		object, list = envArg(n, 0), []string{c.text(envArg(n, 1))}
+	case "Object.defineProperties":
+		object, list = envArg(n, 0), keys(envArg(n, 1))
+	case "Object.setPrototypeOf", "Reflect.setPrototypeOf":
+		object, list = envArg(n, 0), []string{""}
+	default:
+		if d, ok := envUnwrap(n.X).(*js.DotExpr); ok {
+			if method, _ := envName(d.Y); string(method) == "__defineGetter__" || string(method) == "__defineSetter__" {
+				object, list = d.X, []string{c.text(envArg(n, 0))}
+			}
+		}
+	}
+	if object == nil {
+		return
+	}
+	site := -1 // where envEvalRE holds the same call, so that it counts once
+	if d, ok := envUnwrap(n.X).(*js.DotExpr); ok {
+		method, _ := envName(d.Y)
+		owner, _ := envUnwrap(d.X).(*js.Var)
+		switch {
+		case string(method) == "__defineGetter__":
+			site = max(0, c.a.offset(method)-1)
+		case owner != nil && envPath(envUnwrap(object)) == "Object.prototype" && (string(method) == "assign" || strings.HasPrefix(string(method), "defineProperties") || string(method) == "defineProperty") && c.a.offset(owner.Data) >= 0:
+			site = max(0, c.a.offset(owner.Data)-1)
+		}
+	}
+	for _, key := range list {
+		c.protoKey(object, key, n, site)
+	}
+}
+
+// loopTarget holds what a for-in or for-of target, or a pattern of an
+// assignment, writes, with a value that the scan cannot read: process.env,
+// a key of it, and NODE_OPTIONS or execArgv of anything. A declaration only
+// binds local names.
+func (c *envLoadCheck) loopTarget(x js.IExpr, at js.INode, loop bool) {
+	if _, local := x.(*js.VarDecl); local || x == nil {
+		return
+	}
+	if loop { // an assignment's own case holds its write
+		c.write(x, at)
+		envTargets(x, func(member js.IExpr) { c.protoWrite(member, at) })
+	}
+	envTargets(x, func(member js.IExpr) {
+		if _, y := envMember(member); y != nil {
+			c.flag(c.key(y), nil, at)
+		}
+	})
+}
+
+// envTargets calls f on each member that a target or a pattern writes.
+func envTargets(x js.IExpr, f func(js.IExpr)) {
+	switch n := envUnwrap(x).(type) {
+	case *js.ObjectExpr:
+		for _, property := range n.List {
+			if property.Value != nil {
+				envTargets(property.Value, f)
+			}
+		}
+	case *js.ArrayExpr:
+		for _, element := range n.List {
+			if element.Value != nil {
+				envTargets(element.Value, f)
+			}
+		}
+	case *js.BinaryExpr:
+		if n.Op == js.EqToken { // a default in a pattern
+			envTargets(n.X, f)
+		}
+	default:
+		if _, y := envMember(n); y != nil {
+			f(n)
+		}
 	}
 }
 
@@ -2092,42 +2421,568 @@ func (c *envLoadCheck) pair(text string, at js.INode) {
 	}
 }
 
-// environ holds a read of /proc/*/environ once, at the outermost string, +
-// or template whose text, or how it ends, loadTexts folds to a path of one,
-// and reports whether n is such a path or a part of one.
+// environ holds a read of /proc/*/environ once, at the outermost string,
+// template, + or call that builds one (pathText), or array of char codes,
+// read either way round, and reports whether n is such a path or a part of
+// one. Each part that it folds is not read again on
+// its own, so "/proc/" + pid in "/proc/" + pid + "/stat" holds nothing.
 func (c *envLoadCheck) environ(n js.IExpr) bool {
-	if c.environs[n] {
-		return true
+	if c.folded[n] {
+		return c.environs[n]
 	}
+	parts := map[js.INode]bool{}
 	hit := false
-	c.a.loadTexts(n, 0, func(text string, whole bool) {
-		hit = hit || envEnvironPath(text) || !whole && strings.HasSuffix(text, "environ")
-	})
+	for _, raw := range []bool{false, true} {
+		text := c.pathText(n, raw, parts, 0)
+		if bytes, ok := envBytes(n); ok {
+			text = bytes // char codes, however they are made text
+		}
+		reversed := []rune(text)
+		slices.Reverse(reversed)
+		for _, form := range []string{text, string(reversed)} {
+			hit = hit || envEnvironText(form) || envEnvironText(envPercentDecode(form))
+		}
+	}
+	for part := range parts {
+		c.folded[part] = true
+		c.environs[part] = hit
+	}
 	if hit {
 		c.hold("read /proc/*/environ", n)
-		js.Walk(envEnvirons(c.environs), n)
 	}
 	return hit
 }
 
-// envEnvirons marks each string, + and template under a held
-// /proc/*/environ path; a walk also passes nodes that are no pointers.
-type envEnvirons map[js.INode]bool
+// envGap stands in a text for a part that the scan cannot read.
+const envGap = "\x00"
 
-func (e envEnvirons) Enter(n js.INode) js.IVisitor {
-	switch n.(type) {
-	case *js.LiteralExpr, *js.BinaryExpr, *js.TemplateExpr:
-		e[n] = true
+// pathText returns the text that e builds, with envGap for each part that the
+// scan cannot read, and adds each node that it folds to parts: a string, its
+// escapes decoded; a number; a constant; a template, cooked or, with raw or
+// a String.raw tag, raw; a +; String, decodeURI, fileURLToPath and the like
+// of one; String.fromCharCode of numbers; atob and Buffer.from of a literal;
+// .toString() and .concat; an array's join; join and resolve of anything else,
+// a gap first, as path.join is; and a URL, its href and pathname.
+func (c *envLoadCheck) pathText(e js.IExpr, raw bool, parts map[js.INode]bool, depth int) string {
+	e = envUnwrap(e)
+	if depth > 32 {
+		return envGap
 	}
-	return e
+	text := envGap
+	switch n := e.(type) {
+	case *js.LiteralExpr:
+		switch {
+		case n.TokenType == js.StringToken:
+			text = envCooked(string(n.Data[1 : len(n.Data)-1]))
+		case n.TokenType == js.DecimalToken || n.TokenType == js.IntegerToken:
+			text = string(n.Data)
+		default:
+			return envGap
+		}
+	case *js.Var:
+		value, ok := c.a.constant(n)
+		if !ok {
+			return envGap
+		}
+		text = value
+	case *js.TemplateExpr:
+		cooked := !raw && (n.Tag == nil || envPath(n.Tag) != "String.raw")
+		var b strings.Builder
+		for _, part := range n.List {
+			b.WriteString(envQuasi(part.Value, cooked))
+			b.WriteString(c.pathText(part.Expr, raw, parts, depth+1))
+		}
+		b.WriteString(envQuasi(n.Tail, cooked))
+		text = b.String()
+	case *js.BinaryExpr:
+		if n.Op != js.AddToken {
+			return envGap
+		}
+		text = c.pathText(n.X, raw, parts, depth+1) + c.pathText(n.Y, raw, parts, depth+1)
+	case *js.CallExpr:
+		called, ok := c.callText(n, raw, parts, depth)
+		if !ok {
+			return envGap
+		}
+		text = called
+	case *js.NewExpr:
+		if !strings.HasSuffix(envPath(envUnwrap(n.X)), "URL") || n.Args == nil || len(n.Args.List) == 0 {
+			return envGap
+		}
+		text = c.pathText(n.Args.List[0].Value, raw, parts, depth+1)
+		if len(n.Args.List) > 1 { // new URL(path, base)
+			text = c.pathText(n.Args.List[1].Value, raw, parts, depth+1) + "/" + text
+		}
+	case *js.DotExpr:
+		if y, _ := envName(n.Y); string(y) != "href" && string(y) != "pathname" {
+			return envGap
+		}
+		text = c.pathText(n.X, raw, parts, depth+1)
+	default:
+		return envGap
+	}
+	parts[e] = true
+	return text
 }
 
-func (envEnvirons) Exit(js.INode) {}
+// callText returns the text that a call of envPathCalls, String.fromCharCode,
+// atob, Buffer.from, toString, concat, join or resolve builds (pathText).
+func (c *envLoadCheck) callText(n *js.CallExpr, raw bool, parts map[js.INode]bool, depth int) (string, bool) {
+	args := n.Args.List
+	arg := func(i int) string {
+		if i >= len(args) || args[i].Rest {
+			return envGap
+		}
+		return c.pathText(args[i].Value, raw, parts, depth+1)
+	}
+	joined := func(list []js.IExpr, sep string) string {
+		texts := make([]string, len(list))
+		for i, item := range list {
+			texts[i] = envGap
+			if item != nil {
+				texts[i] = c.pathText(item, raw, parts, depth+1)
+			}
+		}
+		return strings.Join(texts, sep)
+	}
+	values := func() []js.IExpr {
+		list := make([]js.IExpr, len(args))
+		for i, a := range args {
+			if !a.Rest {
+				list[i] = a.Value
+			}
+		}
+		return list
+	}
+	path := envPath(envUnwrap(n.X))
+	name := path[strings.LastIndexByte(path, '.')+1:]
+	switch {
+	case envPathCalls[name] && len(args) > 0:
+		return envPercentDecode(arg(0)), true
+	case path == "String.fromCharCode" || path == "String.fromCodePoint":
+		var text []rune
+		for _, a := range args {
+			code, ok := envNumber(a)
+			if !ok {
+				return "", false
+			}
+			text = append(text, rune(code))
+		}
+		return string(text), true
+	case path == "atob" || strings.HasSuffix(path, "Buffer.from"):
+		if len(args) == 0 || args[0].Rest {
+			return "", false
+		}
+		if bytes, ok := envBytes(args[0].Value); ok {
+			return bytes, true
+		}
+		encoding := "base64"
+		if path != "atob" {
+			encoding = "utf8"
+			if len(args) > 1 {
+				encoding = strings.ToLower(arg(1))
+			}
+		}
+		return envDecoded(arg(0), encoding)
+	}
+	d, ok := envUnwrap(n.X).(*js.DotExpr)
+	if !ok {
+		return "", false
+	}
+	method, _ := envName(d.Y)
+	switch string(method) {
+	case "toString", "valueOf", "trim", "normalize", "toWellFormed":
+		return c.pathText(d.X, raw, parts, depth+1), true
+	case "toLowerCase", "toLocaleLowerCase":
+		return strings.ToLower(c.pathText(d.X, raw, parts, depth+1)), true
+	case "toUpperCase", "toLocaleUpperCase":
+		return strings.ToUpper(c.pathText(d.X, raw, parts, depth+1)), true
+	case "decode":
+		if len(args) > 0 && !args[0].Rest {
+			if bytes, ok := envBytes(args[0].Value); ok {
+				return bytes, true
+			}
+		}
+		return arg(0), true
+	case "replace", "replaceAll":
+		from, to, text := arg(0), arg(1), c.pathText(d.X, raw, parts, depth+1)
+		if strings.Contains(from+to+text, envGap) {
+			return envGap + text + envGap, true
+		}
+		if string(method) == "replace" {
+			return strings.Replace(text, from, to, 1), true
+		}
+		return strings.ReplaceAll(text, from, to), true
+	case "slice", "substring", "substr":
+		text := []rune(c.pathText(d.X, raw, parts, depth+1))
+		cut, ok := envCut(string(method), len(text), args)
+		if !ok || slices.Contains(text, rune(envGap[0])) {
+			return envGap + string(text) + envGap, true
+		}
+		return string(text[cut[0]:cut[1]]), true
+	case "concat":
+		return c.pathText(d.X, raw, parts, depth+1) + joined(values(), ""), true
+	case "join", "resolve":
+		if list, ok := envUnwrap(d.X).(*js.ArrayExpr); ok && string(method) == "join" {
+			sep := ","
+			if len(args) > 0 {
+				sep = arg(0)
+			}
+			elements := make([]js.IExpr, len(list.List))
+			for i, element := range list.List {
+				if !element.Spread {
+					elements[i] = element.Value
+				}
+			}
+			return joined(elements, sep), true
+		}
+		if pieces, ok := c.splitText(d.X, raw, parts, depth+1); ok && string(method) == "join" {
+			sep := ","
+			if len(args) > 0 {
+				sep = arg(0)
+			}
+			return strings.Join(pieces, sep), true
+		}
+		return envGap + "/" + joined(values(), "/"), true
+	}
+	// Any other method of a text that the scan reads may make any text of
+	// it: a gap on each side keeps a proc path under review.
+	if text := c.pathText(d.X, raw, parts, depth+1); text != envGap {
+		return envGap + text + envGap, true
+	}
+	return "", false
+}
 
-// envEnvironPath reports whether text is a path of a process's environ, or
-// its last part, as in "/proc/" + pid + "/environ".
-func envEnvironPath(text string) bool {
-	return text == "/environ" || strings.HasPrefix(text, "/proc/") && strings.HasSuffix(text, "/environ")
+// splitText returns the pieces of a split of a text that the scan reads, or
+// of [...text] and Array.from(text), each reversed as often as it is.
+func (c *envLoadCheck) splitText(e js.IExpr, raw bool, parts map[js.INode]bool, depth int) ([]string, bool) {
+	if depth > 32 {
+		return nil, false
+	}
+	switch n := envUnwrap(e).(type) {
+	case *js.ArrayExpr:
+		if len(n.List) == 1 && n.List[0].Spread {
+			return c.splitText(&js.CallExpr{X: &js.DotExpr{X: n.List[0].Value, Y: js.LiteralExpr{TokenType: js.IdentifierToken, Data: []byte("split")}}, Args: js.Args{List: []js.Arg{{Value: &js.LiteralExpr{TokenType: js.StringToken, Data: []byte(`""`)}}}}}, raw, parts, depth+1)
+		}
+	case *js.CallExpr:
+		if envPath(envUnwrap(n.X)) == "Array.from" && len(n.Args.List) == 1 && !n.Args.List[0].Rest {
+			text := c.pathText(n.Args.List[0].Value, raw, parts, depth+1)
+			return strings.Split(text, ""), !strings.Contains(text, envGap)
+		}
+		d, ok := envUnwrap(n.X).(*js.DotExpr)
+		if !ok {
+			return nil, false
+		}
+		switch method, _ := envName(d.Y); string(method) {
+		case "split":
+			text, sep := c.pathText(d.X, raw, parts, depth+1), ""
+			if len(n.Args.List) > 0 && !n.Args.List[0].Rest {
+				sep = c.pathText(n.Args.List[0].Value, raw, parts, depth+1)
+			}
+			return strings.Split(text, sep), !strings.Contains(text+sep, envGap)
+		case "reverse", "toReversed":
+			pieces, ok := c.splitText(d.X, raw, parts, depth+1)
+			slices.Reverse(pieces)
+			return pieces, ok
+		}
+	}
+	return nil, false
+}
+
+// envNumber returns the value of an argument that is a number literal.
+func envNumber(a js.Arg) (uint64, bool) {
+	literal, ok := envUnwrap(a.Value).(*js.LiteralExpr)
+	if !ok || a.Rest || literal.TokenType != js.DecimalToken && literal.TokenType != js.IntegerToken && literal.TokenType != js.HexadecimalToken && literal.TokenType != js.OctalToken && literal.TokenType != js.BinaryToken {
+		return 0, false
+	}
+	code, err := strconv.ParseUint(strings.ReplaceAll(string(literal.Data), "_", ""), 0, 32)
+	return code, err == nil
+}
+
+// envBytes returns the text of an array of byte literals, bare, in a typed
+// array, or in a from of one.
+func envBytes(e js.IExpr) (string, bool) {
+	switch n := envUnwrap(e).(type) {
+	case *js.NewExpr:
+		if n.Args != nil && len(n.Args.List) == 1 && strings.HasSuffix(envPath(envUnwrap(n.X)), "Array") {
+			return envBytes(n.Args.List[0].Value)
+		}
+	case *js.CallExpr:
+		if path := envPath(envUnwrap(n.X)); (strings.HasSuffix(path, "Array.from") || strings.HasSuffix(path, "Array.of")) && len(n.Args.List) > 0 {
+			if strings.HasSuffix(path, "Array.of") {
+				return envBytes(&js.ArrayExpr{List: func() []js.Element {
+					list := make([]js.Element, len(n.Args.List))
+					for i, a := range n.Args.List {
+						list[i] = js.Element{Value: a.Value, Spread: a.Rest}
+					}
+					return list
+				}()})
+			}
+			return envBytes(n.Args.List[0].Value)
+		}
+	case *js.ArrayExpr:
+		var bytes []rune
+		for _, element := range n.List {
+			code, ok := envNumber(js.Arg{Value: element.Value, Rest: element.Spread})
+			if !ok || element.Value == nil {
+				return "", false
+			}
+			bytes = append(bytes, rune(code))
+		}
+		return string(bytes), true
+	}
+	return "", false
+}
+
+// envCut returns the start and end that slice, substring or substr takes
+// from a text of size runes, with number arguments only.
+func envCut(method string, size int, args []js.Arg) ([2]int, bool) {
+	var at [2]int
+	at[1] = size
+	for i := range min(len(args), 2) {
+		literal, ok := envUnwrap(args[i].Value).(*js.LiteralExpr)
+		negative := false
+		if unary, isUnary := envUnwrap(args[i].Value).(*js.UnaryExpr); isUnary && unary.Op == js.NegToken {
+			literal, ok = envUnwrap(unary.X).(*js.LiteralExpr)
+			negative = true
+		}
+		if !ok || args[i].Rest {
+			return at, false
+		}
+		value, err := strconv.Atoi(string(literal.Data))
+		if err != nil {
+			return at, false
+		}
+		if negative {
+			value = -value
+		}
+		at[i] = value
+	}
+	clamp := func(v int) int { return max(0, min(size, v)) }
+	switch method {
+	case "slice":
+		for i := range at {
+			if at[i] < 0 {
+				at[i] += size
+			}
+		}
+		at[0], at[1] = clamp(at[0]), clamp(at[1])
+	case "substring":
+		at[0], at[1] = clamp(at[0]), clamp(at[1])
+		if at[0] > at[1] {
+			at[0], at[1] = at[1], at[0]
+		}
+	case "substr":
+		if at[0] < 0 {
+			at[0] += size
+		}
+		at[0] = clamp(at[0])
+		if len(args) > 1 {
+			at[1] = clamp(at[0] + max(0, at[1]))
+		} else {
+			at[1] = size
+		}
+	}
+	if at[1] < at[0] {
+		at[1] = at[0]
+	}
+	return at, true
+}
+
+// envPathCalls are the calls whose value is the text of their first argument,
+// its %-escapes decoded at most.
+var envPathCalls = map[string]bool{"String": true, "decodeURI": true, "decodeURIComponent": true, "unescape": true, "fileURLToPath": true, "pathToFileURL": true, "normalize": true, "toNamespacedPath": true}
+
+// envDecoded returns the text that atob or Buffer.from builds from text in
+// an encoding: base64, hex, or text; not one with a gap.
+func envDecoded(text, encoding string) (string, bool) {
+	if strings.Contains(text+encoding, envGap) {
+		return "", false
+	}
+	switch encoding {
+	case "hex":
+		decoded, err := hex.DecodeString(text[:len(text)&^1])
+		return string(decoded), err == nil
+	case "base64", "base64url":
+		clean := strings.TrimRight(strings.NewReplacer("-", "+", "_", "/", "\n", "", " ", "").Replace(text), "=")
+		decoded, err := base64.RawStdEncoding.DecodeString(clean)
+		return string(decoded), err == nil
+	}
+	return text, true
+}
+
+// envQuasi returns the text of a template part, without its ` } or ${, and
+// cooked: its escapes decoded.
+func envQuasi(value []byte, cooked bool) string {
+	text := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(string(value), "`"), "}"), "${")
+	text = strings.TrimSuffix(text, "`")
+	if cooked {
+		return envCooked(text)
+	}
+	return text
+}
+
+// envCooked decodes the escapes of a JavaScript string: \x, \u, \u{},
+// legacy octal, a line continuation and the one-letter ones.
+func envCooked(text string) string {
+	if !strings.Contains(text, `\`) {
+		return text
+	}
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] != '\\' || i+1 == len(text) {
+			b.WriteByte(text[i])
+			continue
+		}
+		i++
+		switch c := text[i]; {
+		case c == 'x' || c == 'u':
+			digits := map[byte]int{'x': 2, 'u': 4}[c]
+			hexText := text[i+1 : min(len(text), i+1+digits)]
+			if c == 'u' && strings.HasPrefix(text[i+1:], "{") {
+				end := strings.IndexByte(text[i+1:], '}')
+				if end < 0 {
+					b.WriteByte(c)
+					continue
+				}
+				hexText, digits = text[i+2:i+1+end], end+1
+			}
+			code, err := strconv.ParseUint(hexText, 16, 32)
+			if err != nil {
+				b.WriteByte(c)
+				continue
+			}
+			b.WriteRune(rune(code))
+			i += digits
+		case c >= '0' && c <= '7':
+			end := i + 1
+			for end < len(text) && end < i+3 && text[end] >= '0' && text[end] <= '7' {
+				end++
+			}
+			code, _ := strconv.ParseUint(text[i:end], 8, 32)
+			b.WriteRune(rune(code))
+			i = end - 1
+		case c == '\r' || c == '\n':
+			if c == '\r' && i+1 < len(text) && text[i+1] == '\n' {
+				i++
+			}
+		default:
+			b.WriteString(map[byte]string{'n': "\n", 't': "\t", 'r': "\r", 'b': "\b", 'f': "\f", 'v': "\v"}[c])
+			if !strings.ContainsRune("ntrbfv", rune(c)) {
+				b.WriteByte(c)
+			}
+		}
+	}
+	return b.String()
+}
+
+// envPercentDecode decodes each %XX of text, as a file URL is read.
+func envPercentDecode(text string) string {
+	if !strings.Contains(text, "%") {
+		return text
+	}
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		if code, err := strconv.ParseUint(text[i+1:min(len(text), i+3)], 16, 8); text[i] == '%' && i+2 < len(text) && err == nil {
+			b.WriteByte(byte(code))
+			i += 2
+			continue
+		}
+		b.WriteByte(text[i])
+	}
+	return b.String()
+}
+
+// envEnvironText reports whether a path in text, cut at white space, quotes
+// and the separators of a shell, may name a /proc/*/environ file once //, .
+// and .. are folded: one with a part that is environ, or that a gap, which
+// may hold a /, can make environ (env + a gap, a gap + iron); and one under
+// proc or dev/fd whose last part the scan cannot read (a gap, a start of
+// environ, .. or a folder).
+func envEnvironText(text string) bool {
+	for _, token := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\r\n\v\f;|&<>()'\"`", r) }) {
+		var list []string
+		for _, part := range strings.Split(token, "/") {
+			switch {
+			case part == "." || part == "" && len(list) > 0:
+			case part == ".." && len(list) > 0 && !strings.Contains(list[len(list)-1], envGap) && list[len(list)-1] != "..":
+				list = list[:len(list)-1]
+			default:
+				list = append(list, part)
+			}
+		}
+		if strings.HasSuffix(token, "/") || strings.HasSuffix(token, "/.") || len(list) == 0 {
+			list = append(list, "")
+		}
+		proc := false
+		for i, part := range list {
+			if envMayBeEnviron(part) {
+				return true
+			}
+			proc = proc || slices.Contains(strings.Split(part, envGap), "proc") || part == "fd" && i > 0 && list[i-1] == "dev"
+		}
+		if last := list[len(list)-1]; proc && (strings.Contains(last, envGap) || last == ".." || strings.HasPrefix("environ", last)) {
+			return true
+		}
+	}
+	return false
+}
+
+// envMayBeEnviron reports whether part is environ, or holds text and gaps
+// that may make a part environ: a run of its pieces between gaps, open at an
+// end that a gap ends, with three letters of environ or more, matches it.
+// One or two letters and a gap are any text; under proc, envEnvironText
+// holds a gap at the end on its own.
+func envMayBeEnviron(part string) bool {
+	if part == "environ" {
+		return true
+	}
+	pieces := strings.Split(part, envGap)
+	for i := range pieces {
+		for j := i; j < len(pieces) && len(pieces) > 1; j++ {
+			if len(strings.Join(pieces[i:j+1], "")) >= 3 && envPieces(pieces[i:j+1], i > 0, j < len(pieces)-1, "environ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// envPieces reports whether text is pieces with any text between each two,
+// and before the first or after the last where that end is open.
+func envPieces(pieces []string, openStart, openEnd bool, text string) bool {
+	if len(pieces) == 1 {
+		switch {
+		case openStart && openEnd:
+			return strings.Contains(text, pieces[0])
+		case openStart:
+			return strings.HasSuffix(text, pieces[0])
+		case openEnd:
+			return strings.HasPrefix(text, pieces[0])
+		}
+		return text == pieces[0]
+	}
+	first, last := pieces[0], pieces[len(pieces)-1]
+	if !openStart {
+		if !strings.HasPrefix(text, first) {
+			return false
+		}
+		text, first = text[len(first):], ""
+	}
+	if !openEnd {
+		if !strings.HasSuffix(text, last) {
+			return false
+		}
+		text, last = text[:len(text)-len(last)], ""
+	}
+	for _, piece := range append(append([]string{first}, pieces[1:len(pieces)-1]...), last) {
+		at := strings.Index(text, piece)
+		if at < 0 {
+			return false
+		}
+		text = text[at+len(piece):]
+	}
+	return true
 }
 
 // envEnvCalls are the calls that take process.env and return a copy, its
@@ -2917,6 +3772,9 @@ func (c *envLoadCheck) memberKey(e js.IExpr) string {
 	case *js.DotExpr:
 		return c.key(n.Y)
 	case *js.IndexExpr:
+		if path := envPath(envUnwrap(n.Y)); strings.HasPrefix(path, "Symbol.") {
+			return path // a well-known symbol, a key like a name
+		}
 		return c.text(n.Y)
 	}
 	return ""

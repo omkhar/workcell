@@ -249,6 +249,16 @@ These are `inspector(...)`, `eval(...)`, `Function(...)`, a computed `require(..
 The `code-run` and `env-write` reasons in `tests/fixtures/env/gemini.txt` list the reviewed ones.
 `envASTScan` in `internal/metadatautil/env_ast.go` fails the scan on a file that the parser refuses or that panics the walk.
 
+`envLoadCheck.environ` in `internal/metadatautil/env_ast.go` holds a path that may name a `/proc/*/environ` file.
+It decodes escapes, `%XX`, base64, hex and char codes, folds `//`, `.` and `..`, and reads joins, URLs, slices and replaces.
+It holds a path with an `environ` part, and a `/proc` or `/dev/fd` path whose last part it cannot read.
+
+`envLoadCheck.loopTarget` holds a `for`-`in` or `for`-`of` target that writes `process.env`, `NODE_OPTIONS` or `execArgv`.
+`envLoadCheck.protoWrite` and `protoCall` hold a write to a built-in prototype as `prototype written`.
+They follow an alias, a parameter, `Reflect.set`, `Object.assign` and a pattern.
+A write to the prototype of `Object` or `EventEmitter` is held at any key.
+A write to another built-in's is held at a key that `process` or a spawn reads, at an index and at a computed key.
+
 The scan folds a template, a `+`, `path.join`, `new URL`, `fileURLToPath` and `String.fromCharCode` to the path that they give.
 A path that names no file in a string stays a recorded dynamic `require(...)` or `import(...)` entry.
 `CheckGeminiBin` in `internal/metadatautil/env_inventory_check.go` fails unless each `bin` of the Gemini `package.json` is `bundle/gemini.js`, the file that the scan reads.
