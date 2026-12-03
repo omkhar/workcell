@@ -147,6 +147,15 @@ the wrapper starts them empty and the guard lets them change. Gemini deletes
 `GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the wrapper unsets it, and the
 guard keeps a file from setting it.
 
+Gemini's bundle loads its own modules through a `require` that it makes with
+`createRequire`. A module that Workcell does not install, such as the optional
+`bufferutil`, `utf-8-validate` or `encoding`, falls through to Node's global
+folders, `$HOME/.node_modules` and `$HOME/.node_libraries`. The agent can write
+its home, so `runtime/container/provider-wrapper.sh` starts Gemini's Node with
+`--no-global-search-paths`, and Node does not look there.
+`internal/workcellhardening/workcellhardening.go` checks the option. The
+wrapper also unsets `NODE_PATH`.
+
 The wrapper sets each Gemini auth variable from the root-owned auth env mount,
 or to an empty value. The guard keeps that value. Gemini
 never takes one from `~/.gemini/.env`, the session copy that the agent can

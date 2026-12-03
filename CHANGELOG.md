@@ -199,6 +199,11 @@ The GitHub Releases page contains old details that are not in this file.
   tool discovery command.
 - Outside yolo mode, Gemini runs no subagent
   (`adapters/gemini/admin-policy.toml`).
+- The provider wrapper starts Gemini's Node with `--no-global-search-paths`
+  (`runtime/container/provider-wrapper.sh`). Gemini 0.72.0 loads optional
+  modules that Workcell does not install, such as `bufferutil`. Node no longer
+  looks for them in `$HOME/.node_modules` or `$HOME/.node_libraries`, where
+  the agent can put its own.
 
 ### Security hardening
 
