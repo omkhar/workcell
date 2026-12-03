@@ -4,6 +4,7 @@
 package metadatautil
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -50,14 +51,22 @@ func envHeldName(name string) bool {
 var envBaseImageNames = []string{"NODE_VERSION", "YARN_VERSION"}
 
 var (
-	envDockerEnvRE    = regexp.MustCompile(`(?im)^[ \t]*ENV[ \t]+(.*)$`)
-	envDockerEscRE    = regexp.MustCompile(`(?im)^[ \t]*#[ \t]*escape[ \t]*=`)
-	envDockerCopyRE   = regexp.MustCompile(`(?m)^COPY[ \t]+runtime/container/(\S+)[ \t]+/usr/local/libexec/workcell/(\S+)[ \t]*$`)
-	envLauncherRE     = regexp.MustCompile(`(?m)(?:^|[ \t(])["']?(--env-file|--env|-e)["']?(?:(?:[ \t]|\\?\r?\n)+|=|)(["']?)(\$|[A-Za-z_][A-Za-z0-9_]*)?`)
-	envShellLibRE     = regexp.MustCompile(`/usr/local/libexec/workcell/([A-Za-z0-9_.-]+\.sh)\b`)
-	envRustEnvRE      = regexp.MustCompile(`(?:\bset_env_var|\bset_var|\.envs?|\bsetenv|\bputenv)\s*(?:::\s*<[^()]*>\s*)?\(\s*([^,)]*)`)
-	envRustExecRE     = regexp.MustCompile(`(?:^|[^\w"])(?:execve|execvpe|execle|fexecve|posix_spawnp?)\s*\(`)
-	envDockerContRE   = regexp.MustCompile(`\\[ \t\r]*\n`)
+	envDockerEnvRE  = regexp.MustCompile(`(?im)^[ \t]*ENV[ \t]+(.*)$`)
+	envDockerEscRE  = regexp.MustCompile(`(?im)^[ \t]*#[ \t]*escape[ \t]*=`)
+	envDockerCopyRE = regexp.MustCompile(`(?m)^COPY[ \t]+runtime/container/(\S+)[ \t]+/usr/local/libexec/workcell/(\S+)[ \t]*$`)
+	envLauncherRE   = regexp.MustCompile(`(?m)(?:^|[ \t(])["']?(--env-file|--env|-e)["']?(?:(?:[ \t]|\\?\r?\n)+|=|)(["']?)(\$|[A-Za-z_][A-Za-z0-9_]*)?`)
+	envShellLibRE   = regexp.MustCompile(`/usr/local/libexec/workcell/([A-Za-z0-9_.-]+\.sh)\b`)
+	envRustEnvRE    = regexp.MustCompile(`(?:\bset_env_var|\bset_var|\.envs?|\bsetenv|\bputenv)\s*(?:::\s*<[^()]*>\s*)?\(\s*([^,)]*)`)
+	// envRustSetterRE finds each mention of a function that sets an env name,
+	// which must be a call (envRustCallRE), or a plain use of it, and of
+	// Command::env, which a module path such as std::env::var also starts.
+	envRustSetterRE = regexp.MustCompile(`\b(?:set_env_var|set_var|setenv|putenv)\b|::\s*(envs?)\b`)
+	envRustCallRE   = regexp.MustCompile(`^(?:::\s*<[^()]*>\s*)?\(`)
+	envRustExecRE   = regexp.MustCompile(`(?:^|[^\w"])(?:execve|execvpe|execle|fexecve|posix_spawnp?)\s*\(`)
+	envDockerContRE = regexp.MustCompile(`\\[ \t\r]*\n(?:[ \t\r]*\n)*`)
+	// envStartupFileRE finds a file that a shell or PAM reads into the env
+	// of a session, which a RUN or a script could write names to.
+	envStartupFileRE  = regexp.MustCompile(`/etc/(?:profile|environment|bash\.bashrc|bashrc|security/pam_env)|\.(?:bashrc|bash_profile|bash_login|profile|pam_environment)\b`)
 	envRustTestsRE    = regexp.MustCompile(`(?m)^#\[cfg\(test\)\]\nmod [a-z_]+ \{\n`)
 	envLauncherGlobs  = []string{"scripts/workcell", "scripts/lib/launcher/*.sh"}
 	envRustLaunchGlob = []string{"runtime/container/rust/src/bin/*.rs", "runtime/container/rust/src/bin/common/*.rs"}
@@ -67,8 +76,8 @@ var (
 // Gemini exec, as the repository sources show them: each ENV of the
 // Dockerfile, each -e of the launcher, each name that the Rust provider
 // launcher sets outside its test modules, and each variable that the
-// entrypoint, the provider wrapper outside the pins of
-// sanitize_gemini_sandbox_env, or a script that either runs or sources (as the
+// entrypoint, the node wrapper that runs Gemini, the provider wrapper outside
+// the pins of sanitize_gemini_sandbox_env, or a script that one runs or sources (as the
 // COPY lines of the Dockerfile map it) assigns (envShellNames). A pin of one
 // would unset a value that Gemini or the wrapper needs, so the reconcile holds
 // a new read of one and the check fails on a pin of one. A form that names no
@@ -113,7 +122,7 @@ func EnvRuntimeNames(root string) (map[string]bool, error) {
 	for _, m := range envDockerCopyRE.FindAllStringSubmatch(dockerfile, -1) {
 		copies[m[2]] = "runtime/container/" + m[1]
 	}
-	scripts := []string{"runtime/container/entrypoint.sh", "runtime/container/provider-wrapper.sh"}
+	scripts := []string{"runtime/container/entrypoint.sh", "runtime/container/provider-wrapper.sh", "runtime/container/bin/node"}
 	for i := 0; i < len(scripts); i++ {
 		text, err := read(scripts[i])
 		if err != nil {
@@ -162,6 +171,22 @@ func envRustNames(text string, names map[string]bool) error {
 			return fmt.Errorf("%s...) passes an env that the scan cannot read", strings.TrimLeft(text[at[0]:at[1]], " \t\n=(;{"))
 		}
 	}
+	for _, at := range envRustSetterRE.FindAllStringSubmatchIndex(text, -1) {
+		line := text[strings.LastIndexByte(text[:at[0]], '\n')+1:]
+		line, _, _ = strings.Cut(line, "\n")
+		rest := strings.TrimLeft(text[at[1]:], " \t\n")
+		switch use := strings.HasPrefix(strings.TrimLeft(line, " \t"), "use ") || strings.HasPrefix(strings.TrimLeft(line, " \t"), "pub use "); {
+		case strings.HasPrefix(strings.TrimLeft(line, " \t"), "//"), envRustCallRE.MatchString(rest), at[2] >= 0 && strings.HasPrefix(rest, "::"):
+		case use && !regexp.MustCompile(`^as\b`).MatchString(rest):
+		default:
+			return fmt.Errorf("%s is not called by its name, so the scan cannot read what it sets", text[at[0]:at[1]])
+		}
+		if at[2] >= 0 && strings.HasPrefix(rest, "(") { // Command::env(&mut c, NAME, value)
+			if args := envRustArgs(rest[1:]); len(args) < 2 || text[at[2]:at[3]] == "envs" || !envRustLiteralName(args[1], names) {
+				return fmt.Errorf("%s(%s) names no fixed env name", text[at[0]:at[1]], strings.Join(args, ", "))
+			}
+		}
+	}
 	for _, m := range envRustEnvRE.FindAllStringSubmatch(text, -1) {
 		name, ok := strings.CutPrefix(strings.TrimSpace(m[1]), `"`)
 		if name, ok = strings.CutSuffix(name, `"`); !ok || !isEnvName(name) {
@@ -170,6 +195,15 @@ func envRustNames(text string, names map[string]bool) error {
 		names[name] = true
 	}
 	return nil
+}
+
+// envRustLiteralName adds the name that a string literal gives, if it does.
+func envRustLiteralName(arg string, names map[string]bool) bool {
+	name, ok := strings.CutPrefix(arg, `"`)
+	if name, ok = strings.CutSuffix(name, `"`); ok && isEnvName(name) {
+		names[name] = true
+	}
+	return ok && isEnvName(name)
 }
 
 // envRustArgs returns the arguments of the call whose text follows its open
@@ -255,11 +289,13 @@ func envGlob(root string, patterns []string) ([]string, error) {
 
 // envDockerfileNames adds each ENV name of the Dockerfile, in any stage. It
 // drops comment lines before it joins continued lines, as Docker does, also
-// past trailing blanks or a CRLF, and refuses an escape directive, which
-// changes the continuation.
+// past trailing blanks, a CRLF or empty lines, and refuses an escape
+// directive, which changes the continuation, and a startup file of a shell.
 func envDockerfileNames(dockerfile string, names map[string]bool) error {
 	if envDockerEscRE.MatchString(dockerfile) {
 		return fmt.Errorf("an escape directive changes the line continuation")
+	} else if file := envStartupFileRE.FindString(dockerfile); file != "" {
+		return fmt.Errorf("%s may set env names that the scan does not read", file)
 	}
 	var code strings.Builder
 	for line := range strings.Lines(dockerfile) {
@@ -289,8 +325,11 @@ var (
 	envShellFdRE      = regexp.MustCompile(`\{([A-Za-z_][A-Za-z0-9_]*)\}[<>]`)
 	envShellArithRE   = regexp.MustCompile(`\(\(([^()]*)\)\)`)
 	envShellMathSetRE = regexp.MustCompile(`(\$\{?)?([A-Za-z_][A-Za-z0-9_]*)\}?[ \t]*(?:(?:[-+*/%&|^]|<<|>>)?=(?:[^=]|$)|\+\+|--)|(?:\+\+|--)[ \t]*(\$\{?)?([A-Za-z_][A-Za-z0-9_]*)`)
-	envShellCommandRE = regexp.MustCompile("(?m)(?:^|[;&|(){!`]|\\b(?:then|do|else|while|until|if|elif|time|command|builtin)[ \\t])[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*=\\S*[ \\t]+)*(declare|typeset|local|export|readonly|read|mapfile|readarray|printf|getopts|for|select|let|eval|coproc|source|\\.)(?:[ \\t]+|$)")
+	envShellCommandRE = regexp.MustCompile("(?m)(?:^|[;&|(){!`]|\\b(?:then|do|else|while|until|if|elif|time|command|builtin)[ \\t])[ \\t]*(?:[A-Za-z_][A-Za-z0-9_]*=\\S*[ \\t]+)*(declare|typeset|local|export|readonly|read|mapfile|readarray|printf|getopts|wait|compgen|for|select|let|eval|coproc|source|\\.)(?:[ \\t]+|$)")
 	envShellDynamicRE = regexp.MustCompile(`^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$`)
+	// envShellAssignPrefixRE is NAME=, NAME+= or NAME[i]= at a command word.
+	envShellParamRE        = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?!$-])`)
+	envShellAssignPrefixRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\[[^]\n]*\])?\+?=`)
 )
 
 // envShellNames adds each variable that script assigns in any form: NAME=,
@@ -309,6 +348,10 @@ func envShellNames(script string, names map[string]bool) error {
 		return err
 	} else if word := envShellQuotedCommand(script); word != "" {
 		return fmt.Errorf("%s quotes or escapes a command that may set a variable, which the scan does not read", word)
+	} else if file := envStartupFileRE.FindString(script); file != "" {
+		return fmt.Errorf("%s may set env names that the scan does not read", file)
+	} else if word := envShellVarCommand(script); word != "" {
+		return fmt.Errorf("%s runs a command that a variable names, which may set a variable that the scan does not read", word)
 	}
 	tainted, loops := map[string]bool{}, map[string][]string{}
 	for _, at := range envShellAssignRE.FindAllStringSubmatchIndex(script, -1) {
@@ -374,12 +417,18 @@ func envShellNames(script string, names map[string]bool) error {
 			words = words[1:2]
 		}
 		// argOptions take the rest of their word or the next word as a value,
-		// as getopts reads them; the value of read -a is a name.
-		argOptions := map[string]string{"read": "dinNptua", "mapfile": "dnOsuCc", "readarray": "dnOsuCc"}[command]
+		// as getopts reads them; the value of read -a, wait -p or compgen -V
+		// is a name, and only it is for wait and compgen.
+		argOptions := map[string]string{"read": "dinNptua", "mapfile": "dnOsuCc", "readarray": "dnOsuCc", "wait": "p", "compgen": "AGWFCXPSoV"}[command]
+		nameOption := map[string]byte{"wait": 'p', "compgen": 'V'}[command]
 		var targets []string
 		for i := 0; i < len(words); i++ {
 			if word := words[i]; len(word) < 2 || !strings.ContainsAny(word[:1], "-+") {
-				targets = append(targets, word)
+				if nameOption == 0 {
+					targets = append(targets, word)
+				}
+			} else if slices.Contains([]string{"declare", "typeset", "export", "readonly"}, command) && strings.Contains(word, "f") {
+				return fmt.Errorf("%s %s names a function, which a child may take as a BASH_FUNC_ env name", command, word)
 			} else if slices.Contains([]string{"declare", "typeset", "local"}, command) && strings.Contains(word, "n") {
 				return fmt.Errorf("%s %s makes a nameref", command, word)
 			} else if at := strings.IndexAny(word[1:], argOptions) + 1; at > 0 {
@@ -388,7 +437,7 @@ func envShellNames(script string, names map[string]bool) error {
 					i++
 					value = words[i]
 				}
-				if word[at] == 'a' {
+				if word[at] == cmp.Or(nameOption, 'a') {
 					targets = append(targets, value)
 				}
 			}
@@ -449,7 +498,7 @@ func envShellCode(script string) (string, error) {
 
 // envShellCommandWords are the commands that envShellCommandRE reads, and
 // the command and builtin that may come before one.
-const envShellCommandWords = " declare typeset local export readonly read mapfile readarray printf getopts for select let eval coproc source . command builtin "
+const envShellCommandWords = " declare typeset local export readonly read mapfile readarray printf getopts wait compgen for select let eval coproc source . command builtin "
 
 // envShellQuotedCommand returns the first word of code that quotes or escapes
 // one of envShellCommandWords and has an argument after it, as in "export" X
@@ -548,4 +597,169 @@ func envShellWords(text string) []string {
 		words = append(words, word.String())
 	}
 	return words
+}
+
+// envShellVarCommand returns the first command word of code that an
+// expansion gives, as in $p -v NAME, unless it is a variable that the script
+// sets only to an absolute path, or "$@" that runs in the background.
+func envShellVarCommand(code string) string {
+	for _, start := range envShellCommandStarts(code) {
+		word := code[start:]
+		word = word[:max(0, strings.IndexAny(word+"\n", " \t\n;&|<>"))]
+		m := envShellDynamicRE.FindStringSubmatch(strings.Trim(word, `"`))
+		if !strings.HasPrefix(strings.TrimPrefix(word, `"`), "$") {
+			continue
+		} else if line, _, _ := strings.Cut(code[start:], "\n"); strings.Trim(word, `"`) == "$@" && strings.HasSuffix(strings.TrimSpace(line), "&") && !strings.HasSuffix(strings.TrimSpace(line), "&&") {
+			continue
+		} else if m == nil || !envShellPathVariable(code, m[1]) {
+			return word
+		}
+	}
+	return ""
+}
+
+// envShellPathVariable reports whether code assigns name, and only an
+// absolute path with no expansion in it.
+func envShellPathVariable(code, name string) bool {
+	set := false
+	for _, at := range envShellAssignRE.FindAllStringSubmatchIndex(code, -1) {
+		if code[at[2]:at[3]] != name {
+			continue
+		}
+		value := code[at[1]:]
+		value = strings.Trim(value[:max(0, strings.IndexAny(value+"\n", " \t\n;&|)"))], `"'`)
+		if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "$`") {
+			return false
+		}
+		set = true
+	}
+	return set
+}
+
+// envShellCommandStarts returns the offset of each command word of code,
+// past assignments and reserved words, outside a [[ ]] test, an arithmetic
+// expression, an array literal, ${ } and the patterns of a case, in $( ) and
+// ` ` too. It reads code as envShellCode leaves it: comments blank and no
+// continued lines.
+func envShellCommandStarts(code string) []int {
+	var starts []int
+	// Frames: 'c' commands, 'b' ` `, 'k' case patterns, 'C' the commands of
+	// one, 'q' " ", 't' [[ ]], 'm' (( )), 'n' ( ) in it, 'a' =( ), 'p' ${ }.
+	stack, expect, value, inCase := []byte{'c'}, true, 0, false
+	push := func(frame byte) { stack = append(stack, frame) }
+	pop := func() {
+		if len(stack) > 1 {
+			stack = stack[:len(stack)-1]
+		}
+	}
+	for i := 0; i < len(code); i++ {
+		c, top, next := code[i], stack[len(stack)-1], code[min(i+1, len(code)-1)]
+		if i+1 == len(code) {
+			next = 0
+		}
+		if value == len(stack) && strings.IndexByte(" \t\n;&|)", c) >= 0 {
+			value = 0 // the value of an assignment ends
+		}
+		commands := top == 'c' || top == 'b' || top == 'C'
+		end := i + strings.IndexAny(code[i:]+" ", " \t\n;&|()<>\"'`$\\")
+		switch word := expect && value != len(stack) && commands; {
+		case c == '\\':
+			i++
+			expect = false
+		case top == 'm' && c == ')' && next == ')':
+			pop()
+			i++
+		case (top == 'm' || top == 'n') && c == '(':
+			push('n')
+		case top == 'n' && c == ')', top == 'p' && c == '}', top == 'a' && c == ')', top == 'q' && c == '"', top == 'b' && c == '`':
+			pop()
+			expect = expect && top == 'b'
+		case top == 't' && c == ']' && next == ']' && strings.IndexByte(" \t", code[i-1]) >= 0 && strings.IndexByte(" \t\n;&|)", (code + " ")[i+2]) >= 0:
+			pop()
+			i++
+		case top == 'k' && c == ')':
+			push('C')
+			expect = true
+		case top == 'k' && code[i:end] == "esac", top == 'C' && word && code[i:end] == "esac":
+			stack = stack[:len(stack)-map[bool]int{true: 2, false: 1}[top == 'C']]
+			i, expect = end-1, false
+		case top == 'C' && c == ';' && (next == ';' || next == '&'):
+			pop()
+			i++
+		case c == '$' && strings.HasPrefix(code[i+1:], "(("):
+			push('m')
+			i += 2
+		case c == '$' && (next == '(' || next == '{'):
+			if word {
+				starts = append(starts, i)
+			}
+			push(map[byte]byte{'(': 'c', '{': 'p'}[next])
+			expect = next == '('
+			i++
+		case c == '$' && top != 'q':
+			if word {
+				starts = append(starts, i)
+			}
+			if name := envShellParamRE.FindString(code[i+1:]); name != "" {
+				i += len(name)
+			}
+			expect = false
+		case c == '`':
+			push('b')
+			expect = true
+		case c == '"' && top != 'q':
+			if word {
+				starts = append(starts, i)
+				expect = false
+			}
+			push('q')
+		case !commands:
+		case c == '\'':
+			quote := strings.IndexByte(code[i+1:], '\'')
+			if quote < 0 {
+				return starts
+			}
+			i, expect = i+quote+1, false
+		case strings.IndexByte(" \t", c) >= 0, c == '&' && (next == '>' || i > 0 && strings.IndexByte("<>", code[i-1]) >= 0):
+		case strings.IndexByte("\n;&|!{", c) >= 0:
+			expect = true
+		case c == '(' && next == '(':
+			push('m')
+			i++
+		case c == '(':
+			push('c')
+			expect = true
+		case c == ')':
+			pop()
+			expect = false
+		case c == '[' && next == '[' && expect:
+			push('t')
+			i++
+			expect = false
+		case value == len(stack):
+		case inCase && code[i:end] == "in":
+			push('k')
+			i, inCase = end-1, false
+		default:
+			if assign := envShellAssignPrefixRE.FindString(code[i:]); assign != "" && expect {
+				i += len(assign) - 1
+				if strings.HasPrefix(code[i+1:], "(") {
+					push('a')
+					i++
+				} else {
+					value = len(stack) // the command, if any, comes after its value
+				}
+				continue
+			} else if strings.HasSuffix(code[i:end], "=") && strings.HasPrefix(code[end:], "(") {
+				push('a') // an array value of declare -a NAME=( )
+				i = end
+				continue
+			} else if word && !slices.Contains([]string{"then", "do", "else", "elif", "if", "while", "until", "time", "command", "builtin", "}"}, code[i:end]) {
+				starts = append(starts, i)
+				inCase, expect = code[i:end] == "case", false
+			}
+			i = max(i, end-1)
+		}
+	}
+	return starts
 }

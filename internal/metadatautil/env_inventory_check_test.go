@@ -217,7 +217,7 @@ func TestReconcileEnvInventory(t *testing.T) {
 	// The test wrapper does not set TMPDIR, so it waits too. A bash, loader
 	// or glibc name waits, and so does a name that the runtime sets, a
 	// changed entry that a review classed and an env object, recorded or new.
-	if want := []string{"name A-B", "name IFS", "name IMAGE_ONE", "name LD_BIND_NOW", "name LIB_ONE", "name POSIXLY_CORRECT", "name TMPDIR", "name UID", "dynamic hook.env", "dynamic key", "dynamic tool.env"}; !slices.Equal(held, want) {
+	if want := []string{"name A-B", "name IFS", "name IMAGE_ONE", "name LD_BIND_NOW", "name LIB_ONE", "name POSIXLY_CORRECT", "name TMPDIR", "name UID", "dynamic env: hook.env", "dynamic env: tool.env", "dynamic hook.env", "dynamic key", "dynamic tool.env"}; !slices.Equal(held, want) {
 		t.Errorf("held = %q, want %q", held, want)
 	}
 	wrapper, _ := os.ReadFile(wrapperPath)
@@ -297,6 +297,8 @@ func TestEnvObjectKey(t *testing.T) {
 		"Object.keys(environ)": true, "Object.keys(envVars2)": true, "... o ,": true, ": o }": true, "{env} = hook": true, ": sandboxEnv }": true, "= p.env |": true,
 		": process.env }": false, "= process.env ;": false, "Object.keys(process.env)": false, "{env} = process": false,
 		"\"process\" handed out": false, "Function(...)": false, "$process[...]": false, ": process[\"env\"] }": false,
+		"environment: y": true, "Env: e": true, "#env: e": true, "o.ENV": true, "o.env2": true, "o.envs": true, "env: cfg[...]": true, "[...] env?: q": true,
+		"{myEnv} pattern": true, "cfg.variables": true, "env: process.env": true, "#availableCSSVariables: new Map()": true,
 	} {
 		if got := envObjectKey(key); got != object {
 			t.Errorf("envObjectKey(%q) = %v, want %v", key, got, object)
@@ -350,7 +352,7 @@ func writeEnvCheckRepo(t *testing.T, fixture string) string {
 var envRuntimeSources = map[string]string{
 	"runtime/container/Dockerfile": "FROM node AS base\nENV IMAGE_ONE=1 IMAGE_TWO=\"a b\"\nFROM golang AS builder\nENV BUILDER_ONLY=1\nFROM base AS runtime\nENV LEGACY_ONE value\n" +
 		"RUN x \\\n  ENV=no\n# a comment \\\nENV AFTER_COMMENT=1\nFROM runtime AS runtime-extra\nENV \\\n  EXTRA_ONE=1\nFROM base AS sibling\nENV SIBLING_ONLY=1\n" +
-		"ENV BLANKS_ONE=1 \\ \t\n  BLANKS_TWO=1\r\nENV CRLF_ONE=1 \\\r\n  CRLF_TWO=1\r\n" +
+		"ENV BLANKS_ONE=1 \\ \t\n  BLANKS_TWO=1\r\nENV CRLF_ONE=1 \\\r\n  CRLF_TWO=1\r\nENV EMPTY_ONE=1 \\ \n\n \t\n  EMPTY_TWO=1\n" +
 		"COPY runtime/container/lib.sh /usr/local/libexec/workcell/lib.sh\nCOPY runtime/container/dev.sh /usr/local/libexec/workcell/dev-wrapper.sh\n",
 	"scripts/workcell": "#!/bin/bash\nDOCKER_RUN_BASE+=(\n  -e LAUNCH_ONE=\"${X}\"\n  -e \"LAUNCH_TWO=1\"\n)\n[[ -e NOT_A_NAME ]]\ngit cat-file -e \"${x}\"\n" +
 		"args+=(--rm -e LAUNCH_FOUR --env LAUNCH_FIVE=1 --env=LAUNCH_SIX -eLAUNCH_SEVEN=1 \"-e\" \"LAUNCH_EIGHT=1\")\n" +
@@ -358,10 +360,13 @@ var envRuntimeSources = map[string]string{
 	"scripts/lib/launcher/egress.sh": "args=(\n    -e LAUNCH_THREE\n)\n",
 	"runtime/container/rust/src/bin/launcher.rs": "fn main() { launcher_common::set_env_var(\"RUST_ONE\", \"1\"); }\n#[cfg(test)]\nfn helper() { cmd.env(\"RUST_THREE\", \"1\"); }\n" +
 		"fn spaced() { cmd.env (\"RUST_FIVE\", \"1\").env::<&str, &str>(\"RUST_SIX\", \"1\"); }\nfn run() { libc::execve(a.as_ptr(), argv.as_ptr(), environ.cast()); }\n" +
+		"use std::env;\n// setenv is not called here\nfn ufcs() { Command::env(&mut cmd, \"RUST_UFCS\", std::env::var(\"X\").unwrap()); }\n" +
 		"#[cfg(test)]\nmod tests {\n    fn t() { set_var(\"RUST_TEST_ONLY\", \"1\"); }\n}\nfn after() { cmd.env(\"RUST_FOUR\", \"1\"); }\n",
 	"runtime/container/rust/src/bin/common/common.rs": "pub fn set_env_var(key: &str, value: &str) {\n    unsafe { env::set_var(key, value) };\n}\npub fn f() { unsafe { env::set_var(\"RUST_TWO\", \"x\") }; }\n",
 	"runtime/container/entrypoint.sh":                 "#!/bin/bash\nsource /usr/local/libexec/workcell/lib.sh\nexport ENTRY_ONE=1\n# export COMMENT_ONLY=1\nexec /usr/local/libexec/workcell/dev-wrapper.sh\n",
 	"runtime/container/dev.sh":                        "command export DEV_ONE=1\nbuiltin declare -x DEV_TWO\ncase x in a)CASE_ONE=1;; esac\nexec {FD_ONE}>/dev/null\n",
+	"runtime/container/bin/node": "#!/bin/bash\nREAL=/usr/bin/node\nNODE_ONE=1 \"${REAL}\" \"$@\" &\nwait -n -p WAIT_ONE; compgen -A variable -V COMPGEN_ONE x\ncase \"$1\" in \"$x\") true ;; \"$y\" | *) \"$@\" &\nesac\n" +
+		"[[ $x =~ [[:space:]]]] ]] && f <&\"$fd\"\ndeclare -a A=(\n  \"$x\"\n)\nexec \"$@\"\n",
 	"runtime/container/lib.sh": "f() {\n  if true; then\n    export LIB_ONE=1 LIB_TWO\n  fi\n  for name in LOOP_ONE \\\n    LOOP_TWO; do\n    export \"${name}=x\"\n  done\n  local lower_one=\"read ${x}\"\n" +
 		"  declare -gx DECL_ONE=1; typeset -x TYPESET_ONE; declare -a DECL_ARR=(a \"$b\") DECL_BARE\n  read -r -p \"${prompt}\" -a READ_ARR\n  PREFIX_ONE=1 exec true\n  env ENVCMD_ONE=1 true\n  printf -v PRINTF_ONE %s x\n  while IFS= read -r READ_ONE READ_TWO; do :; done <x\n" +
 		"  mapfile -t MAP_ONE <x\n  ARR_ONE+=(1) ARR_TWO[3]=x\n  : \"${DEFAULT_ONE:=1}\"\n  (( MATH_ONE++ ))\n  getopts ab OPT_ONE\n  jq '(. >= 1)' x\n}\n" +
@@ -422,6 +427,30 @@ var envRuntimeRefusals = []struct{ path, text string }{
 	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { unsafe { libc::execve(p.as_ptr(), argv.as_ptr(), envp.as_ptr()) }; }\n"},
 	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { let e = environ.cast(); unsafe { libc::execve(p.as_ptr(), argv.as_ptr(), e) }; }\n"},
 	{"runtime/container/rust/src/bin/launcher.rs", "#[cfg(test)]\nmod tests {\n    fn t() {}\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "use std::env::set_var as sv;\nfn f() { sv(\"X\", \"1\"); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { let s = std::env::set_var::<&str, &str>; s(\"X\", \"1\"); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { let p = libc::setenv; }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { Command::env(&mut c, KEY, \"1\"); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { Command::envs(&mut c, [(\"X\", \"1\")]); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { Command::env(&mut c); }\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { xs.map(Command::env); }\n"},
+	{"runtime/container/lib.sh", "p=printf\n$p -v X %s x\n"},
+	{"runtime/container/lib.sh", "f() { \"${1}\" X; }\n"},
+	{"runtime/container/lib.sh", "r=/bin/read; r=read\n\"$r\" X\n"},
+	{"runtime/container/lib.sh", "x=$(\"$@\")\n"},
+	{"runtime/container/lib.sh", "if true; then $(printf read) X; fi\n"},
+	{"runtime/container/lib.sh", "wait -p \"$x\"\n"},
+	{"runtime/container/bin/node", "\"$@\" && true\n"},
+	{"runtime/container/bin/node", "\"$@\" &&\n\ttrue\n"},
+	{"runtime/container/bin/node", "\"$p\" X &\n"},
+	{"runtime/container/bin/node", "r=/bin/$x\n\"$r\" X\n"},
+	{"runtime/container/bin/node", "\"$q\" X\n"},
+	{"runtime/container/rust/src/bin/launcher.rs", "fn f() { Command::envs(&mut c, \"X\", \"1\"); }\n"},
+	{"runtime/container/lib.sh", "f() { :; }\nexport -f f\n"},
+	{"runtime/container/entrypoint.sh", "declare -fx f\n"},
+	{"runtime/container/lib.sh", "echo X=1 >>/etc/environment\n"},
+	{"runtime/container/bin/node", "echo 'X=1' >> ~/.bashrc\n"},
+	{"runtime/container/Dockerfile", "FROM node AS runtime\nRUN echo 'export X=1' >> /etc/profile.d/x.sh\n"},
 }
 
 func TestEnvRuntimeNames(t *testing.T) {
@@ -434,10 +463,10 @@ func TestEnvRuntimeNames(t *testing.T) {
 	}
 	// The wrapper exports PATH, HOME and LD_PRELOAD outside
 	// sanitize_gemini_sandbox_env; its pins are no runtime names.
-	want := []string{"AFTER_COMMENT", "ARR_ONE", "ARR_TWO", "BLANKS_ONE", "BLANKS_TWO", "BUILDER_ONLY", "CASE_ONE", "CRLF_ONE", "CRLF_TWO", "DECL_ARR", "DECL_BARE", "DECL_ONE", "DEFAULT_ONE", "DEV_ONE", "DEV_TWO", "ENTRY_ONE", "ENVCMD_ONE", "EXTRA_ONE",
+	want := []string{"A", "AFTER_COMMENT", "ARR_ONE", "ARR_TWO", "BLANKS_ONE", "BLANKS_TWO", "BUILDER_ONLY", "CASE_ONE", "COMPGEN_ONE", "CRLF_ONE", "CRLF_TWO", "DECL_ARR", "DECL_BARE", "DECL_ONE", "DEFAULT_ONE", "DEV_ONE", "DEV_TWO", "EMPTY_ONE", "EMPTY_TWO", "ENTRY_ONE", "ENVCMD_ONE", "EXTRA_ONE",
 		"FD_ONE", "HOME", "IFS", "IMAGE_ONE", "IMAGE_TWO", "LAUNCH_EIGHT", "LAUNCH_FIVE", "LAUNCH_FOUR", "LAUNCH_NINE", "LAUNCH_ONE", "LAUNCH_SEVEN", "LAUNCH_SIX", "LAUNCH_TEN", "LAUNCH_THREE", "LAUNCH_TWO",
-		"LD_PRELOAD", "LEGACY_ONE", "LIB_ONE", "LIB_TWO", "LOOP_ONE", "LOOP_TWO", "MAP_ONE", "MATH_ONE", "NODE_VERSION", "OPT_ONE", "PATH", "PREFIX_ONE", "PRINTF_ONE", "PRINTF_TWO", "READ_ARR",
-		"READ_ONE", "READ_THREE", "READ_TWO", "RUST_FIVE", "RUST_FOUR", "RUST_ONE", "RUST_SIX", "RUST_THREE", "RUST_TWO", "SET_ONE", "SIBLING_ONLY", "TYPESET_ONE", "YARN_VERSION", "env_name", "lower_one", "name"}
+		"LD_PRELOAD", "LEGACY_ONE", "LIB_ONE", "LIB_TWO", "LOOP_ONE", "LOOP_TWO", "MAP_ONE", "MATH_ONE", "NODE_ONE", "NODE_VERSION", "OPT_ONE", "PATH", "PREFIX_ONE", "PRINTF_ONE", "PRINTF_TWO", "READ_ARR",
+		"READ_ONE", "READ_THREE", "READ_TWO", "REAL", "RUST_FIVE", "RUST_FOUR", "RUST_ONE", "RUST_SIX", "RUST_THREE", "RUST_TWO", "RUST_UFCS", "SET_ONE", "SIBLING_ONLY", "TYPESET_ONE", "WAIT_ONE", "YARN_VERSION", "env_name", "lower_one", "name"}
 	if got := slices.Sorted(maps.Keys(names)); !slices.Equal(got, want) {
 		t.Errorf("EnvRuntimeNames() = %q, want %q", got, want)
 	}

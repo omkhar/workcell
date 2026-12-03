@@ -293,6 +293,13 @@ The fixes are below.
   path ends in anything but `.js`, `.cjs`, `.mjs`, `.json` or `.node`, such as
   `../LICENSE`. `internal/metadatautil/env_inventory_check.go` fails on a Gemini
   `package.json` whose bin is not `bundle/gemini.js`.
+- `internal/metadatautil/env_ast.go` records an env object under a member,
+  field, pattern or computed key that ends in an env word. Examples are
+  `cfg.variables`, `envVars`, `#env` and `mcpServer["e" + "nv"]`, and the
+  refresh holds each new one. `internal/metadatautil/env_runtime_names.go`
+  reads `runtime/container/bin/node`, `wait -p`, `compgen -V` and
+  `Command::env`. It fails on a variable as a command word, an exported
+  function, a renamed Rust setter or a write to a shell startup file.
 
 ### Fixed
 

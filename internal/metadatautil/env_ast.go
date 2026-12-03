@@ -66,6 +66,7 @@ type envAST struct {
 	strs        []string
 	calls       []envASTCall
 	load        string // a load that envLoadCheck refuses
+	sites       []envSite
 }
 
 // envFn is a function: the variable bound to it, or its property name.
@@ -1311,9 +1312,9 @@ func envASTFile(text string, at int) (a *envAST, ok bool) {
 	}
 	a.analyze(ast)
 	a.settle(at)
-	check := &envLoadCheck{a: a}
+	check := &envLoadCheck{a: a, callees: map[js.IExpr]bool{}}
 	js.Walk(check, ast)
-	a.load = check.refused
+	a.load, a.sites = check.refused, check.sites
 	return a, true
 }
 
@@ -1356,6 +1357,9 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 		}
 		if a.load != "" && load == "" {
 			load = name + ": " + a.load
+		}
+		for _, site := range a.sites {
+			dynamic.add(site.key, start+max(0, site.at))
 		}
 		for _, r := range a.reads {
 			ref := a.refs[r]
@@ -1472,16 +1476,25 @@ func envLoader(name string) byte {
 // envLoadCheck walks a parsed file for its first load (envLoader, and import
 // or export ... from) whose target, or a path in the arguments of a program,
 // is a string that a literal or a constant gives (loadTexts) and that
-// envLoadAllowed refuses.
+// envLoadAllowed refuses, and for each env object site (object).
 type envLoadCheck struct {
 	a       *envAST
 	refused string
+	callees map[js.IExpr]bool
+	sites   []envSite
+}
+
+// envSite is a dynamic entry key and the offset of its use in the file.
+type envSite struct {
+	key string
+	at  int
 }
 
 func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 	if c.refused != "" {
 		return nil
 	}
+	c.object(n)
 	kind, args, name := byte(0), []js.IExpr(nil), ""
 	switch n := n.(type) {
 	case *js.ImportStmt:
@@ -1540,6 +1553,292 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 
 func (c *envLoadCheck) Exit(js.INode) {}
 
+// envObjectName reports whether name, trailing digits or _ off, ends in
+// one of envObjectSuffixes in any case, as envObjectKey reads a key.
+func envObjectName(name string) bool {
+	if strings.Contains(name, `\u`) || strings.Contains(name, `\x`) {
+		return true // an escape that envUnescape cannot read
+	}
+	name = strings.ToLower(strings.TrimRight(name, "0123456789_"))
+	return slices.ContainsFunc(envObjectSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) })
+}
+
+// key returns the name of a property or member key k, the text that a
+// computed one folds to (loadTexts), or "".
+func (c *envLoadCheck) key(k js.IExpr) string {
+	if y, ok := envName(k); ok && (len(y) == 0 || y[0] != '"' && y[0] != '\'' && y[0] != '`') {
+		return string(y)
+	} else if v, ok := k.(*js.Var); ok { // #p
+		return string(v.Data)
+	}
+	return c.text(k)
+}
+
+// text returns the whole text that k folds to (loadTexts), one that
+// envObjectName takes if there are several, or "".
+func (c *envLoadCheck) text(k js.IExpr) string {
+	name := ""
+	c.a.loadTexts(k, 0, func(text string, whole bool) {
+		if text = envUnescape(text); whole && (name == "" || envObjectName(text)) {
+			name = text
+		}
+	})
+	return name
+}
+
+// at returns the offset of the first literal or name of n, or -1.
+func (c *envLoadCheck) at(n js.INode) int {
+	at := -1
+	js.Walk(envFirst(func(n js.INode) bool {
+		switch n := n.(type) {
+		case *js.LiteralExpr:
+			at = c.a.offset(n.Data)
+		case *js.Var:
+			at = c.a.offset(n.Data)
+		}
+		return at < 0
+	}), n)
+	return at
+}
+
+// envUnescape reads the escapes of a JavaScript string or name, and keeps a
+// text with a \u or \x escape that it cannot read as it is.
+func envUnescape(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] != '\\' {
+			out.WriteByte(text[i])
+			continue
+		}
+		hex, rest := "", text[i+1:]
+		switch {
+		case strings.HasPrefix(rest, "u{") && strings.IndexByte(rest, '}') > 2:
+			hex = rest[2:strings.IndexByte(rest, '}')]
+			i += len(hex) + 3
+		case strings.HasPrefix(rest, "u") && len(rest) >= 5:
+			hex, i = rest[1:5], i+5
+		case strings.HasPrefix(rest, "x") && len(rest) >= 3:
+			hex, i = rest[1:3], i+3
+		case rest == "":
+			return text
+		default:
+			out.WriteString(map[byte]string{'n': "\n", 't': "\t", 'r': "\r", 'b': "\b", 'f': "\f", 'v': "\v", '0': "\x00"}[rest[0]])
+			if !strings.ContainsRune("ntrbfv0", rune(rest[0])) {
+				out.WriteByte(rest[0])
+			}
+			i++
+			continue
+		}
+		code, err := strconv.ParseUint(hex, 16, 21)
+		if err != nil {
+			return text
+		}
+		out.WriteRune(rune(code))
+	}
+	return out.String()
+}
+
+// envFirst is a visitor that walks while its function holds.
+type envFirst func(js.INode) bool
+
+func (f envFirst) Enter(n js.INode) js.IVisitor {
+	if f(n) {
+		return f
+	}
+	return nil
+}
+
+func (f envFirst) Exit(js.INode) {}
+
+// object notes an env object that the text scan of the bundle cannot see: the
+// value of a property, a class field, an assignment or a Reflect.set or
+// defineProperty whose key envObjectName takes (name: value), a read of a
+// member that it takes but env, which the text scan reads, and a key of a
+// pattern that it takes ({name} pattern). A key may be computed: one that
+// folds to such a name counts, so a site that spells env in pieces is new.
+func (c *envLoadCheck) object(n js.INode) {
+	add := func(key string, at js.INode, value js.IExpr) {
+		if value != nil {
+			for {
+				if set, ok := envUnwrap(value).(*js.BinaryExpr); ok && set.Op == js.EqToken {
+					value = set.Y
+					continue
+				}
+				break
+			}
+			if !envObjectValue(envUnwrap(value)) {
+				return
+			}
+			key += ": " + c.a.summary(value, 0)
+		}
+		c.sites = append(c.sites, envSite{key, c.at(at)})
+	}
+	switch n := n.(type) {
+	case *js.NewExpr:
+		c.callees[envUnwrap(n.X)] = true
+	case *js.CallExpr:
+		c.callees[envUnwrap(n.X)] = true
+		path := envPath(envUnwrap(n.X))
+		for i := 1; i+1 < len(n.Args.List); i++ {
+			if name := c.text(n.Args.List[i].Value); envObjectName(name) {
+				add(name, n.Args.List[i].Value, n.Args.List[i+1].Value)
+			} else if i == 1 && name == "" && (path == "Reflect.set" || path == "Reflect.defineProperty") {
+				add("[...] env?", n.X, n.Args.List[2].Value)
+			}
+		}
+	case *js.Property:
+		if n.Name != nil && envObjectName(c.key(c.propertyKey(n.Name))) {
+			add(c.key(c.propertyKey(n.Name)), n, n.Value)
+		}
+	case *js.Field:
+		name := ""
+		if n.Name.Private != nil {
+			name = string(n.Name.Private.Data)
+		} else {
+			name = c.key(c.propertyKey(&n.Name.PropertyName))
+		}
+		if envObjectName(name) && n.Init != nil {
+			add(name, n.Init, n.Init)
+		}
+	case *js.BindingObjectItem:
+		if name := c.key(c.propertyKey(n.Key)); n.Key != nil && envObjectName(name) && (name != "env" || n.Key.Computed != nil) {
+			add("{"+name+"} pattern", n.Key, nil)
+		}
+	case *js.BinaryExpr:
+		if member := c.member(n.X); n.Op == js.EqToken && member != "" {
+			c.callees[envUnwrap(n.X)] = true
+			add(member, n.X, n.Y)
+		}
+	case *js.DotExpr, *js.IndexExpr:
+		x, y := envMember(n.(js.IExpr))
+		if name := c.member(n.(js.IExpr)); name != "" && !c.callees[n.(js.IExpr)] && !envProcessObject(x) {
+			if _, dot := n.(*js.DotExpr); name != "env" || !dot && !envIsLiteral(y) {
+				add(c.a.summary(n.(js.IExpr), 0), y, nil)
+			}
+		}
+	}
+}
+
+// envObjectValue reports whether a value may be an env object: anything but
+// void 0, a function or a class, so that an export of getEnv is no entry.
+func envObjectValue(e js.IExpr) bool {
+	switch n := e.(type) {
+	case *js.FuncDecl, *js.ArrowFunc, *js.ClassDecl, *js.MethodDecl:
+		return false
+	case *js.Var:
+		return n.Decl != js.FunctionDecl
+	case *js.UnaryExpr:
+		return n.Op != js.VoidToken
+	}
+	return true
+}
+
+// envIsLiteral reports whether e is a string literal.
+func envIsLiteral(e js.IExpr) bool {
+	_, ok := e.(*js.LiteralExpr)
+	return ok
+}
+
+// propertyKey returns the key expression of a property name: its literal, or
+// the computed expression.
+func (c *envLoadCheck) propertyKey(name *js.PropertyName) js.IExpr {
+	if name == nil {
+		return nil
+	} else if name.Computed != nil {
+		return name.Computed
+	}
+	return &name.Literal
+}
+
+// envProcessObject reports whether x is a process or the env of one.
+func envProcessObject(x js.IExpr) bool {
+	_, y := envMember(envUnwrap(x))
+	if name, _ := envName(y); string(name) == "env" {
+		x, _ = envMember(envUnwrap(x))
+	}
+	switch n := envUnwrap(x).(type) {
+	case *js.Var:
+		return isEnvProcessName(string(n.Data))
+	case *js.DotExpr:
+		name, _ := envName(n.Y)
+		return isEnvProcessName(string(name))
+	}
+	return false
+}
+
+// envMember returns the object and the key of a member.
+func envMember(e js.IExpr) (js.IExpr, js.IExpr) {
+	switch n := e.(type) {
+	case *js.DotExpr:
+		return n.X, n.Y
+	case *js.IndexExpr:
+		return n.X, n.Y
+	}
+	return nil, nil
+}
+
+// member returns the key of a member that envObjectName takes, or "".
+func (c *envLoadCheck) member(e js.IExpr) string {
+	if _, y := envMember(e); y != nil {
+		if name := c.key(y); envObjectName(name) {
+			return name
+		}
+	}
+	return ""
+}
+
+// summary returns a short text of what e is, for an entry key: its names
+// with their trailing digits off, () for a call, [...] for a computed key and
+// the keys of an object literal.
+func (a *envAST) summary(e js.IExpr, depth int) string {
+	if depth > 6 {
+		return "..."
+	}
+	switch n := envUnwrap(e).(type) {
+	case *js.Var:
+		return envTrailingDigits.ReplaceAllString(string(n.Data), "$1")
+	case *js.LiteralExpr:
+		return string(n.Data[:min(len(n.Data), 40)])
+	case *js.DotExpr:
+		y, _ := envName(n.Y)
+		if v, ok := n.Y.(*js.Var); ok {
+			y = v.Data
+		}
+		return a.summary(n.X, depth+1) + map[bool]string{true: "?.", false: "."}[n.Optional] + string(y)
+	case *js.IndexExpr:
+		key := "..."
+		a.loadTexts(n.Y, 0, func(text string, whole bool) {
+			if whole && key == "..." {
+				key = strconv.Quote(text)
+			}
+		})
+		return a.summary(n.X, depth+1) + "[" + key + "]"
+	case *js.CallExpr:
+		return a.summary(n.X, depth+1) + "()"
+	case *js.NewExpr:
+		return "new " + a.summary(n.X, depth+1) + "()"
+	case *js.ObjectExpr:
+		var keys []string
+		for _, p := range n.List {
+			switch {
+			case p.Spread:
+				keys = append(keys, "..."+a.summary(p.Value, depth+1))
+			case p.Name != nil && p.Name.Computed == nil:
+				keys = append(keys, string(p.Name.Literal.Data))
+			default:
+				keys = append(keys, "[...]")
+			}
+		}
+		text := "{" + strings.Join(keys, ", ") + "}"
+		return text[:min(len(text), 120)]
+	case *js.CondExpr:
+		return a.summary(n.X, depth+1) + " ?: " + a.summary(n.Y, depth+1)
+	case *js.BinaryExpr:
+		return a.summary(n.X, depth+1) + " " + n.Op.String() + " " + a.summary(n.Y, depth+1)
+	}
+	return "..."
+}
+
 // loadTexts passes yield each string that e may be: whole for a literal, a
 // constant, or a + or template of them, else only how it ends, as the last
 // piece of a + or a template, or the last argument of a join or resolve. It
@@ -1563,6 +1862,10 @@ func (a *envAST) loadTexts(e js.IExpr, depth int, yield func(string, bool)) {
 		if n.Tag != nil {
 		} else if len(n.List) == 0 {
 			yield(strings.TrimPrefix(tail, "`"), true)
+		} else if texts := a.templateTexts(n, tail, depth); texts != nil {
+			for _, text := range texts {
+				yield(text, true)
+			}
 		} else if tail != "" {
 			yield(tail, false)
 		} else {
@@ -1615,6 +1918,30 @@ func (a *envAST) loadTexts(e js.IExpr, depth int, yield func(string, bool)) {
 			a.loadTexts(n.X, depth+1, yield)
 		}
 	}
+}
+
+// templateTexts returns each text of a template whose every part folds to
+// whole texts (loadTexts), such as `en${"v"}` or `${c ? "env" : "x"}`, or nil
+// past 16 texts.
+func (a *envAST) templateTexts(n *js.TemplateExpr, tail string, depth int) []string {
+	texts := []string{""}
+	for _, part := range n.List {
+		var next []string
+		whole := true
+		a.loadTexts(part.Expr, depth+1, func(piece string, all bool) {
+			for _, text := range texts {
+				next = append(next, text+strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(string(part.Value), "`"), "}"), "${")+piece)
+			}
+			whole = whole && all
+		})
+		if texts = next; len(texts) == 0 || len(texts) > 16 || !whole {
+			return nil
+		}
+	}
+	for i := range texts {
+		texts[i] += tail
+	}
+	return texts
 }
 
 // envLoadAllowed reports whether a load of kind may take text: a node: or

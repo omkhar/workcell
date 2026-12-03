@@ -183,6 +183,17 @@ It records a new or changed family or dynamic entry, whose reads of `process.env
 It holds a class a person gave, a hook's or other child's env object, and a name that bash, the loader or the runtime sets.
 `EnvRuntimeNames` in `internal/metadatautil/env_runtime_names.go` fails on a form that it cannot read, such as `eval`.
 
+`EnvRuntimeNames` also reads `runtime/container/bin/node`, and fails on a write to a shell startup file such as `/etc/profile.d` or `/etc/environment`.
+It reads the names that `wait -p` and `compgen -V` set.
+A command word that is a variable fails (`internal/metadatautil/env_runtime_names.go`), unless that variable only holds absolute paths.
+For the Rust launcher it reads `Command::env` with a literal name, and fails on a setter renamed with `as` or passed as a value.
+
+The scan in `internal/metadatautil/env_ast.go` notes an env object that a member, field, pattern or computed key holds.
+A key counts when, a trailing number or `#` off, it ends in `env`, `envs`, `vars`, `variables`, `environ` or `environment` in any case.
+It also counts when it folds to such a name, such as `"e" + "nv"`, an escape or `String.fromCharCode`.
+Each site is a dynamic entry of the key and what it holds, such as `env: cfg[...]`.
+The class rule holds such an entry while it is new or changed.
+
 The scan in `internal/metadatautil/env_inventory.go` reads the package's `bundle/`.
 It fails on a file there that is neither JavaScript nor data of a past bundle.
 It fails on anything in the package but `bundle/`, `package.json`, `README.md` and `LICENSE`.
