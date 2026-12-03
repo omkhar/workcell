@@ -735,6 +735,48 @@ func TestEnvInventoryRealRepo(t *testing.T) {
 	}
 }
 
+// A load of a package that the provider lockfile installs is no entry, and
+// any other stays held: the reconcile never classes a load.
+func TestEnvInventoryLockfileLoads(t *testing.T) {
+	t.Parallel()
+
+	root, bundle := writeEnvCheckRepo(t, envInventoryFixture), t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM; require("@github/keytar");`)
+	if inv, _, err := renderEnvInventory(root, bundle); err != nil || !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Key == `load "@github/keytar"` }) {
+		t.Errorf("renderEnvInventory() with no lockfile = %v, want the load held", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(envLockPath)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(root, envLockPath), `{"packages": {"": {}, "node_modules/@github/keytar": {}, "node_modules/node-pty": {}, "node_modules/@google/gemini-cli": {}, "node_modules/node-pty/node_modules/inner": {}}}`)
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM; process.env['"node-pty"']; require("@github/keytar"); require("node-pty/lib/x.js"); require("bufferutil"); require("inner");`)
+	inv, _, err := renderEnvInventory(root, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loads []string
+	for _, entry := range inv.Entries {
+		if strings.HasPrefix(entry.Key, "load ") {
+			loads = append(loads, entry.Key)
+		}
+	}
+	if !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Key == `"node-pty"` }) {
+		t.Errorf("renderEnvInventory() entries = %v, want the name \"node-pty\" kept", inv.Entries)
+	}
+	if want := []string{`load "bufferutil"`, `load "inner"`}; !slices.Equal(loads, want) {
+		t.Errorf("renderEnvInventory() loads = %q, want %q", loads, want)
+	}
+	for _, old := range []string{"", envClassRecorded, "outside-load"} {
+		if got := envReconcileClass("dynamic", `load "bufferutil"`, old); got != "" {
+			t.Errorf("envReconcileClass() of a load from %q = %q, want a review", old, got)
+		}
+	}
+	mustWriteText(t, filepath.Join(root, envLockPath), `{"packages": [`)
+	if _, _, err := renderEnvInventory(root, bundle); err == nil || !strings.Contains(err.Error(), envLockPath) {
+		t.Errorf("renderEnvInventory() with a bad lockfile = %v, want an error", err)
+	}
+}
+
 // TestCheckGeminiBin fails unless every bin of the package is the bundle the
 // scan reads.
 func TestCheckGeminiBin(t *testing.T) {
@@ -753,6 +795,10 @@ func TestCheckGeminiBin(t *testing.T) {
 		{`{"bin": {"gemini": 1}}`, false},
 		{`{"bin": {}}`, false},
 		{`{"name": "x"}`, false},
+		{`{"bin": "bundle/gemini.js", "main": "LICENSE"}`, false},
+		{`{"bin": "bundle/gemini.js", "exports": {".": "./LICENSE"}}`, false},
+		{`{"bin": "bundle/gemini.js", "imports": {"#x": "./LICENSE"}}`, false},
+		{`{"bin": "bundle/gemini.js", "imports": null}`, false},
 	} {
 		root := t.TempDir()
 		mustWriteText(t, filepath.Join(root, "package.json"), tc.json)

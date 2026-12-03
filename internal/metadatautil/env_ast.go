@@ -9,8 +9,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1297,7 +1299,7 @@ func (a *envAST) analyze(ast *js.AST) {
 }
 
 // envASTFile reads the file at at of the bundle, or reports it does not parse.
-func envASTFile(text string, at int) (a *envAST, ok bool) {
+func envASTFile(text string, at int, file string) (a *envAST, ok bool) {
 	a = &envAST{buf: make([]byte, len(text), len(text)+1)}
 	copy(a.buf, text)
 	a.base = reflect.ValueOf(a.buf[:1]).Pointer()
@@ -1312,7 +1314,7 @@ func envASTFile(text string, at int) (a *envAST, ok bool) {
 	}
 	a.analyze(ast)
 	a.settle(at)
-	check := &envLoadCheck{a: a, callees: map[js.IExpr]bool{}, aliases: map[*js.Var]byte{}, named: map[string]byte{}}
+	check := &envLoadCheck{a: a, file: file, callees: map[js.IExpr]bool{}, aliases: map[*js.Var]byte{}, named: map[string]byte{}, browser: map[any]bool{}, modules: map[string]bool{}}
 	js.Walk(&envAliasWalk{c: check}, ast)
 	check.bind()
 	js.Walk(check, ast)
@@ -1346,13 +1348,13 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 			name = files[n]
 		}
 		shellScanned.Add(uint64(2 * len(text)))
-		a, ok := envASTFile(text, start)
+		a, ok := envASTFile(text, start, name)
 		if !ok {
 			// A file past the parser (over 1000 nested expressions, say) is
 			// unsure by its text: any change to it is a new entry.
 			sum := sha256.Sum256([]byte(text))
 			dynamic.add("unsure parse-error "+name+" "+hex.EncodeToString(sum[:6]), start)
-			if call := envDataLoad(text, true); call != "" && load == "" {
+			if call := envDataLoad(text, true, name); call != "" && load == "" {
 				load = name + ": " + call
 			}
 			continue
@@ -1481,12 +1483,16 @@ func envLoader(name string) byte {
 // envLoadAllowed refuses, and for each env object site (object).
 type envLoadCheck struct {
 	a       *envAST
+	file    string // the path of the file in the bundle
 	refused string
+	browser map[any]bool // a function that a page or osascript runs (envPageCalls)
+	pages   int          // how many of them the walk is in
 	callees map[js.IExpr]bool
 	sites   []envSite
 	aliases map[*js.Var]byte // what a variable may be bound to (envLoaderKind)
 	named   map[string]byte  // what an import binds a name to
 	edges   []envAlias       // what each variable is bound to
+	modules map[string]bool  // a name bound to node:module (nodeModule)
 }
 
 // envSite is a dynamic entry key and the offset of its use in the file.
@@ -1499,7 +1505,22 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 	if c.refused != "" || c.shim(n) {
 		return nil
 	}
+	if call, ok := n.(*js.CallExpr); ok {
+		if _, y := envMember(envUnwrap(call.X)); envPageCalls[c.key(y)] || envPageCalls[envPath(call.X)] {
+			for _, arg := range call.Args.List {
+				if page := envFunc(arg.Value); page != nil {
+					c.browser[page] = true
+				}
+			}
+		}
+	}
+	if c.browser[envFunc(n)] {
+		c.pages++
+	}
 	c.object(n)
+	if c.hooks(n); c.refused != "" {
+		return nil
+	}
 	if c.escape(n); c.refused != "" {
 		return nil
 	}
@@ -1532,13 +1553,28 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 	}
 	if name = name[strings.LastIndexByte(name, '.')+1:]; name == "import" {
 		kind = 'm'
-	} else if name != "" && !strings.EqualFold(strings.Trim(name, "_$0123456789"), "createRequire") {
+	} else if strings.EqualFold(strings.Trim(name, "_$0123456789"), "createRequire") {
+		// A require from a base outside the file loads its relative targets
+		// from there, which the check cannot place.
+		for i := 0; i < len(args) && i < 1; i++ {
+			c.a.loadTexts(args[i], 0, func(text string, whole bool) {
+				if c.refused == "" && whole && (strings.HasPrefix(text, "/") || strings.HasPrefix(text, `\`) || envSchemeRE.MatchString(text)) {
+					c.refused = fmt.Sprintf("%s(%q)", name, text)
+				}
+			})
+		}
+		if c.refused != "" {
+			return nil
+		}
+		return c
+	} else if name != "" {
 		kind = envLoader(name)
 	}
 	if kind == 0 {
 		return c
 	}
 	target := map[byte]int{'d': 1}[kind]
+	node := kind == 'p' && len(args) > 0 && c.node(args[0])
 	for i, arg := range args {
 		texts, list := map[string]bool{}, []js.IExpr{arg}
 		if array, ok := arg.(*js.ArrayExpr); ok && kind == 'p' && i == 1 {
@@ -1549,12 +1585,24 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 		} else if i != target {
 			continue
 		}
+		file := c.file
+		if (kind == 'f' || kind == 'd') && !envFileRelative(arg) {
+			file = "" // a plain path is the working directory's
+		}
+		heads := map[string]bool{}
 		for _, e := range list {
-			c.a.loadTexts(e, 0, func(text string, whole bool) { texts[text] = whole })
+			c.a.loadTexts(e, 0, func(text string, whole bool) { texts[text] = texts[text] || whole })
+			if kind != 'p' {
+				c.a.loadHeads(e, 0, func(head string) { heads[head] = true })
+			}
 		}
 		for _, text := range slices.Sorted(maps.Keys(texts)) {
-			if !envLoadAllowed(text, texts[text], kind, i == target) {
-				c.refused = fmt.Sprintf("%s(%q)", cmp.Or(name, "import"), text)
+			if hold, ok := c.judge(text, texts[text], kind, i == target, node, file); !c.take(name, text, arg, hold, ok) {
+				return nil
+			}
+		}
+		for _, head := range slices.Sorted(maps.Keys(heads)) {
+			if hold, ok := c.judgeHead(head, file); !c.take(name, head+"...", arg, hold, ok) {
 				return nil
 			}
 		}
@@ -1562,7 +1610,242 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 	return c
 }
 
-func (c *envLoadCheck) Exit(js.INode) {}
+func (c *envLoadCheck) Exit(n js.INode) {
+	if c.browser[envFunc(n)] {
+		c.pages--
+	}
+}
+
+// take records what judge made of a load target: false, with the load
+// refused, when it refuses the target; a held target is a dynamic entry.
+func (c *envLoadCheck) take(name, text string, arg js.IExpr, hold string, ok bool) bool {
+	if !ok {
+		c.refused = fmt.Sprintf("%s(%q)", cmp.Or(name, "import"), text)
+	} else if hold != "" {
+		c.sites = append(c.sites, envSite{"load " + strconv.Quote(hold), c.at(arg)})
+	}
+	return ok
+}
+
+// judge returns what a load of kind (envLoader) does with a target text:
+// "" and true takes it, a text and true holds it for review, and false
+// refuses it. A module is a node: or built-in name, a file in the bundle
+// with a script extension (envLoadExts), or a package of another name, held
+// unless the lockfile installs it (renderEnvInventory); a package import (#)
+// or the package's own name, which the package.json the bundle does not hold
+// maps, is refused. A file outside the bundle is held when a page or
+// osascript runs the call (envPageCalls), or when it is a node_modules folder
+// above the bundle that the lockfile fills, and refused otherwise. fork,
+// Worker and dlopen take a path from the working directory unless it is
+// built from __dirname or import.meta.url (file ""). A program and its
+// arguments go by envProgramAllowed.
+func (c *envLoadCheck) judge(text string, whole bool, kind byte, target, node bool, file string) (string, bool) {
+	return envJudge(text, whole, kind, target, node, file, c.pages > 0)
+}
+
+// envJudge is judge for a call that a page runs (page) or not.
+func envJudge(text string, whole bool, kind byte, target, node bool, file string, page bool) (string, bool) {
+	switch {
+	case kind == 'p':
+		return "", envProgramAllowed(text, whole, target, node)
+	case !whole:
+		return "", envLoadAllowed(text, false, kind, target)
+	case kind == 'm' && strings.HasPrefix(text, "node:"):
+		return "", true
+	}
+	switch envLoadPlace(file, text) {
+	case "in":
+		return "", envLoadAllowed(text, false, kind, target)
+	case "node_modules":
+		return text, true
+	case "bare":
+		switch {
+		case kind != 'm' || strings.HasPrefix(text, "#") || envPackage(text) == "@google/gemini-cli":
+		case envBuiltins[text]:
+			return "", true
+		default:
+			return text, true
+		}
+	case "out":
+		if page {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+// judgeHead returns what a load does with the start of a target that the
+// check cannot fold whole (loadHead): a file start outside the bundle goes as
+// judge has it, and a bare start says nothing of where the load is. A start
+// that ends in .. may go on with a /, so it is placed as a folder.
+func (c *envLoadCheck) judgeHead(head, file string) (string, bool) {
+	next := "x"
+	if head[strings.LastIndex(head, "/")+1:] == ".." {
+		next = "/x"
+	}
+	switch envLoadPlace(file, head+next) {
+	case "node_modules":
+		return head + "...", true
+	case "out":
+		if c.pages > 0 {
+			return head + "...", true
+		}
+		return "", false
+	}
+	return "", true
+}
+
+// envSchemeRE matches a text that starts with a URL scheme, such as file: or
+// data:.
+var envSchemeRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
+
+// envLoadPlace returns where a load target of a file of the bundle (file,
+// or "" for the working directory) is: bare for a module name, in for a
+// path in the bundle, node_modules for a node_modules folder above it, and
+// out for any other path, a URL or a \. A module name with a .. part
+// is out: Node joins it to a node_modules folder as a path.
+func envLoadPlace(file, text string) string {
+	switch {
+	case strings.Contains(text, `\`) || envSchemeRE.MatchString(text) || strings.HasPrefix(text, "/"):
+		return "out"
+	case text != "." && text != ".." && !strings.HasPrefix(text, "./") && !strings.HasPrefix(text, "../"):
+		if slices.ContainsFunc(strings.Split(text, "/"), func(part string) bool { return part == ".." }) {
+			return "out"
+		}
+		return "bare"
+	case file == "":
+		return "out"
+	}
+	joined := path.Join(path.Dir(file), text)
+	if joined != ".." && !strings.HasPrefix(joined, "../") {
+		return "in"
+	}
+	up := 0
+	for ; strings.HasPrefix(joined, "../"); up++ {
+		joined = joined[3:]
+	}
+	if up <= 4 && strings.HasPrefix(joined, "node_modules/") {
+		return "node_modules"
+	}
+	return "out"
+}
+
+// envPackage returns the package of a module name: its first segment, or
+// its first two for a scoped name.
+func envPackage(name string) string {
+	parts := strings.SplitN(name, "/", 3)
+	if strings.HasPrefix(name, "@") && len(parts) > 1 {
+		return parts[0] + "/" + parts[1]
+	}
+	return parts[0]
+}
+
+// envBuiltins are the names of Node's built-in modules that a load may take
+// without node: (require("module").builtinModules).
+var envBuiltins = map[string]bool{}
+
+func init() {
+	for _, name := range strings.Fields(`_http_agent _http_client _http_common _http_incoming
+		_http_outgoing _http_server _stream_duplex _stream_passthrough _stream_readable
+		_stream_transform _stream_wrap _stream_writable _tls_common _tls_wrap assert
+		assert/strict async_hooks buffer child_process cluster console constants crypto
+		dgram diagnostics_channel dns dns/promises domain events fs fs/promises http http2
+		https inspector inspector/promises module net os path path/posix path/win32
+		perf_hooks process punycode querystring readline readline/promises repl stream
+		stream/consumers stream/promises stream/web string_decoder sys timers
+		timers/promises tls trace_events tty url util util/types v8 vm wasi worker_threads
+		zlib`) {
+		envBuiltins[name] = true
+	}
+}
+
+// envNodeFlags are Node's options that load code or an env file; envProgram
+// Allowed refuses them, with their = form for any program.
+var envNodeFlags = []string{"-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-default-config-file", "-e", "--eval", "-p", "--print"}
+
+// envScriptExts are the extensions of a file that Node runs as a script.
+var envScriptExts = []string{".js", ".mjs", ".cjs", ".node", ".ts", ".mts", ".cts"}
+
+// envProgramAllowed reports whether spawn or execFile may take text as its
+// program (target) or an argument: a program by a bare name, not a path, and
+// no argument that names a script (envScriptExts), hands Node code to load
+// (envNodeFlags) or, for Node (node), is not an option, as the first such is
+// the script that Node runs. Other arguments go by envLoadAllowed.
+func envProgramAllowed(text string, whole, target, node bool) bool {
+	flag, _, _ := strings.Cut(text, "=")
+	switch {
+	case target && whole:
+		return !strings.ContainsAny(text, `/\:`) && !strings.HasPrefix(text, ".")
+	case target:
+		return envLoadAllowed(text, false, 'p', true)
+	case slices.Contains(envNodeFlags, flag) && strings.HasPrefix(flag, "--") && strings.Contains(text, "="):
+		return false
+	case whole && slices.Contains(envScriptExts, strings.ToLower(filepath.Ext(text))):
+		return false
+	case node && whole && (slices.Contains(envNodeFlags, text) || !strings.HasPrefix(text, "-")):
+		return false
+	}
+	return envLoadAllowed(text, whole, 'p', false)
+}
+
+// envFunc returns n when it is a function or an arrow function, or nil.
+func envFunc(n js.INode) any {
+	switch n := n.(type) {
+	case *js.ArrowFunc:
+		return n
+	case *js.FuncDecl:
+		return n
+	}
+	return nil
+}
+
+// envPageCalls are the calls whose function argument a browser page runs
+// (puppeteer's evaluate) or osascript runs (runJxa), not Node.
+var envPageCalls = map[string]bool{"evaluate": true, "evaluateHandle": true, "evaluateOnNewDocument": true, "$eval": true, "$$eval": true, "runJxa": true}
+
+// envFileRelative reports whether a fork or Worker path is the file's own,
+// through import.meta.url or __dirname; a plain path is the working
+// directory's, which the agent writes.
+func envFileRelative(e js.IExpr) bool {
+	found := false
+	js.Walk(envFirst(func(n js.INode) bool {
+		if v, ok := n.(*js.Var); ok && envDirname(v) {
+			found = true
+		} else if d, ok := n.(*js.DotExpr); ok && envImportMeta(d.X) {
+			found = true
+		}
+		return !found
+	}), e)
+	return found
+}
+
+// envImportMeta reports whether e is import.meta.
+func envImportMeta(e js.IExpr) bool {
+	switch e.(type) {
+	case *js.ImportMetaExpr:
+		return true
+	}
+	return false
+}
+
+// envDirname reports whether v is __dirname, as esbuild names it.
+func envDirname(v *js.Var) bool {
+	return strings.TrimRight(string(v.Data), "0123456789") == "__dirname"
+}
+
+// node reports whether a program runs Node: node or nodejs by name, or
+// process.execPath, argv0 or argv[0].
+func (c *envLoadCheck) node(e js.IExpr) bool {
+	program := envPath(envUnwrap(e))
+	if x, y := envMember(envUnwrap(e)); x != nil && c.key(y) == "0" {
+		program = envPath(x)
+	}
+	node := strings.HasSuffix(program, "execPath") || strings.HasSuffix(program, "argv0") || strings.HasSuffix(program, "argv")
+	c.a.loadTexts(e, 0, func(text string, _ bool) {
+		node = node || slices.Contains([]string{"node", "nodejs"}, path.Base(text))
+	})
+	return node
+}
 
 // envLoaderKind returns 2 for createRequire and 1 for require by a name: that
 // alone for a variable (exact), else any name that ends in it, in any case,
@@ -1658,18 +1941,29 @@ type envAliasWalk struct{ c *envLoadCheck }
 func (w envAliasWalk) Enter(n js.INode) js.IVisitor {
 	switch n := n.(type) {
 	case *js.ImportStmt:
+		node := envNodeModule(strings.Trim(string(n.Module), "\"'"))
+		if node && n.Default != nil {
+			w.c.modules[string(n.Default)] = true
+		}
 		for _, alias := range n.List {
 			w.c.named[string(alias.Binding)] |= envLoaderKind(cmp.Or(string(alias.Name), string(alias.Binding)), true)
+			if node && (string(alias.Name) == "*" || string(alias.Name) == "default") {
+				w.c.modules[string(alias.Binding)] = true
+			}
 		}
 	case *js.BindingElement:
 		if v, ok := n.Binding.(*js.Var); ok && n.Default != nil {
 			w.c.edges = append(w.c.edges, envAlias{v, n.Default, 0})
+			w.c.modules[string(v.Data)] = w.c.modules[string(v.Data)] || w.c.nodeModule(n.Default)
 		}
 	case *js.BindingObjectItem:
 		if v, ok := n.Value.Binding.(*js.Var); ok && n.Key != nil {
 			w.c.edges = append(w.c.edges, envAlias{v, nil, envLoaderKind(w.c.key(w.c.propertyKey(n.Key)), false)})
 		}
 	case *js.BinaryExpr:
+		if v, ok := n.X.(*js.Var); ok && envAssign(n.Op) {
+			w.c.modules[string(v.Data)] = w.c.modules[string(v.Data)] || w.c.nodeModule(n.Y)
+		}
 		if envAssign(n.Op) {
 			w.c.pattern(n.X, n.Y, 0)
 		}
@@ -1680,6 +1974,75 @@ func (w envAliasWalk) Enter(n js.INode) js.IVisitor {
 }
 
 func (envAliasWalk) Exit(js.INode) {}
+
+// envHookNames are the keys of node:module that register hooks, which may
+// resolve and load any later module from outside the bundle.
+var envHookNames = map[string]bool{"register": true, "registerHooks": true}
+
+// envNodeModule reports whether a module name is node:module.
+func envNodeModule(name string) bool {
+	return name == "module" || name == "node:module"
+}
+
+// hooks refuses a hook key of node:module (envHookNames): an import of it by
+// name, a member of node:module under it, or a key of it in a pattern bound
+// to node:module.
+func (c *envLoadCheck) hooks(n js.INode) {
+	var keys []string
+	switch n := n.(type) {
+	case *js.ImportStmt:
+		for _, alias := range n.List {
+			if envNodeModule(strings.Trim(string(n.Module), "\"'")) {
+				keys = append(keys, cmp.Or(string(alias.Name), string(alias.Binding)))
+			}
+		}
+	case *js.DotExpr, *js.IndexExpr:
+		if x, y := envMember(n.(js.IExpr)); c.nodeModule(x) {
+			keys = append(keys, c.key(y))
+		}
+	case *js.BindingElement:
+		if pattern, ok := n.Binding.(*js.BindingObject); ok && n.Default != nil && c.nodeModule(n.Default) {
+			for _, item := range pattern.List {
+				keys = append(keys, c.key(c.propertyKey(item.Key)))
+			}
+		}
+	case *js.BinaryExpr:
+		if pattern, ok := envUnwrap(n.X).(*js.ObjectExpr); ok && envAssign(n.Op) && c.nodeModule(n.Y) {
+			for _, item := range pattern.List {
+				keys = append(keys, c.key(c.propertyKey(item.Name)))
+			}
+		}
+	}
+	for _, key := range keys {
+		if envHookNames[key] {
+			c.refused = fmt.Sprintf("module.%s", key)
+			return
+		}
+	}
+}
+
+// nodeModule reports whether e is node:module: a name bound to it, an
+// import or a require of it, or the constructor of module, through await and
+// what flows does not read.
+func (c *envLoadCheck) nodeModule(e js.IExpr) bool {
+	switch n := envUnwrap(e).(type) {
+	case *js.Var:
+		return c.modules[string(n.Data)]
+	case *js.UnaryExpr:
+		return n.Op == js.AwaitToken && c.nodeModule(n.X)
+	case *js.DotExpr:
+		x, ok := envUnwrap(n.X).(*js.Var)
+		return ok && string(x.Data) == "module" && c.key(n.Y) == "constructor"
+	case *js.CallExpr:
+		x, ok := n.X.(*js.LiteralExpr)
+		node := false
+		if ok && x.TokenType == js.ImportToken || c.flows(n.X)&1 != 0 {
+			c.a.loadTexts(envArg(n, 0), 0, func(text string, _ bool) { node = node || envNodeModule(text) })
+		}
+		return node
+	}
+	return false
+}
 
 // pattern binds the target of an assignment, or each key of a pattern.
 func (c *envLoadCheck) pattern(x, from js.IExpr, kind byte) {
@@ -2087,6 +2450,58 @@ func (a *envAST) summary(e js.IExpr, depth int) string {
 	return "..."
 }
 
+// loadHeads passes yield the literal start of each + or template in e that
+// loadTexts does not fold whole, such as "/workspace/" + name, or of a join
+// or resolve from a literal.
+func (a *envAST) loadHeads(e js.IExpr, depth int, yield func(string)) {
+	if depth > 16 {
+		return
+	}
+	switch n := envUnwrap(e).(type) {
+	case *js.CondExpr:
+		a.loadHeads(n.X, depth+1, yield)
+		a.loadHeads(n.Y, depth+1, yield)
+	case *js.BinaryExpr:
+		if n.Op == js.OrToken || n.Op == js.NullishToken {
+			a.loadHeads(n.X, depth+1, yield)
+			a.loadHeads(n.Y, depth+1, yield)
+		} else if n.Op == js.AddToken {
+			a.loadHeads(n.X, depth+1, yield)
+			a.loadTexts(n.X, depth+1, func(text string, whole bool) {
+				if whole {
+					yield(text)
+				}
+			})
+		}
+	case *js.TemplateExpr:
+		if n.Tag == nil && len(n.List) > 0 {
+			yield(strings.TrimSuffix(strings.TrimPrefix(string(n.List[0].Value), "`"), "${"))
+		}
+	case *js.CallExpr:
+		path := envPath(envUnwrap(n.X))
+		if (strings.HasSuffix(path, "join") || strings.HasSuffix(path, "resolve")) && len(n.Args.List) > 1 {
+			if heads, whole := a.dirnameJoin(n, depth); !whole {
+				for _, head := range heads {
+					yield(head)
+				}
+			}
+			a.loadTexts(n.Args.List[0].Value, depth+1, func(text string, whole bool) {
+				if whole {
+					yield(text + "/")
+				}
+			})
+		}
+		// An absolute part starts the path that resolve gives anew.
+		for i := 1; strings.HasSuffix(path, "resolve") && i < len(n.Args.List); i++ {
+			a.loadTexts(n.Args.List[i].Value, depth+1, func(text string, whole bool) {
+				if whole && strings.HasPrefix(text, "/") {
+					yield(text)
+				}
+			})
+		}
+	}
+}
+
 // loadTexts passes yield each string that e may be: whole for a literal, a
 // constant, or a + or template of them, else only how it ends, as the last
 // piece of a + or a template, or the last argument of a join or resolve. It
@@ -2129,6 +2544,10 @@ func (a *envAST) loadTexts(e js.IExpr, depth int, yield func(string, bool)) {
 		} else if n.Op == js.AddToken {
 			a.loadTexts(n.Y, depth+1, func(right string, whole bool) {
 				left := false
+				if x, ok := envUnwrap(n.X).(*js.Var); ok && whole && envDirname(x) && strings.HasPrefix(right, "/") {
+					yield("."+right, true) // __dirname + "/x.js", the file's own folder
+					return
+				}
 				if whole {
 					a.loadTexts(n.X, depth+1, func(text string, all bool) { left = true; yield(text+right, all) })
 				}
@@ -2153,8 +2572,14 @@ func (a *envAST) loadTexts(e js.IExpr, depth int, yield func(string, bool)) {
 			}
 			yield(string(text), true)
 		} else if (strings.HasSuffix(path, "join") || strings.HasSuffix(path, "resolve")) && len(n.Args.List) > 0 {
+			if texts, whole := a.dirnameJoin(n, depth); whole {
+				for _, text := range texts {
+					yield(text, true)
+				}
+				return
+			}
 			a.loadTexts(n.Args.List[len(n.Args.List)-1].Value, depth+1, func(text string, _ bool) { yield(text, false) })
-		} else if strings.HasSuffix(path, "fileURLToPath") && len(n.Args.List) > 0 {
+		} else if (strings.HasSuffix(path, "fileURLToPath") || strings.HasSuffix(path, "pathToFileURL")) && len(n.Args.List) > 0 {
 			a.loadTexts(n.Args.List[0].Value, depth+1, yield)
 		}
 	case *js.NewExpr:
@@ -2168,6 +2593,122 @@ func (a *envAST) loadTexts(e js.IExpr, depth int, yield func(string, bool)) {
 	}
 }
 
+// dirnameJoin folds a join or resolve of __dirname, with a spread array's
+// elements as parts. When every part folds whole (loadTexts) it returns,
+// with whole true, each path it gives as a path from the file's own folder,
+// an absolute part starting resolve anew. Otherwise it returns each start
+// of the path up to the first part that does not fold, with that part's
+// start (loadHeads); a spread adds none. Past 16 paths the one start is
+// "/", which no load takes.
+func (a *envAST) dirnameJoin(n *js.CallExpr, depth int) (texts []string, whole bool) {
+	resolve := strings.HasSuffix(envPath(envUnwrap(n.X)), "resolve")
+	if x, ok := envUnwrap(n.Args.List[0].Value).(*js.Var); !ok || !envDirname(x) {
+		return a.literalJoin(n, depth, resolve)
+	}
+	paths := []string{"."}
+	for _, arg := range envJoinArgs(n.Args.List[1:]) {
+		var next []string
+		all := !arg.Rest
+		if all {
+			a.loadTexts(arg.Value, depth+1, func(text string, w bool) {
+				for _, from := range paths {
+					if !resolve || !strings.HasPrefix(text, "/") {
+						text = path.Join(from, text)
+					}
+					next = append(next, text)
+				}
+				all = all && w
+			})
+		}
+		if len(next) > 16 {
+			return []string{"/"}, false
+		}
+		if all && len(next) > 0 {
+			paths = next
+			continue
+		}
+		heads := []string{""}
+		if !arg.Rest {
+			a.loadHeads(arg.Value, depth+1, func(head string) { heads = append(heads, head) })
+		}
+		for _, head := range heads {
+			for _, from := range paths {
+				if resolve && strings.HasPrefix(head, "/") {
+					texts = append(texts, head)
+				} else if text := envFromFolder(path.Join(from, head)); strings.HasSuffix(head, "/") || head == "" {
+					texts = append(texts, strings.TrimSuffix(text, "/")+"/")
+				} else {
+					texts = append(texts, text)
+				}
+			}
+		}
+		return texts, false
+	}
+	for _, text := range paths {
+		texts = append(texts, envFromFolder(text))
+	}
+	return texts, true
+}
+
+// literalJoin returns each path that a join or resolve of parts that all
+// fold whole (loadTexts) gives, as the load takes it: a join as Node joins
+// it, and a resolve from the last absolute part, or from the root when none
+// is, as the working folder it starts from is never the bundle.
+func (a *envAST) literalJoin(n *js.CallExpr, depth int, resolve bool) ([]string, bool) {
+	paths := []string{""}
+	for _, arg := range envJoinArgs(n.Args.List) {
+		var next []string
+		all := !arg.Rest
+		if all {
+			a.loadTexts(arg.Value, depth+1, func(text string, w bool) {
+				for _, from := range paths {
+					if !resolve || !strings.HasPrefix(text, "/") {
+						text = path.Join(from, text)
+					}
+					next = append(next, text)
+				}
+				all = all && w
+			})
+		}
+		if !all || len(next) > 16 { // a part with no text leaves no path
+			return nil, false
+		}
+		paths = next
+	}
+	for i, text := range paths {
+		if resolve && !strings.HasPrefix(text, "/") {
+			paths[i] = "/" + text
+		}
+	}
+	return paths, true
+}
+
+// envFromFolder writes a cleaned path from a file's folder as a load takes
+// it: ./ before a path that does not start with ../ or /.
+func envFromFolder(text string) string {
+	if strings.HasPrefix(text, "../") || strings.HasPrefix(text, "/") {
+		return text
+	}
+	return "./" + text
+}
+
+// envJoinArgs returns the parts of a join or resolve, with the elements of
+// a spread array in place of the spread; a hole is a part with no value.
+func envJoinArgs(list []js.Arg) []js.Arg {
+	var args []js.Arg
+	for _, arg := range list {
+		array, ok := envUnwrap(arg.Value).(*js.ArrayExpr)
+		if !ok || !arg.Rest {
+			args = append(args, arg)
+			continue
+		}
+		for _, el := range array.List {
+			args = append(args, js.Arg{Value: el.Value, Rest: el.Spread})
+		}
+	}
+	return args
+}
+
 // templateTexts returns each text of a template whose every part folds to
 // whole texts (loadTexts), such as `en${"v"}` or `${c ? "env" : "x"}`, or nil
 // past 16 texts.
@@ -2176,6 +2717,10 @@ func (a *envAST) templateTexts(n *js.TemplateExpr, tail string, depth int) []str
 	for _, part := range n.List {
 		var next []string
 		whole := true
+		if x, ok := envUnwrap(part.Expr).(*js.Var); ok && string(part.Value) == "`${" && envDirname(x) {
+			texts = []string{"."} // `${__dirname}/x.js`, the file's own folder
+			continue
+		}
 		a.loadTexts(part.Expr, depth+1, func(piece string, all bool) {
 			for _, text := range texts {
 				next = append(next, text+strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(string(part.Value), "`"), "}"), "${")+piece)

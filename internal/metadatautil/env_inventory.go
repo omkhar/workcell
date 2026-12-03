@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -1846,8 +1847,20 @@ var envLoadCallees = []string{"equire", "import", "fork", "Worker", "spawn", "sp
 // names no data file in a string, such as a config path, stays a dynamic
 // require(...) or import(...) entry. strict, for a file that does not parse,
 // so that the syntax tree cannot check its loads (envLoadCheck), also takes a
-// target in quotes that envLoadAllowed refuses, or one with an escape.
-func envDataLoad(src string, strict bool) string {
+// target in quotes that envJudge, from the file at file, refuses or holds, or
+// one with an escape.
+// envStrictAllowed reports whether envDataLoad may take a whole target of a
+// load of kind in a file that does not parse: envJudge takes it, with a fork,
+// Worker or dlopen path from the working directory, and holds none of it.
+func envStrictAllowed(text string, kind byte, file string) bool {
+	if kind == 'f' || kind == 'd' {
+		file = ""
+	}
+	hold, ok := envJudge(text, true, kind, true, false, file, false)
+	return ok && hold == ""
+}
+
+func envDataLoad(src string, strict bool, file string) string {
 	bound := map[string]string{}
 	for _, word := range envLoadCallees {
 		for from := 0; ; {
@@ -1877,7 +1890,7 @@ func envDataLoad(src string, strict bool) string {
 			trimmed := strings.TrimSpace(arg)
 			m := envQuotedRE.FindStringSubmatch(trimmed)
 			quoted := trimmed != "" && strings.IndexByte("\"'`", trimmed[0]) >= 0
-			if envNamesData(args) || strict && quoted && (m == nil || !envLoadAllowed(firstGroup(m), true, cmp.Or(kind, envLoader(word)), true)) {
+			if envNamesData(args) || strict && quoted && (m == nil || !envStrictAllowed(firstGroup(m), cmp.Or(kind, envLoader(word)), file)) {
 				return callee + "(" + args + ")"
 			}
 			arg, _, _ = strings.Cut(args, ",")
@@ -1998,6 +2011,31 @@ func envDataName(name string) bool {
 	return ext != ".json" && slices.Contains(envDataExts, ext) || strings.HasSuffix(name, "THIRD_PARTY_NOTICES")
 }
 
+// envNestedPackage fails on a package.json in the bundle with exports or
+// imports: a load of the package's own name or of a # name from a file under
+// it would reach the file it maps, which may be data that Node runs as
+// JavaScript. Its main maps only a load of the folder, which the check
+// refuses, or of a name under node_modules, which the bundle may not hold.
+func envNestedPackage(path string) error {
+	if filepath.Base(path) != "package.json" {
+		return nil
+	}
+	data, err := rootio.ReadFileNoFollow(path, "bundle", envInventoryLimit)
+	if err != nil {
+		return err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	for _, key := range []string{"exports", "imports"} {
+		if _, ok := keys[key]; ok {
+			return fmt.Errorf("%s: %s maps a load to a file that Node may run unscanned", path, key)
+		}
+	}
+	return nil
+}
+
 func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEntry, error) {
 	var src strings.Builder
 	var names []string
@@ -2008,6 +2046,8 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			return err
 		case entry.Type()&fs.ModeSymlink != 0:
 			return fmt.Errorf("%s: a symlink", path)
+		case entry.IsDir() && entry.Name() == "node_modules":
+			return fmt.Errorf("%s: a node_modules folder, whose package.json files may send a load of a module name anywhere", path)
 		case entry.IsDir():
 			return nil
 		case !entry.Type().IsRegular():
@@ -2016,7 +2056,7 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			if data, err := envDataFile(path); err != nil || !data {
 				return cmp.Or(err, fmt.Errorf("%s: neither JavaScript nor a data file of the bundle, so Node may run it unscanned", path))
 			}
-			return nil
+			return envNestedPackage(path)
 		}
 		if files++; files > fileLimit {
 			return fmt.Errorf("%s holds more than %d JavaScript files", dir, fileLimit)
@@ -2026,7 +2066,7 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			return err
 		}
 		read += int64(len(data))
-		if call := envDataLoad(string(data), false); call != "" {
+		if call := envDataLoad(string(data), false, ""); call != "" {
 			return fmt.Errorf("%s: %s loads a data file, which Node may run unscanned", path, call)
 		}
 		rel, _ := filepath.Rel(dir, path)
@@ -2043,7 +2083,7 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 	}
 	entries, _, load := parseBundleEnv(src.String(), names)
 	if load != "" {
-		return nil, fmt.Errorf("%s/%s loads a file that need not be JavaScript, which Node may run unscanned", dir, load)
+		return nil, fmt.Errorf("%s/%s loads a file outside the bundle or one that need not be JavaScript, which Node may run unscanned", dir, load)
 	}
 	return entries, nil
 }

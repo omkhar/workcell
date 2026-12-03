@@ -23,6 +23,7 @@ reason	not-env	Text that only looks like an env read: rows of ps output in an ar
 reason	npm-config	npm settings that the bundled npm config reader takes from the environment. The agent can write the same settings to ~/.npmrc.
 reason	object-env	The env field of another object, not process.env itself: the env set for a child process, shell, hook, MCP server, browser or git call, an extension's own settings file, the config that carries it, or an unrelated field such as React devtools' server name. It does not change Gemini's own environment. A destructuring or object literal too long to resolve counts here too: its env is such a field, or defaults to process.env.
 reason	other-os	A Windows, WSL, macOS or Android path or check. Workcell runs Gemini on Linux.
+reason	outside-load	A load of a package that the provider lockfile does not install, or of a path outside the bundle. bufferutil, utf-8-validate, encoding and the temperature sensors are optional modules that the image does not install, and Node does not look for them in the agent's home (--no-global-search-paths). zod and the MCP SDK load only in an example extension, AppKit, Foundation and the /bundled paths only in osascript or a browser page, and the node_modules path is a folder above the package in the image that no install fills.
 reason	path-key	Looks up PATH under its platform spelling.
 reason	prefix-scan	Reads every name with a library prefix: npm_config_, debug_, puppeteer_, or a library's own settings object.
 reason	recorded	A family or dynamic use whose variable the scan cannot name, recorded rather than reviewed use by use. The env guard covers its reads of process.env: a .env file cannot add a name that was not set when Gemini started. It does not cover an env object that Gemini builds for a child, such as the env of a hook or an MCP server.
@@ -655,6 +656,19 @@ dynamic	key.toLowerCase()	accessor	1	763552d21796
 dynamic	key.toUpperCase()	accessor	2	79c499a923f2
 dynamic	keyVar	env-copy	1	7f787345d7cd
 dynamic	lbAutomaton.i handed out	recorded	1	6a97ef93b0f6
+dynamic	load "../../../node_modules/puppeteer-core/lib/esm/puppeteer/bidi/bidi.js"	outside-load	8	4dc5116f78a7
+dynamic	load "/bundled/core/sdk/sdk.js"	outside-load	1	8d0c775cee9e
+dynamic	load "/bundled/ui/legacy/legacy.js"	outside-load	1	482c191b9bd4
+dynamic	load "@modelcontextprotocol/sdk/server/mcp.js"	outside-load	1	a03c227ee71a
+dynamic	load "@modelcontextprotocol/sdk/server/stdio.js"	outside-load	1	dce6970ac1f3
+dynamic	load "AppKit"	outside-load	2	e62bd027ea35
+dynamic	load "Foundation"	outside-load	2	c562cc3d9622
+dynamic	load "bufferutil"	outside-load	3	921e350de444
+dynamic	load "encoding"	outside-load	1	e71b2636279b
+dynamic	load "macos-temperature-sensor"	outside-load	2	4b4bebe0a189
+dynamic	load "osx-temperature-sensor"	outside-load	1	78a509f1c6bb
+dynamic	load "utf-8-validate"	outside-load	3	20123cd3d0fd
+dynamic	load "zod"	outside-load	1	63c769068ed3
 dynamic	m.i handed out	recorded	2	22f282cc7a31
 dynamic	mcpServer.env	object-env	1	32dd9f5076a1
 dynamic	mcpServerConfig.env	object-env	1	a61d2004d784

@@ -209,10 +209,28 @@ A load is a `require`, `import()`, `fork`, `spawn`, `execFile`, `Worker` or `dlo
 An `import` or `export` statement with a path is a load too.
 
 The scan in `internal/metadatautil/env_ast.go` also fails on a load whose path ends in anything but `.js`, `.cjs`, `.mjs`, `.json` or `.node`, such as `../LICENSE`.
-A `node:` or bare package name and a program name with no path in it pass.
-It folds a template, a `+`, `path.join`, `new URL`, `fileURLToPath` and `String.fromCharCode` to the path that they give.
+A `node:` or built-in module name and a program name with no path in it pass.
+
+`envJudge` in `internal/metadatautil/env_ast.go` places each path from the file that loads it.
+It fails on a path outside `bundle/`, a URL, a `#` import or Gemini's own package name.
+A path that `fork`, `Worker` or `dlopen` takes from the working directory fails too, unless `__dirname` or `import.meta.url` builds it.
+`envProgramAllowed` in `internal/metadatautil/env_ast.go` fails on a `spawn` or `execFile` argument that hands Node code, such as `--import` or `-r`.
+
+A path start that the scan cannot fold whole, such as `path.join(__dirname, "../.." + x)`, fails when it already leaves `bundle/`.
+A module name with a `..` part fails, since Node joins it to a `node_modules` folder as a path.
+`hooks` in `internal/metadatautil/env_ast.go` fails on `register` or `registerHooks` of `node:module` in any form, since a hook may load any later module from anywhere.
+`readBundleEnv` in `internal/metadatautil/env_inventory.go` fails on a `node_modules` folder in `bundle/`, or a `package.json` there with `exports` or `imports`.
+
+Any other package makes a `load` entry, which the reconcile never classes.
+So does a path that a browser page or `osascript` runs, or a `node_modules` folder above the package.
+`renderEnvInventory` in `internal/metadatautil/env_inventory_check.go` drops the load of a package that `runtime/container/providers/package-lock.json` installs.
+The `outside-load` reason in `tests/fixtures/env/gemini.txt` is the reviewed list of the rest.
+It covers the optional modules that Gemini tries and the image does not install, such as `bufferutil`.
+
+The scan folds a template, a `+`, `path.join`, `new URL`, `fileURLToPath` and `String.fromCharCode` to the path that they give.
 A path that names no file in a string stays a recorded dynamic `require(...)` or `import(...)` entry.
 `CheckGeminiBin` in `internal/metadatautil/env_inventory_check.go` fails unless each `bin` of the Gemini `package.json` is `bundle/gemini.js`, the file that the scan reads.
+It also fails on a `main`, `exports` or `imports` key, which could map Gemini's own name or a `#` import out of `bundle/`.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

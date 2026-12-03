@@ -671,10 +671,10 @@ func TestParseBundleEnvAliases(t *testing.T) {
 		{"function readSetting(name, fallback = \"\") { return process.env[name] ?? fallback; } const r = (k, o = {}) => process.env[k];\n" + far + "readSetting(\"WITH_DEFAULT\", \"off\"); r(\"ARROW_DEFAULT\");", []string{"name ARROW_DEFAULT", "name WITH_DEFAULT", "dynamic k 1", "dynamic name 1"}},
 		{"function a(n) { return n in process.env } function b(n) { return Object.hasOwn(process.env, n) } function c(n) { return Reflect.get(process.env, n) } function d(n) { const v = process.env; return v[n] } function e(n) { return (process.env)?.[ n ] } function f(n) { return globalThis.process.env[n] } function g(n) { return Object.prototype.hasOwnProperty.call(process.env, n) } function h(n) { return process.env.hasOwnProperty(n) }\n" + far + "a(\"IN\"); b(\"HAS_OWN\"); c(\"REFLECT\"); d(\"ALIASED\"); e(\"OPTIONAL\"); f(\"GLOBAL\"); g(\"PROTO\"); h(\"METHOD\");", []string{"name ALIASED", "name GLOBAL", "name HAS_OWN", "name IN", "name METHOD", "name OPTIONAL", "name PROTO", "name REFLECT", "dynamic n 2"}},
 		{"function get(k) { return process.env[k]; }\n" + far + "get(...xs); get?.(\"OPTIONAL_CALL\"); (0, get)(\"COMMA_CALL\"); get(" + strings.Repeat("a.b + ", 30) + "c); function of(k) { return process.env[k]; } for (const x of of(z)) {}", []string{"name COMMA_CALL", "name OPTIONAL_CALL", "dynamic get(...) 2", "dynamic k 2", "dynamic unsure place of 1", "dynamic z 1"}},
-		{"import K from \"m\"; var K = \"IMPORTED\"; export const vars = process.env; function get(k) { return process.env[k]; } var v = process.env; var env2 = process.env;\n" + far + "get(K); vars.EXPORTED; f(v /* v */, 1); g(v // v\n, 2); h(v, \"v\"); { const { ...v } = o; } x = v.AFTER_REST; try {} catch (v) {} y = v.AFTER_CATCH; spawn(c, { env: env2 }); if (x === env2 || typeof env2) {}", []string{"name AFTER_CATCH", "name AFTER_REST", "name EXPORTED", "dynamic ( v , 3", "dynamic : env } 1", "dynamic K 1", "dynamic env: env 1", "dynamic k 1"}},
+		{"import K from \"m\"; var K = \"IMPORTED\"; export const vars = process.env; function get(k) { return process.env[k]; } var v = process.env; var env2 = process.env;\n" + far + "get(K); vars.EXPORTED; f(v /* v */, 1); g(v // v\n, 2); h(v, \"v\"); { const { ...v } = o; } x = v.AFTER_REST; try {} catch (v) {} y = v.AFTER_CATCH; spawn(c, { env: env2 }); if (x === env2 || typeof env2) {}", []string{"name AFTER_CATCH", "name AFTER_REST", "name EXPORTED", "dynamic ( v , 3", "dynamic : env } 1", "dynamic K 1", "dynamic env: env 1", "dynamic k 1", "dynamic load \"m\" 1"}},
 		{"var p1 = require(\"node:process\").env, p2 = foo.process.env, p3 = global[\"process\"].env, p4 = foo[\"process\"].env, p5 = need(\"process\").env, p6 = process[\"env\"], p7 = process[\"other\"], p8 = process.argv, e = process.env, a = e && x, c = y ? {} : e, o = e || {}, m = (0, e), f2 = e, f3 = f2, f4 = f3, n; n ??= process.env; o1.get = function (k) { return process.env[k]; }; class C { read = (k) => process.env[k] } q = { look(k) { return process.env[k]; } };\n" + far + "p1.NODE; p2.NOT_FOO; p3.GLOBAL_INDEX; p4.NOT_FOO_INDEX; p5.NOT_NEED; p6.INDEX_ENV; p7.NOT_OTHER; p8.NOT_ENV; a.NOT_AND; c.COND_ELSE; o.OR_VAR; m.COMMA_VAR; f4.CHAIN4; n.NULLISH_ASSIGN; o1.get(\"DOT_ASSIGN\"); r.read(\"CLASS_FIELD\"); q.look(\"OBJ_METHOD\");", []string{"name CHAIN4", "name CLASS_FIELD", "name COMMA_VAR", "name COND_ELSE", "name DOT_ASSIGN", "name GLOBAL_INDEX", "name INDEX_ENV", "name NODE", "name NULLISH_ASSIGN", "name OBJ_METHOD", "name OR_VAR", "dynamic \"process\" handed out 1", "dynamic ).env 2", "dynamic = e & 1", "dynamic = process[\"env\"] , 1", "dynamic ].env 2", "dynamic k 3", "dynamic p.INDEX_ENV 1", "dynamic p.NOT_ENV 1", "dynamic process handed out 1"}},
 		{"class P { #read(k) { return process.env[k]; } static #s(k) { return process.env[k]; } #f = (k) => process.env[k]; #vars = process.env; #w; load() {\n" + far + "return [this.#read(\"PRIV_M\"), P.#s(\"PRIV_S\"), this.#f(\"PRIV_F\"), this.#vars.PRIV_V, this.#read(x.y), #read in o]; } set() { this.#w = process.env; this.#w.PRIV_W; } }", []string{"name PRIV_F", "name PRIV_M", "name PRIV_S", "name PRIV_V", "name PRIV_W", "dynamic k 3", "dynamic this.#vars 1", "dynamic x.y 1"}},
-		{"import proc from \"node:process\"; import process$2 from 'process'; import * as ns from 'process'; import {env, env as ev, argv} from \"node:process\"; import other from \"processes\"; import {default as dp} from \"process\"; import {default as nd} from \"m\"; const dv = dp.env, nv = nd.env, vars = proc.env, n1 = ns.env, o1 = other.env; function readSetting(key) { return process$2.env[key]; }\n" + far + "vars.IMPORTED; process$2.env.ROLLUP; readSetting('ROLLUP_HELPER'); n1.NS; env.IMP_ENV; ev.IMP_ENV_AS; argv.NOT_ENV; o1.NOT_PROCESS; dv.DEFAULT_AS; nv.NOT_DEFAULT;", []string{"name DEFAULT_AS", "name IMPORTED", "name IMP_ENV", "name IMP_ENV_AS", "name NS", "name ROLLUP", "name ROLLUP_HELPER", "dynamic \"node:process\" handed out 1", "dynamic \"process\" handed out 1", "dynamic = ns.env , 1", "dynamic = proc.env , 1", "dynamic argv.NOT_ENV 1", "dynamic dp.env 1", "dynamic env.IMP_ENV 1", "dynamic import {env} from node:process 2", "dynamic key 1", "dynamic nd.env 1", "dynamic other.env 1"}},
+		{"import proc from \"node:process\"; import process$2 from 'process'; import * as ns from 'process'; import {env, env as ev, argv} from \"node:process\"; import other from \"processes\"; import {default as dp} from \"process\"; import {default as nd} from \"m\"; const dv = dp.env, nv = nd.env, vars = proc.env, n1 = ns.env, o1 = other.env; function readSetting(key) { return process$2.env[key]; }\n" + far + "vars.IMPORTED; process$2.env.ROLLUP; readSetting('ROLLUP_HELPER'); n1.NS; env.IMP_ENV; ev.IMP_ENV_AS; argv.NOT_ENV; o1.NOT_PROCESS; dv.DEFAULT_AS; nv.NOT_DEFAULT;", []string{"name DEFAULT_AS", "name IMPORTED", "name IMP_ENV", "name IMP_ENV_AS", "name NS", "name ROLLUP", "name ROLLUP_HELPER", "dynamic \"node:process\" handed out 1", "dynamic \"process\" handed out 1", "dynamic = ns.env , 1", "dynamic = proc.env , 1", "dynamic argv.NOT_ENV 1", "dynamic dp.env 1", "dynamic env.IMP_ENV 1", "dynamic import {env} from node:process 2", "dynamic key 1", "dynamic load \"m\" 1", "dynamic load \"processes\" 1", "dynamic nd.env 1", "dynamic other.env 1"}},
 		{"const g = typeof globalThis !== \"undefined\" ? globalThis : global, vars = g.process.env, p = process, e = p.env, w = __webpack_require__.g.process.env, proc = typeof process !== \"undefined\" ? process : undefined, v2 = proc?.env ?? {}, sv = self.process.env, nv = x ?? process.env, q = p.argv;\n" + far + "vars.GLOBAL_ALIAS; e.PROC_ALIAS; w.WEBPACK; v2.TYPEOF_PROC; sv.SELF; nv.NULLISH; q.NOT_ENV;", []string{"name GLOBAL_ALIAS", "name NULLISH", "name PROC_ALIAS", "name SELF", "name TYPEOF_PROC", "name WEBPACK", "dynamic = p.env , 1", "dynamic global handed out 1", "dynamic globalThis handed out 1", "dynamic proc?.env 1", "dynamic process handed out 1", "dynamic q.NOT_ENV 1"}},
 		{"var __name = (target, value) => __defProp(target, \"name\", { value }); var readSetting = /* @__PURE__ */ __name((name) => process.env[name], \"readSetting\"), get = __name2(function (k) { return process.env[k]; }, \"get\"); function has(n) { return Reflect.has(process.env, n) }\n" + far + "readSetting(\"KEEPNAMES\"); get(\"KEEPNAMES_FN\"); has(\"REFLECT_HAS\");", []string{"name KEEPNAMES", "name KEEPNAMES_FN", "name REFLECT_HAS", "dynamic k 1", "dynamic name 1"}},
 		{"function get(k) { return process.env[k]; } var K = \"FOR_OF_BOUND\"; for (K of xs); class S { static { sb = process.env } } lbl: { l = process.env } new F(n2 = process.env); (tg = process.env).f`x`; switch (x) { case 1: sw = process.env }\n" + far + "get(K); sb.STATIC_BLOCK; l.LABELLED; n2.NEW_ARG; tg.TAG; sw.SWITCH_CASE;", []string{"name LABELLED", "name NEW_ARG", "name STATIC_BLOCK", "name SWITCH_CASE", "name TAG", "dynamic K 1", "dynamic k 1"}},
@@ -737,7 +737,7 @@ func TestParseBundleEnvUnsureFiles(t *testing.T) {
 			t.Errorf("ParseBundleEnv(%s chain) has no %q", key, want)
 		}
 	}
-	a, ok := envASTFile("v = process.env; v.X; v[k];", 0)
+	a, ok := envASTFile("v = process.env; v.X; v[k];", 0, "x.js")
 	if a.bad = true; !ok || len(a.refs) == 0 {
 		t.Fatalf("envASTFile = %v, %v", a, ok)
 	}
@@ -951,6 +951,169 @@ func TestParseBundleEnvFindsEnvObjectMembers(t *testing.T) {
 	}
 }
 
+// A load must stay in the bundle (round 7 findings 1 to 3): a path out of it,
+// a # import, the package's own name, a URL or a loader option of a Node
+// child fails, and a package of another name or a path that a page runs is
+// held for review.
+func TestReadBundleEnvConfinesLoads(t *testing.T) {
+	t.Parallel()
+
+	for _, src := range []string{
+		`import "/tmp/x.mjs";`, `import x from "../../../tmp/x.mjs";`, `export * from "/workspace/y.mjs";`, `export {a} from "../x.mjs";`,
+		`import("/workspace/z.mjs");`, `createRequire(import.meta.url)("/workspace/x.node");`, `process.dlopen(m, "/workspace/x.node");`,
+		`process.dlopen(m, "./x.node");`, `fork("./w.js");`, `fork("w.js");`, `new Worker("/tmp/w.mjs");`, `new Worker(new URL("/tmp/w.mjs", import.meta.url));`,
+		`spawn(process.execPath, ["--import", "/tmp/x.mjs"]);`, `spawn("node", ["-r", "./x.js"]);`, `spawn(process.execPath, ["--import=/tmp/x.mjs"]);`,
+		`spawn(process.argv[0], ["/workspace/x.js"]);`, `spawn("git", ["--require=x"]);`, `execFile(process.execPath, ["-e", "1"]);`, `spawn("/tmp/x.js");`,
+		`require("#alias");`, `import("#x");`, `require("@google/gemini-cli");`, `require("@google/gemini-cli/bundle/x.js");`, `require("file:///tmp/x.js");`,
+		`import("/workspace/" + x + ".mjs");`, "require(`../../../tmp/${x}.js`);", `require(path.join("/workspace", x));`, `require(c ? "/w/" + x : "./a.js");`,
+		`require(path.join(__dirname, "../../x.js"));`, `createRequire("file:///tmp/")("./x.js");`, `createRequire("/opt/x/")("./y.js");`,
+		`require(path.resolve(__dirname, "/tmp/x.js"));`, `spawn("sh", ["-c", "node /tmp/x.js"]);`, `spawn(process.execPath, ["x.js"]);`, `import(pathToFileURL("/tmp/x.mjs").href);`,
+		`page.evaluate(() => 1); import("/tmp/x.mjs");`, `import("../../../../../node_modules/p/x.js");`, `spawn(process.execPath, ["-r", x]);`, `spawn(process.execPath, ["x"]);`,
+		`spawn(process.argv[0], ["x"]);`, `spawn("node", ["x"]);`, `spawn("/usr/bin/nodejs", ["x"]);`,
+		`require(__dirname + "/../../x.js");`, `require(path.join(__dirname, c ? "a.js" : "../../x.js"));`,
+		`require(path.join(__dirname, "../../" + x));`, `require(path.join(__dirname, "../..", ...x));`, `require(path.join(__dirname, ...["../../x.js"]));`,
+		`require(path.join(__dirname, "../.." + x));`, `require("../.." + x);`, `require(path.resolve(__dirname, "/tmp/" + x));`, `require("bufferutil/../../../x.js");`,
+		`require(path.join(__dirname, a ? "1" : "2", b ? "1" : "2", c ? "1" : "2", d ? "1" : "2", e ? "1.js" : "2.js"));`, `require(path.resolve(x, "/tmp/y.js"));`,
+		`require(path.resolve("/tmp/x.js"));`, `require(path.join("/tmp", "x.js"));`, `require(path.resolve("x.js"));`, "require(`${__dirname}/../x.js`);", "require(`/tmp/${__dirname}/a.mjs`);", "const t = \"/tmp\"; require(`${t}/a.mjs`);",
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), "process.env.A;\n"+src)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "outside the bundle") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want an error", src, err)
+		}
+	}
+	for _, src := range []string{`require("../.." + x);`, `require(path.join(__dirname, "../.." + x));`} {
+		bundle := t.TempDir()
+		if err := os.Mkdir(filepath.Join(bundle, "d"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mustWriteText(t, filepath.Join(bundle, "d", "a.mjs"), "process.env.A;\n"+src)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "outside the bundle") {
+			t.Errorf("ReadBundleEnv() with %s in a folder = %v, want an error", src, err)
+		}
+	}
+	for src, want := range map[string]string{
+		`require("bufferutil");`: `load "bufferutil"`, `import("zod");`: `load "zod"`, `require("fs/evil");`: `load "fs/evil"`,
+		`page.evaluate(async () => { await import("/bundled/core/sdk/sdk.js"); });`: `load "/bundled/core/sdk/sdk.js"`,
+		`runJxa(() => { ObjC.import("AppKit"); import("/x/y.js"); });`:              `load "/x/y.js"`,
+		`import("../../../node_modules/p/x.js");`:                                   `load "../../../node_modules/p/x.js"`,
+		`require(path.join(__dirname, "../../node_modules/p/x.js"));`:               `load "../../node_modules/p/x.js"`,
+		`require("../../node_modules/p/" + x);`:                                     `load "../../node_modules/p/..."`,
+		`require(path.join(__dirname, "../../node_modules/p/" + x));`:               `load "../../node_modules/p/..."`,
+		`require(path.join(__dirname, "../../node_modules", x));`:                   `load "../../node_modules/..."`,
+		`page.evaluate(() => require(path.resolve(__dirname, "/x/y.js")));`:         `load "/x/y.js"`,
+		`page.evaluate(() => require(path.resolve("/a", "/x/y.js")));`:              `load "/x/y.js"`,
+	} {
+		bundle := t.TempDir()
+		if err := os.Mkdir(filepath.Join(bundle, "d"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mustWriteText(t, filepath.Join(bundle, "d", "a.mjs"), "process.env.A;\n"+src)
+		entries, err := ReadBundleEnv(bundle)
+		if err != nil || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "dynamic" && e.Key == want }) {
+			t.Errorf("ReadBundleEnv() with %s = %v, %v, want dynamic %s", src, entries, err, want)
+		}
+	}
+	for src, want := range map[string][]string{ // the whole list of entries, so that a wrong text shows
+		"page.evaluate(() => require(path.join(\"/x\", `${y}z.js`)));":             {`load "/x/..."`, `require(...)`},
+		`const ys = "q.js"; page.evaluate(() => require(path.join("/x", ...ys)));`: {`load "/x/..."`, `require(...)`},
+		`page.evaluate(() => require(path.join("/x", y)));`:                        {`load "/x/..."`, `require(...)`},
+		"page.evaluate(() => require(`/x/${__dirname}/../../y.js`));":              {`load "/x/..."`, `require(...)`},
+		`require(path.join("p", "x.js"));`:                                         {`load "p/x.js"`, `require(...)`},
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), src)
+		entries, err := ReadBundleEnv(bundle)
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Key)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("ReadBundleEnv() with %s = %q, %v, want %q", src, got, err, want)
+		}
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.mjs"), strings.Join([]string{
+		`process.env.A; require("fs"); require("fs/promises"); require("node:sqlite"); require("_http_agent"); import("./b.mjs"); import("./d/../c.js");`,
+		`require(path.join(__dirname, "d", "a.js")); require(__dirname + "/a.cjs"); fork(path.resolve(__dirname, "w.js")); new Worker(new URL("./w.mjs", import.meta.url));`,
+		`spawn("git", ["log", "--format=%H"]); spawn(process.execPath, ["--no-warnings", x]); spawn("sh", ["-c", "echo"]); require("./locale/" + x + ".json");`,
+		`require(path.join(__dirname, ..."../../x.js")); require(path.join(__dirname, x + "../../x.js")); require(path.join(__dirname, "d", ...x, "a.js"));`,
+		`require(path.resolve(__dirname, "d/" + x)); require(path.join(__dirname, ...["d", "a.js"])); require("./d/" + x); require(path.join(__dirname, ".", x));`,
+		"require(path.join(__dirname, ...`../../${x}`)); require(path.join(__dirname, ...[, \"../../x.js\"])); require(path.join(__dirname, ...[...\"../../x.js\"]));",
+	}, "\n"))
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return strings.HasPrefix(e.Key, "load ") }) {
+		t.Errorf("ReadBundleEnv() with loads in the bundle = %v, %v, want no load entry", entries, err)
+	}
+}
+
+// A node_modules folder in the bundle, or a package.json there with exports
+// or imports, may send a load of a module name to a file the scan does not
+// read as JavaScript; a main alone maps only loads the check refuses.
+func TestReadBundleEnvRefusesNestedPackages(t *testing.T) {
+	t.Parallel()
+
+	for name, files := range map[string]map[string]string{
+		"node_modules": {"node_modules/node-pty/index.js": "1", "a.js": `require("node-pty");`},
+		"empty folder": {"d/node_modules/x.json": "{}"},
+		"exports":      {"d/package.json": `{"name": "node-pty", "exports": "./x.md"}`, "d/x.md": "x", "d/a.js": `require("node-pty");`},
+		"imports":      {"d/package.json": `{"imports": {"#x": "./x.md"}}`},
+		"bad json":     {"d/package.json": `{"main": `},
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "z.js"), "process.env.A;")
+		for path, text := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(bundle, path)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			mustWriteText(t, filepath.Join(bundle, path), text)
+		}
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "package.json") && !strings.Contains(err.Error(), "node_modules") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want an error", name, err)
+		}
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.A;")
+	if err := os.MkdirAll(filepath.Join(bundle, "examples", "node_modules.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(bundle, "examples", "package.json"), `{"name": "x", "main": "a.js", "type": "module"}`)
+	mustWriteText(t, filepath.Join(bundle, "examples", "node_modules.d", "x.json"), `{"exports": "./x.md"}`)
+	if _, err := ReadBundleEnv(bundle); err != nil {
+		t.Errorf("ReadBundleEnv() with a main = %v, want no error", err)
+	}
+}
+
+// node:module's register and registerHooks set hooks that may resolve and
+// load any later module from outside the bundle, so the scan refuses each
+// way to reach them; another register is no load.
+func TestReadBundleEnvRefusesModuleHooks(t *testing.T) {
+	t.Parallel()
+
+	for _, src := range []string{
+		`import {register} from "node:module"; register("file:///tmp/h.mjs");`, `import {register as r} from "module";`, `import {registerHooks} from "module";`,
+		`import * as m from "node:module"; m.register("/tmp/h.mjs");`, `import m from "node:module"; m["registerHooks"]({});`, `import {default as m} from "module"; m.register(x);`,
+		`const {register: r} = require("node:module"); r("/tmp/h.mjs");`, `const {register} = require("module");`, `let r; ({register: r} = require("module"));`,
+		`let register; ({register} = await import("module"));`, `const m = require("node:module"); const n = m; n.register("x");`, `let m; m = require("module"); m.register(x);`,
+		`module.constructor.register("x");`, `(await import("node:module")).register("x");`, `require("module").registerHooks({});`,
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), "process.env.A;\n"+src)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "module.register") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want an error", src, err)
+		}
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.mjs"), strings.Join([]string{
+		`process.env.A; const require = (await import("node:module")).createRequire(import.meta.url); this.register("x"); registry.register(1);`,
+		`import {createRequire} from "module"; import m from "zod"; m.register(1); const {register} = useForm(); const n = require("fs"); n.register;`,
+		`const {createRequire: c, builtinModules} = require("module"); module.register; module.constructor.name; import("zod").register; o.constructor.register(1);`,
+		`import {register as r2} from "x-lib"; import * as z from "zod"; z.register(1); module.exports.register = r2;`,
+	}, "\n"))
+	if _, err := ReadBundleEnv(bundle); err != nil {
+		t.Errorf("ReadBundleEnv() with another register = %v, want no error", err)
+	}
+}
+
 // A load whose target a literal or a constant gives must name a .js, .cjs,
 // .mjs, .json or .node file, or a node: or bare package; Node runs any other
 // file, such as LICENSE, as CommonJS that the scan never reads.
@@ -980,7 +1143,7 @@ func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
 		`const g = self.require; g("../LICENSE");`, `const g = window.require; g("../LICENSE");`, `const g = global.require; g("../LICENSE");`, `const cr = m.createRequire; cr(u)("../LICENSE");`,
 		`const q = process.mainModule.require; q("../LICENSE");`, `const q = a && (b || (c = require)); q("../LICENSE");`, `let q; q ??= require; q("../LICENSE");`,
 		`let q = 1; q &&= require; q("../LICENSE");`, `let q; ({require: q = 0} = module); q("../LICENSE");`, `function f() { b("../LICENSE"); } var b = a; var a = require;`,
-		`f(createRequire);`, `({q: createRequire});`, `({...require});`,
+		`f(createRequire);`, `({q: createRequire});`, `({...require});`, `createRequire("/opt/x/");`, `new Worker("./w.js");`, `fork("./w.js"); (`, `require("bufferutil"); (`,
 	} {
 		bundle := t.TempDir()
 		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.A;\n"+src)
@@ -993,7 +1156,7 @@ func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
 		`process.env.A; require("fs"); require("node:fs/promises"); import("@scope/pkg"); require("./a.js"); require("./a.CJS"); import("./a.mjs");`,
 		`require("./a.json"); require("./a.node"); spawn("git", ["log", "-1"]); spawnSync("zip", ["-r", o, "."]); require(name); import(x);`,
 		"/** import('../x') */ require(`./locale/${x}.json`); fs.readFileSync(\"../LICENSE\"); execFile(\"sh\", [\"-c\", `${c} -Force`]);",
-		`createRequire("/opt/x/"); const r = createRequire(import.meta.url); $("../LICENSE"); f("../LICENSE"); new Worker("./w.js"); process.dlopen(m, "./x.node", 1);`,
+		`const r = createRequire(import.meta.url); $("../LICENSE"); f("../LICENSE"); new Worker(new URL("./w.js", import.meta.url)); process.dlopen(m, __dirname + "/x.node", 1);`,
 		`const q = require; q("node:fs"); q(name); r("./a.json"); require.call(null, "./a.js"); require.apply(null, ["fs"]); require.apply(this, args); Reflect.apply();`,
 		`const {resolve} = require; var x = require$$0$4; g(require$$1, opt.demand || opt.require, onrequire); modules[id].call(m.exports, m, __webpack_require__);`,
 		`this._origRequire = Module.prototype.require; Module.prototype.require = function () { return self._origRequire.apply(this, arguments); };`,

@@ -303,6 +303,18 @@ The fixes are below.
   `internal/metadatautil/env_ast.go` reads a call of an alias of `require` or
   `createRequire`, or of its `call`, `apply` or `bind`, as a load. It fails
   on such a loader used as a value, such as an argument or a return.
+- `internal/metadatautil/env_ast.go` places each load path in the Gemini bundle
+  from the file that loads it. It fails on a path outside `bundle/`, a URL, a
+  `#` import or Gemini's own name. It also fails on a `fork`, `Worker` or
+  `dlopen` path from the working directory, and on a Node loader option in a
+  child's arguments. The refresh holds the load of any other package that the
+  provider lockfile does not install. `internal/metadatautil/env_inventory_check.go`
+  fails on a Gemini `package.json` with `main`, `exports` or `imports`.
+- `internal/metadatautil/env_ast.go` also fails on a load start that leaves
+  `bundle/`, on a module name with a `..` part, and on `register` or
+  `registerHooks` of `node:module`. `internal/metadatautil/env_inventory.go`
+  fails on a `node_modules` folder in `bundle/`, or a `package.json` there
+  with `exports` or `imports`.
 
 ### Fixed
 

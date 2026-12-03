@@ -239,6 +239,15 @@ func renderEnvInventory(root, dir string) (inv EnvInventory, stale, err error) {
 	for _, entry := range current.Entries {
 		classes[envEntryID(entry)] = entry.Class
 	}
+	lock, err := envLockPackages(root)
+	if err != nil {
+		return EnvInventory{}, nil, err
+	}
+	entries = slices.DeleteFunc(entries, func(e EnvInventoryEntry) bool {
+		quoted, load := strings.CutPrefix(e.Key, "load ")
+		target, err := strconv.Unquote(quoted)
+		return load && err == nil && lock[envPackage(target)]
+	})
 	slices.SortFunc(entries, compareEnvEntries)
 	held := false
 	for _, entry := range entries {
@@ -258,10 +267,39 @@ func renderEnvInventory(root, dir string) (inv EnvInventory, stale, err error) {
 	return inv, stale, nil
 }
 
+// envLockPath is the lockfile of the provider packages in the image.
+const envLockPath = "runtime/container/providers/package-lock.json"
+
+// envLockPackages returns the packages that the provider lockfile installs
+// beside Gemini, whose loads the scan holds (envJudge) until this drops them.
+// The scan refuses a load of Gemini's own name.
+func envLockPackages(root string) (map[string]bool, error) {
+	path := filepath.Join(root, envLockPath)
+	data, err := rootio.ReadFileNoFollow(path, "provider lockfile", envInventoryLimit)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]bool{}, nil // every load of a package stays held
+	} else if err != nil {
+		return nil, err
+	}
+	var lock struct{ Packages map[string]json.RawMessage }
+	if err := json.Unmarshal(data, &lock); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	packages := map[string]bool{}
+	for key := range lock.Packages {
+		if _, name, ok := strings.Cut(key, "node_modules/"); ok {
+			packages[name] = true // a nested package keeps its path, which names no load
+		}
+	}
+	return packages, nil
+}
+
 // CheckGeminiBin fails unless the package.json beside the bundle in dir gives
 // Gemini's bin as bundle/gemini.js: the bin, a string, or every bin of an
 // object, which the provider wrapper takes .gemini or the first of. The scan
 // reads bundle/ alone, so a bin elsewhere, such as LICENSE, would run unread.
+// It also fails on a main, exports or imports key, which would let a load of
+// the package's own name or of a # name reach such a file.
 func CheckGeminiBin(dir string) error {
 	path := filepath.Join(filepath.Dir(filepath.Clean(dir)), "package.json")
 	data, err := rootio.ReadFileNoFollow(path, "gemini package", envInventoryLimit)
@@ -269,8 +307,18 @@ func CheckGeminiBin(dir string) error {
 		return err
 	}
 	var pkg struct{ Bin any }
+	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &pkg); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
+	} else if err := json.Unmarshal(data, &keys); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	// main and exports map the package's own name, and imports a # name, to
+	// a file that may lie outside bundle/.
+	for _, key := range []string{"main", "exports", "imports"} {
+		if _, ok := keys[key]; ok {
+			return fmt.Errorf("%s: %s maps a load to a file that the scan of bundle/ may not read", path, key)
+		}
 	}
 	bins, ok := pkg.Bin.(map[string]any)
 	if !ok {
@@ -519,8 +567,12 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 // envReconcileClass is the one class that the reconcile gives and the scope
 // guard admits for a changed family or dynamic entry of class old ("" if new):
 // recorded unless a review classed it or envObjectKey holds, pinned for a
-// family that was pinned, or "", which waits for a review.
+// family that was pinned, or "", which waits for a review, as each load of a
+// file or package outside the bundle (envJudge) does.
 func envReconcileClass(kind, key, old string) string {
+	if strings.HasPrefix(key, "load ") {
+		return ""
+	}
 	if kind != "name" && (old == envClassRecorded || old == "") && !envObjectKey(key) {
 		return envClassRecorded
 	}
