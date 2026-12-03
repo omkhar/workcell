@@ -156,10 +156,20 @@ Each loads the guard and skips Node's global folders. The guard keeps
 A worker with its own `env` does not read the parent's `NODE_OPTIONS`, so
 `runtime/container/gemini-env-guard.mjs` adds itself to the `execArgv` of
 each worker. A worker that runs a string loads no `--import`, so the guard
-throws on one. A Node child given an env without `NODE_OPTIONS` does not load
-the guard. The exec guard stops such a start of the real Node outside the
-approved wrappers. The wrapper runs `bundle/gemini.js`, the file that the env
-inventory scans, and does not read the package `bin`.
+throws on one. The guard reads each worker option once, as a plain value, and
+throws on a getter. Node then gets the value that the guard checked. Node's
+own `Worker` class is not reachable from the guard's `Worker`.
+
+Any worker hands out the thread handle under it. Such a handle can start a
+thread with its own env and code. So the handle's `startThread` runs only for
+a handle that Node made inside the guard's `Worker`. Node's own workers, such
+as the hooks thread of `module.register`, do not start either. Gemini 0.72.0
+starts no worker.
+
+A Node child given an env without `NODE_OPTIONS` does not load the guard. The
+exec guard stops such a start of the real Node outside the approved wrappers.
+The wrapper runs `bundle/gemini.js`, the file that the env inventory scans,
+and does not read the package `bin`.
 
 Gemini's bundle loads its own modules through a `require` that it makes with
 `createRequire`. A module that Workcell does not install, such as the optional

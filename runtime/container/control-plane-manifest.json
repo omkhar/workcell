@@ -288,7 +288,7 @@
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/gemini-env-guard.mjs",
       "runtime_path": "/usr/local/libexec/workcell/gemini-env-guard.mjs",
-      "sha256": "b6a5910a13131551afcfde625586ce981a318cf9334ed31003a13722b53bd31e"
+      "sha256": "f4b72ccfa774b07e9e1fd840bea6bf9cc289b673e11329c9d1653bf52e227b6d"
     },
     {
       "kind": "runtime-control-plane",

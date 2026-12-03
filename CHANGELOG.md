@@ -225,6 +225,10 @@ The GitHub Releases page contains old details that are not in this file.
   runs a string. The public `node` wrapper also passes
   `--no-global-search-paths`. Both wrappers run `bundle/gemini.js`, and
   neither reads the package `bin` (`runtime/container/bin/node`).
+- The env guard reads each Gemini worker option once, throws on a getter and
+  hides Node's own `Worker` class (`runtime/container/gemini-env-guard.mjs`).
+  A thread handle starts only when Node made it inside the guard's `Worker`,
+  so a handle taken from another worker cannot share the environment.
 
 ### Security hardening
 
