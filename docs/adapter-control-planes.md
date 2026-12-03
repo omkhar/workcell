@@ -227,6 +227,13 @@ So does a path that a browser page or `osascript` runs, or a `node_modules` fold
 The `outside-load` reason in `tests/fixtures/env/gemini.txt` is the reviewed list of the rest.
 It covers the optional modules that Gemini tries and the image does not install, such as `bufferutil`.
 
+`envLoadCheck.child` in `internal/metadatautil/env_ast.go` holds what may change a child's env or how Node starts it.
+That covers an options argument that is not a plain object, `envPairs`, `process.binding` and a call that takes `process.env` itself.
+It also covers a `NODE_OPTIONS` or `execArgv` value it cannot read, and a read of `/proc/*/environ`.
+`envLoadCheck.flag` and `envLoadCheck.pair` in `internal/metadatautil/env_ast.go` fail on a literal `NODE_OPTIONS`, `NODE_OPTIONS=` pair or `execArgv` that hands Node code.
+The `child-env` reason in `tests/fixtures/env/gemini.txt` is the reviewed list of the held entries.
+A name read through `Reflect.get`, a descriptor, a copy, a `Map`, a nested pattern, `k[0]` or `[process.env].map` is listed.
+
 The scan folds a template, a `+`, `path.join`, `new URL`, `fileURLToPath` and `String.fromCharCode` to the path that they give.
 A path that names no file in a string stays a recorded dynamic `require(...)` or `import(...)` entry.
 `CheckGeminiBin` in `internal/metadatautil/env_inventory_check.go` fails unless each `bin` of the Gemini `package.json` is `bundle/gemini.js`, the file that the scan reads.

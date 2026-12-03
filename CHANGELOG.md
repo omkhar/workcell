@@ -315,6 +315,14 @@ The fixes are below.
   `registerHooks` of `node:module`. `internal/metadatautil/env_inventory.go`
   fails on a `node_modules` folder in `bundle/`, or a `package.json` there
   with `exports` or `imports`.
+- `internal/metadatautil/env_ast.go` holds for a review what may change a
+  Gemini child's env or how Node starts it. That covers spawn, fork and
+  `Worker` options it cannot read, `envPairs`, `process.binding` and
+  `process.env` handed to a call. It also covers a `NODE_OPTIONS` or `execArgv`
+  value it cannot read and a read of `/proc/*/environ`.
+  `internal/metadatautil/env_ast.go` fails on a literal one that hands Node
+  code. It names an env read through `Reflect.get`, a descriptor, a copy, a
+  `Map`, a nested pattern, `k[0]` or `[process.env].map`.
 
 ### Fixed
 

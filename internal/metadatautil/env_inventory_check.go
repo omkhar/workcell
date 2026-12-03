@@ -570,7 +570,7 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 // family that was pinned, or "", which waits for a review, as each load of a
 // file or package outside the bundle (envJudge) does.
 func envReconcileClass(kind, key, old string) string {
-	if strings.HasPrefix(key, "load ") {
+	if slices.ContainsFunc(envHeldKeys, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
 		return ""
 	}
 	if kind != "name" && (old == envClassRecorded || old == "") && !envObjectKey(key) {
@@ -578,6 +578,12 @@ func envReconcileClass(kind, key, old string) string {
 	}
 	return map[bool]string{true: envClassPinned}[kind == "family" && old == envClassPinned]
 }
+
+// envHeldKeys start the dynamic entries that the scan holds for a review
+// (envLoadCheck): a load outside the bundle, and what may change a child's
+// env or how Node starts it. A read of /proc/*/environ is held as an object
+// key (envObjectKey) is.
+var envHeldKeys = []string{"load ", "options ", "envPairs", "process binding", "pass process.env to ", "NODE_OPTIONS ", "NODE_OPTIONS=", "execArgv "}
 
 // envObjectEnvRE finds an env member or a variable named env or ending in Env,
 // envObjectWordRE each word of a key, and envObjectMemberRE the object of a

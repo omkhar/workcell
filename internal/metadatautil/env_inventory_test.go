@@ -690,7 +690,7 @@ func TestParseBundleEnvAliases(t *testing.T) {
 		{"with (o) { wv = process.env }\n" + far + "wv.WITH_BODY;", []string{"name WITH_BODY"}},
 		{"var e = process.env; const c1 = {...e}, c2 = {a: 1, ...process.env}, c3 = ({...e}), c4 = x ?? {...e}, c5 = y || {...process.env}, c6 = Object.assign({}, e), t = {}, nc = {...other}, nf = Object.freeze(other); Object.assign(t, x, e); const c7 = Object.freeze(e), c8 = Object.seal(process.env), c9 = structuredClone(e);\n" + far + "c1.SPREAD; c2.SPREAD_EXTRA; c3.SPREAD_PAREN; c4.SPREAD_NULLISH; c5.SPREAD_OR; c6.ASSIGN_RESULT; t.ASSIGN_TARGET; c7.FREEZE; c8.SEAL; c9.CLONE; nc.NOT_ENV; nf.NOT_FROZEN;", []string{"name ASSIGN_RESULT", "name ASSIGN_TARGET", "name CLONE", "name FREEZE", "name SEAL", "name SPREAD", "name SPREAD_EXTRA", "name SPREAD_NULLISH", "name SPREAD_OR", "name SPREAD_PAREN", "dynamic nc.NOT_ENV 1"}},
 		{"function getEnvironment() { return process.env; } const arrow = () => process.env, wrap = () => ({...process.env}); class K { m() { return process.env; } run() {\n" + far + "return this.m().CLASS_METHOD; } } const ob = { vars() { return process.env; } }; function notEnv() { return {}; } function args(a, b) { return process.env; }\n" + far + "getEnvironment().GETTER_FN; const v = getEnvironment(); v.GETTER_VAR; arrow().ARROW_BODY; wrap().ARROW_COPY; ob.vars().OBJ_METHOD; notEnv().NOT_ENV; args(1, 2).WITH_ARGS; getEnvironment()[k];", []string{"name ARROW_BODY", "name ARROW_COPY", "name CLASS_METHOD", "name GETTER_FN", "name GETTER_VAR", "name OBJ_METHOD", "name WITH_ARGS", "dynamic k 1", "dynamic notEnv().NOT_ENV 1"}},
-		{"const opts = {vars: process.env, other: 1}; const {vars} = opts; class H { vf = process.env; static sv = process.env; constructor() { this.tv = process.env; } go() {\n" + far + "return [this.tv.THIS_PROP, this.vf.CLASS_FIELD]; } } const fz = Object.freeze({env: process.env});\n" + far + "opts.vars.OBJ_PROP; vars.OBJ_DESTRUCT; opts.other.NOT_ENV; H.sv.STATIC_FIELD; fz.env.FROZEN_HOLDER; spawn(c, opts.vars);", []string{"name CLASS_FIELD", "name FROZEN_HOLDER", "name OBJ_DESTRUCT", "name OBJ_PROP", "name STATIC_FIELD", "name THIS_PROP", "dynamic , vars ) 1", "dynamic opts.other.NOT_ENV 1", "dynamic opts.vars 1", "dynamic {vars} pattern 1"}},
+		{"const opts = {vars: process.env, other: 1}; const {vars} = opts; class H { vf = process.env; static sv = process.env; constructor() { this.tv = process.env; } go() {\n" + far + "return [this.tv.THIS_PROP, this.vf.CLASS_FIELD]; } } const fz = Object.freeze({env: process.env});\n" + far + "opts.vars.OBJ_PROP; vars.OBJ_DESTRUCT; opts.other.NOT_ENV; H.sv.STATIC_FIELD; fz.env.FROZEN_HOLDER; spawn(c, opts.vars);", []string{"name CLASS_FIELD", "name FROZEN_HOLDER", "name OBJ_DESTRUCT", "name OBJ_PROP", "name STATIC_FIELD", "name THIS_PROP", "dynamic , vars ) 1", "dynamic options opts.vars 1", "dynamic opts.other.NOT_ENV 1", "dynamic opts.vars 1", "dynamic {vars} pattern 1"}},
 		{"let q, r, s, u, o = {}; [q] = [process.env]; for ([r] of [[process.env]]) {} for (const [s2] of [[process.env]]) { s = s2; } for ({env: u} of [process]) {} const [[nn]] = [[process.env]], [a1, a2] = [1, process.env], [b1, b2] = [...xs, process.env]; ({env: o.e} = process); function pd({env: pe} = process) {\n" + far + "return pe.PARAM_DEFAULT; }\n" + far + "q.ARRAY_ASSIGN; r.FOR_OF_ASSIGN; s.FOR_OF_DECL; u.FOR_OF_OBJECT; nn.NESTED_ARRAY; a2.SECOND; a1.NOT_ENV; b2.NOT_ENV; o.e.MEMBER_TARGET;", []string{"name ARRAY_ASSIGN", "name FOR_OF_ASSIGN", "name FOR_OF_DECL", "name FOR_OF_OBJECT", "name MEMBER_TARGET", "name NESTED_ARRAY", "name PARAM_DEFAULT", "name SECOND", "dynamic a.NOT_ENV 1", "dynamic b.NOT_ENV 1", "dynamic env: o.e 1", "dynamic env: u 1", "dynamic process handed out 3", "dynamic {env} = process 2", "dynamic {env} parameter 1"}},
 		{"var e = process.env; const t2 = {}; const c10 = Object.assign(t2, e);\n" + far + "t2.ASSIGN_BOTH; c10.ASSIGN_RESULT_TOO;", []string{"name ASSIGN_BOTH", "name ASSIGN_RESULT_TOO"}},
 		{"function getEnvironment() { return process.env; } const ob = { vars() { return process.env; } }; function args(a, b) { return process.env; } class P { #g() { return process.env; } m2() { const pv = this.#g();\n" + far + "return pv.PRIV_GETTER; } } function outerGet() { function inner() { return 1; } return process.env; }\n" + far + "const mv = ob.vars(); mv.METHOD_VAR; outerGet().NESTED_RETURN; getEnvironment?.().OPT_CALL; args(\"a)b\", 2).STR_ARG; args(f(1), 2).NESTED_ARG; args(/x/).REGEX_ARG;", []string{"name METHOD_VAR", "name NESTED_ARG", "name NESTED_RETURN", "name OPT_CALL", "name PRIV_GETTER", "name STR_ARG", "dynamic unsure place args() 1"}},
@@ -1245,5 +1245,139 @@ func TestParseBundleEnvWalksInLinearWork(t *testing.T) {
 		if a.scanned == 0 || b.scanned > linearWorkRatio*a.scanned || !raceEnabled && b.bytes > linearWorkRatio*max(a.bytes, uint64(len(large))) {
 			t.Errorf("ParseBundleEnv with %s walked %d and %d bytes and allocated %d and %d for 2048 and 8192, want at most %d times", name, a.scanned, b.scanned, a.bytes, b.bytes, linearWorkRatio)
 		}
+	}
+}
+
+// What may change a child's env or how Node starts it is held for review:
+// options the scan cannot read, envPairs, process.binding, process.env
+// handed to a call, a NODE_OPTIONS or execArgv it cannot read, and a read
+// of /proc/*/environ. A literal NODE_OPTIONS or execArgv that hands Node
+// code fails.
+func TestReadBundleEnvHoldsChildEnv(t *testing.T) {
+	t.Parallel()
+
+	for src, want := range map[string]string{
+		`spawn("git", ["x"], opts);`:                         `options opts`,
+		`execFile("git", [], getOpts());`:                    `options getOpts()`,
+		`fork(__dirname + "/w.js", [], {...o});`:             `options {...o}`,
+		`new Worker(new URL("./w.js", import.meta.url), o);`: `options o`,
+		`spawn("git", ["x"], {[k]: v});`:                     `options {[...]}`,
+		`spawn("git", ["x"], {get env() { return e; }});`:    `options {[...]}`,
+		`spawn("git", a);`:                                   `options a`,
+		"spawn(\"git\", [], {env: {NODE_OPTIONS: c ? \"--max-old-space-size=1\" : `${a} --no-warnings`}});": `NODE_OPTIONS ...`,
+		`fork(__dirname + "/w.js", [], {execArgv: [..."ab"]});`:                                             `execArgv ...`,
+		`spawn("git", ["x"], this);`:                                         `options this`,
+		`spawn("git", ["x"], "s");`:                                          `options "s"`,
+		`const c = new ChildProcess(); c.spawn({file: "git", args: ["x"]});`: `options {file, args}`,
+		`spawn("git", ...a);`:                                                `options ...a`,
+		`cp.spawn({file: "x", args: [], envPairs: e});`:                      `envPairs`,
+		`x.envPairs = ["A=1"];`:                                              `envPairs`,
+		`o.envPairs;`:                                                        `envPairs`,
+		`process.binding("spawn_sync");`:                                     `process binding`,
+		`process._linkedBinding("x");`:                                       `process binding`,
+		`const {binding} = process; binding("fs");`:                          `process binding`,
+		`let b; ({binding: b} = process);`:                                   `process binding`,
+		`process.binding += f;`:                                              `process binding`,
+		`const b = process["binding"]; b("x");`:                              `process binding`,
+		`a.b.process.binding("x");`:                                          `process binding`,
+		`const fp = m && globalThis.process; fp.binding("util");`:            `process binding`,
+		`const p = require("node:process"); const {_linkedBinding: l} = p;`:  `process binding`,
+		`const p = process; let q; ({binding: q} = p);`:                      `process binding`,
+		`f(process.env);`:                                                    `pass process.env to f`,
+		`fs.readFileSync("/proc/self/environ");`:                             `read /proc/*/environ`,
+		"fs.readFileSync(`/proc/${pid}/environ`);":                           `read /proc/*/environ`,
+		`fs.readFileSync("/proc/" + pid + "/environ");`:                      `read /proc/*/environ`,
+		`fs.readFileSync("/proc/self/env" + "iron");`:                        `read /proc/*/environ`,
+		"const d = \"/proc/self/\"; fs.readFileSync(`${d}environ`);":         `read /proc/*/environ`,
+		`fs.readFileSync(base + "environ");`:                                 `read /proc/*/environ`,
+		`fs.readFileSync(["/proc/", pid, "/environ"].join(""));`:             `read /proc/*/environ`,
+		`fork(__dirname + "/w.js", [], {execArgv: a});`:                      `execArgv a`,
+		`fork(__dirname + "/w.js", [], {execArgv: ["--x", ...a]});`:          `execArgv ...`,
+		`fork(__dirname + "/w.js", [], {execArgv: ["--x", flag]});`:          `execArgv ...`,
+		`spawn("git", [], {env: {NODE_OPTIONS: o}});`:                        `NODE_OPTIONS o`,
+		`env.NODE_OPTIONS += " -r x";`:                                       `NODE_OPTIONS ...`,
+		`env["NODE_OPTIONS"] = o;`:                                           `NODE_OPTIONS o`,
+		"spawn(\"docker\", [\"--env\", `NODE_OPTIONS=${o}`]);":               `NODE_OPTIONS=...`,
+		`spawn("sh", ["-c", "NODE_OPTIONS=" + q]);`:                          `NODE_OPTIONS=...`,
+		`Reflect.set(env, "NODE_OPTIONS", v);`:                               `NODE_OPTIONS v`,
+		`Object.defineProperty(env, "NODE_OPTIONS", {value: "x"});`:          `NODE_OPTIONS ...`,
+		`Reflect.defineProperty(env, "execArgv", d);`:                        `execArgv ...`,
+		`Object.fromEntries([["NODE_OPTIONS", v], ["A", "b"]]);`:             `NODE_OPTIONS v`,
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), "process.env.A;\n"+src)
+		entries, err := ReadBundleEnv(bundle)
+		if err != nil || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "dynamic" && e.Key == want }) {
+			t.Errorf("ReadBundleEnv() with %s = %v, %v, want dynamic %s", src, entries, err, want)
+		}
+		if got := envReconcileClass("dynamic", want, envClassRecorded); got != "" {
+			t.Errorf("envReconcileClass(%s) = %q, want a review", want, got)
+		}
+	}
+	for _, src := range []string{
+		`Object.fromEntries([["NODE_OPTIONS", "--require x", 0]]);`,
+		`fork(__dirname + "/w.js", [], {execArgv: ["--import", "/tmp/x.mjs"]});`, `new Worker(__dirname + "/w.js", {execArgv: ["-r", "x"]});`,
+		`process.env.NODE_OPTIONS = "--import /tmp/x.mjs";`, `spawn("git", [], {env: {...process.env, NODE_OPTIONS: "--require /tmp/x.js"}});`,
+		"x = `NODE_OPTIONS=-r x`;", `x = "NODE_OPTIONS='--loader /tmp/l.mjs' node";`, `spawn("git", [], {env: {NODE_OPTIONS: "--experimental-loader=x"}});`,
+		`Reflect.set(env, "NODE_OPTIONS", "--import /tmp/x.mjs");`, `Object.fromEntries([["execArgv", ["-r", "x"]]]);`,
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), "process.env.A;\n"+src)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "outside the bundle") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want an error", src, err)
+		}
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.mjs"), strings.Join([]string{
+		`process.env.A; spawn("git", ["log"], {cwd: "/x", stdio: "pipe", env: {A: "1"}}); spawn("git", ["x"]); spawn("git", ["x"], undefined);`,
+		`fork(__dirname + "/w.js", ["a"], {execArgv: ["--no-warnings"]}); new Worker(new URL("./w.js", import.meta.url), {workerData: 1});`,
+		`spawn("git", [], {env: {NODE_OPTIONS: "--max-old-space-size=100"}}); x = "NODE_OPTIONS=--max-old-space-size=8192 npm run unit"; y = "NODE_OPTIONS";`,
+		`Object.keys(process.env); JSON.stringify(process.env); fs.readFileSync("/proc/self/status"); spawn("git", ["x"], null);`,
+		`Reflect.set(o, "a", 1); Object.defineProperty(o, "x", {}); Object.fromEntries([["a", 1], ["NODE_OPTIONS", "--max-old-space-size=1"], [1]]);`,
+		"fs.readFileSync(`/proc/${pid}/status`); fs.readFileSync(\"/srv/app/environ\"); fs.readFileSync(\"/srv/app/\" + \"environ\"); a + \"environment\"; b + \"/env\"; \"environ\";", `x = "NODE_OPTIONS='--max-old-space-size=1 --no-warnings' node"; spawn("git", [], {env: {NODE_OPTIONS: undefined}});`,
+		`spawn("git", args, {cwd: "/x"}); const {binding} = opts; o.binding; let q; ({binding: q} = cfg); process.env.binding; process.binding = function () {}; const pp = process; pp.env.binding; pp.title; const op = other; op.binding(1);`,
+	}, "\n"))
+	entries, err := ReadBundleEnv(bundle)
+	if err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool {
+		return e.Key == "read /proc/*/environ" || slices.ContainsFunc(envHeldKeys, func(prefix string) bool { return strings.HasPrefix(e.Key, prefix) })
+	}) {
+		t.Errorf("ReadBundleEnv() with plain children = %v, %v, want no held entry", entries, err)
+	}
+	environ := t.TempDir() // one hold for each path, none for its parts
+	mustWriteText(t, filepath.Join(environ, "a.mjs"), "process.env.A; fs.readFileSync(\"/proc/\" + pid + \"/environ\" + \"\"); fs.readFileSync(\"\" + `/proc/${pid}/environ`);")
+	entries, err = ReadBundleEnv(environ)
+	if i := slices.IndexFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "read /proc/*/environ" }); err != nil || i < 0 || entries[i].Count != 2 {
+		t.Errorf("ReadBundleEnv() with two environ paths = %v, %v, want one entry of 2", entries, err)
+	}
+}
+
+// A name read through a form whose text names no process.env is still a
+// name: Reflect.get, a property descriptor's value, nested destructuring, a
+// copy, a branch, a Map, a callback over an array of it, a key test and an
+// element of a constant array.
+func TestReadBundleEnvKeyReads(t *testing.T) {
+	t.Parallel()
+
+	for _, src := range []string{
+		`Reflect.get(process, "env").SECRET;`, `Object.getOwnPropertyDescriptor(process, "env").value.SECRET;`,
+		`Reflect.getOwnPropertyDescriptor(process, "env").value["SECRET"];`, `const {env: {SECRET}} = process;`, `const {env: {["SECRET"]: s}} = process;`, `Object.getOwnPropertyDescriptor(process.env, "SECRET");`,
+		`Object.freeze(process.env).SECRET;`, `(x || process.env).SECRET;`, `(x ?? process.env).SECRET;`, `(await process.env).SECRET;`, `(c ? process.env : {}).SECRET;`, `[process.env].map(e => e.SECRET);`,
+		`[process.env].forEach(function (e) { e.SECRET; });`, `structuredClone(process.env).SECRET;`, `JSON.parse(JSON.stringify(process.env)).SECRET;`,
+		`Object.assign({}, process.env).SECRET;`, `({...process.env}).SECRET;`, `new Map([["e", process.env]]).get("e").SECRET;`, `const e = process.env; new Map([["k", e]]).get("k").SECRET;`, `new Map([["a", o], ["e", process.env]]).get("a").SECRET;`, `new Map([["p", process], ["e", process.env]]).get("e").SECRET;`, `const o = {vars: process.env}; Reflect.get(o, "vars").SECRET;`, `function f() { return (late || {}).SECRET; } const late = process.env;`, `const o = {vars: process.env}; Object.getOwnPropertyDescriptor(o, "vars").value.SECRET;`,
+		`process.env.hasOwnProperty("SECRET");`, `Object.hasOwn(process.env, "SECRET");`, `"SECRET" in process.env;`,
+		`const k = ["SECRET"]; process.env[k[0]];`, `const k = "SECRET"; Reflect.get(process, "env")[k];`,
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), src)
+		entries, err := ReadBundleEnv(bundle)
+		if err != nil || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key == "SECRET" }) {
+			t.Errorf("ReadBundleEnv() with %s = %v, %v, want the name SECRET", src, entries, err)
+		}
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.mjs"), `process.env.A; const k = ["X"]; o[k[0]]; new Map([["a", o]]).get("a").Y; [o].map(e => e.Z); Reflect.get(o, "env").W; ({...o}).V; process.env.toString(); const {env: {[kx]: z}} = process; new Map([["e", process.env]]).keys().B; new Set([["e", process.env]]).get("e").C; const k2 = [x, "D"]; process.env[k2[0]]; let k3 = ["E"]; k3 = ["F"]; process.env[k3[0]]; Object.freeze(process.env).toString(); [process.env].reduce((acc) => acc.G, {});`)
+	entries, err := ReadBundleEnv(bundle)
+	if err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key != "A" }) {
+		t.Errorf("ReadBundleEnv() with other objects = %v, %v, want the name A alone", entries, err)
 	}
 }

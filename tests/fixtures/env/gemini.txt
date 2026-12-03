@@ -11,6 +11,7 @@ reason	accessor	A shared accessor that reads the name its caller passes. The cal
 reason	agent-reach	Names a program, home or file that Gemini starts or reads, such as an editor, git helper or config folder. The agent can start or write the same itself.
 reason	auth	Picks the account, project, region or model. The wrapper sets the Gemini auth names from the mounted auth env file, and the env guard keeps a .env file from setting the others.
 reason	auth-override	Gemini deletes it from its environment when it reads it, so the wrapper unsets it instead of pinning it. It only picks the authentication type.
+reason	child-env	Builds the env or options of a child process, hands process.env to a helper or reads a process binding: the shell, pty, git, hook and MCP children, dotenv, variable expansion, shell parsing and the lodash type check, which asks process.binding for "util". The NODE_OPTIONS that Gemini builds are for its relaunch and its sandbox container, which do not run under Workcell (GEMINI_CLI_NO_RELAUNCH=1, GEMINI_SANDBOX=false), and take only the options Gemini started with and its own memory flags.
 reason	debug	Diagnostic output or monitors. It writes to the terminal or stderr, not to a file.
 reason	detect	IDE, cloud or CI detection for display names, telemetry labels and install hints. An IDE connection needs the pinned GEMINI_CLI_IDE_* variables.
 reason	egress	An endpoint or proxy. The egress controls decide where a request can go.
@@ -490,6 +491,8 @@ dynamic	DotenvModule.configDotenv	object-env	1	4619dec6a6aa
 dynamic	Function(...)	recorded	200	353636c61207
 dynamic	GCPEnv: {enumerable, get}	object-env	1	661055352041
 dynamic	GCPEnv: {}	object-env	3	60fcc3b8143b
+dynamic	NODE_OPTIONS ....trim()	child-env	1	9b74c1bd3d70
+dynamic	NODE_OPTIONS=...	child-env	3	e86b1397b225
 dynamic	Object.entries(baseEnv)	env-copy	1	644f6b420e93
 dynamic	Object.entries(env)	env-copy	1	592a01ff6208
 dynamic	Object.entries(mcpServer.env)	env-copy	1	da414278fa83
@@ -685,6 +688,20 @@ dynamic	node_.getStringFromEnv	object-env	1	4619dec6a6aa
 dynamic	node_.getStringListFromEnv	object-env	1	4619dec6a6aa
 dynamic	nonSignalSpecificEnvVar	accessor	1	d90aefcd93f3
 dynamic	npmRunPath.env	object-env	1	6568f86298a3
+dynamic	options ...	child-env	1	b4ba5714571f
+dynamic	options ...concatenateShell()	child-env	2	f419c39addf0
+dynamic	options args	child-env	2	bc2245e0eb27
+dynamic	options childProcessOptions	child-env	1	bff012dca7c1
+dynamic	options options	child-env	2	7da008497cda
+dynamic	options parsed.options	child-env	4	4befafb0cf23
+dynamic	options util.execOptsWin	child-env	2	87d2ed8fffa6
+dynamic	options {...options, env, windowsHide}	child-env	1	b2587427643b
+dynamic	options {...options, env}	child-env	1	476d95bec757
+dynamic	options {...util.execOptsLinux, stdio}	child-env	1	895ab2718f70
+dynamic	options {cwd, name, cols, rows, env, handleFlowControl, ...{useConpty} ?: {}}	child-env	1	ebfe5dadf80d
+dynamic	options {encoding, ...execFileOptions}	child-env	1	9c218309613c
+dynamic	options {env, stdio, windowsHide, ...{signal} ?: {}}	child-env	1	c682fdfcf0de
+dynamic	options {stdio, env, ...{cwd} ?: {}}	child-env	1	e55a6f4666ea
 dynamic	options.env	object-env	4	4483edf3f7c7
 dynamic	options.processEnv	object-env	1	4619dec6a6aa
 dynamic	options?.env	object-env	2	975e2dd17727
@@ -697,6 +714,11 @@ dynamic	params.allowedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	params.blockedEnvironmentVariables	object-env	1	4619dec6a6aa
 dynamic	params.env	object-env	1	67099b3e63d9
 dynamic	parsed.options.env	object-env	1	6ad488cdffb7
+dynamic	pass process.env to DotenvModule.populate	child-env	2	200ca78059c3
+dynamic	pass process.env to envReplace	child-env	2	bdde273a605f
+dynamic	pass process.env to expandValue	child-env	1	1caf3066b8b9
+dynamic	pass process.env to import_shell_quote.parse	child-env	4	94e11abbe771
+dynamic	pass process.env to sanitizeEnvironment	child-env	4	155a33274fd6
 dynamic	path	path-key	2	76a3b2cb2eb3
 dynamic	pathEnv: pathEnv	object-env	2	db0cbd9a244f
 dynamic	pathKey()	path-key	2	fa9038d5def7
@@ -709,6 +731,7 @@ dynamic	pos.to.env	not-env	1	40de1b04a399
 dynamic	prepared.env	object-env	5	55f0cc0c0caf
 dynamic	proc handed out	recorded	19	d4d50ae11619
 dynamic	proc[...]	not-env	7	a971fd6ababe
+dynamic	process binding	child-env	1	8221bee076c1
 dynamic	process handed out	recorded	208	b7b904edee75
 dynamic	process.config?.variables	not-env	1	4619dec6a6aa
 dynamic	processEnv: processEnv	object-env	1	1ffc9cac1065

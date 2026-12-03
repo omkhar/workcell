@@ -889,5 +889,11 @@ internal/metadatautil	envLoadPlace	3872f1f9,48fad168,545ddbea,910feaec,ce9484e0,
 internal/metadatautil	envLockPackages	13560f42	reads a package name from a key of the parsed provider lockfile, not file text; a key it does not read leaves that package's loads held
 internal/metadatautil	envPackage	1f98510c	splits a folded module name into its package, a name that has no decoder; a wrong split only holds a load
 internal/metadatautil	envProgramAllowed	1993d245,7c190290,873008f4,d358da4f,e61df8cb,fc042868	tests a folded program or argument for a path and for Node's loader options, which have no decoder; an unlisted form keeps the plain argument rules
-internal/metadatautil	envReconcileClass	d7312505	tests a decoded fixture key for a load entry, which the reconcile never classes; a match holds the entry for a review
+internal/metadatautil	envReconcileClass	61cf1640	tests a decoded fixture key for a held entry prefix (envHeldKeys), which the reconcile never classes; a match holds the entry for a review
 internal/metadatautil	renderEnvInventory	b1b1add3	tests a decoded entry key for a load entry before it drops a package that the lockfile installs; a key it does not read stays held
+internal/metadatautil	TestReadBundleEnvHoldsChildEnv	050aaf85	a test assertion on the held entry keys that the test itself produces
+internal/metadatautil	envEnvironPath	7f4192f2,e83e6076	tests a folded string the syntax tree gives for a process environ path, a path that has no decoder; a path it does not read is no environ read and stays a plain string
+internal/metadatautil	envLoadCheck.environ	e01620dc	tests how a string, + or template that loadTexts folds from the syntax tree ends, for a process environ path, which has no decoder; a path it does not fold is no environ read and stays a plain string
+internal/metadatautil	envLoadCheck.child	4bbae0d6,8029c1cc	reads a member key, call path or literal that the syntax tree gives for a child env, binding or environ read, which has no decoder; a form it does not read is held by the options check or stays a recorded dynamic entry
+internal/metadatautil	envLoadCheck.pair	36746855,3a153605,e977ee62,f321bf57	splits a literal NODE_OPTIONS=value pair that the syntax tree gives into options for envProgramAllowed, a pair that has no decoder; a value it cannot read is held for a review
+internal/metadatautil	envProcessEnvLike	535e755d,ceebc553	tests a member path the syntax tree gives for the env of a process name, a path that has no decoder; a path it does not read leaves the Map get unresolved
