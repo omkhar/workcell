@@ -204,6 +204,14 @@ The GitHub Releases page contains old details that are not in this file.
   modules that Workcell does not install, such as `bufferutil`. Node no longer
   looks for them in `$HOME/.node_modules` or `$HOME/.node_libraries`, where
   the agent can put its own.
+- Each Node child and worker thread that Gemini starts loads the env guard.
+  The provider wrapper puts `--no-global-search-paths` and an `--import` of
+  the guard in Gemini's `NODE_OPTIONS` (`runtime/container/provider-wrapper.sh`).
+  `runtime/container/gemini-env-guard.mjs` keeps `NODE_OPTIONS`, `PATH` and
+  `HOME`, adds itself to each worker's `execArgv` and throws on a worker that
+  runs a string. The public `node` wrapper also passes
+  `--no-global-search-paths`. Both wrappers run `bundle/gemini.js`, and
+  neither reads the package `bin` (`runtime/container/bin/node`).
 
 ### Security hardening
 

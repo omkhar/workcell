@@ -1,4 +1,5 @@
-// provider-wrapper.sh loads this module with --import before Gemini runs.
+// provider-wrapper.sh loads this module with --import before Gemini runs, and
+// through NODE_OPTIONS in each worker thread or Node child that Gemini starts.
 // Gemini copies each key of a .env file that it finds into process.env when
 // the key is not already set, and the agent can write those files. So this
 // module puts process.env behind a proxy that keeps the set of names fixed:
@@ -24,10 +25,15 @@ const AUTH_NAMES = [
 // Gemini writes these itself, so the wrapper sets them empty and they stay
 // writable.
 const SELF_WRITTEN = new Set(['GEMINI_CLI_WORKTREE_HANDLED', 'NODE_DEBUG']);
+// The wrapper sets NODE_OPTIONS to load this guard in each Node that Gemini
+// starts, and Gemini's children find their programs and home by PATH and
+// HOME: each keeps its start value. Gemini sets HOME to the value that Node
+// already reports, which the dropped write keeps.
+const PINNED = ['NODE_OPTIONS', 'PATH', 'HOME'];
 
 const env = process.env;
 const known = new Set(Object.keys(env));
-const fixed = new Set(AUTH_NAMES);
+const fixed = new Set([...AUTH_NAMES, ...PINNED]);
 for (const name of known) {
   if (env[name] === '' && !SELF_WRITTEN.has(name)) {
     fixed.add(name);
@@ -82,6 +88,9 @@ process.loadEnvFile = function loadEnvFile(file = '.env') {
 };
 
 // A worker started with env: SHARE_ENV writes the real environment directly.
+// A worker loads this guard only from its execArgv or from the NODE_OPTIONS
+// of its own env, and one that runs a string loads neither, so each worker
+// gets the guard in its execArgv and none may run a string.
 const workerThreads = createRequire(import.meta.url)('node:worker_threads');
 const { SHARE_ENV, Worker } = workerThreads;
 workerThreads.Worker = class extends Worker {
@@ -89,7 +98,11 @@ workerThreads.Worker = class extends Worker {
     if (options?.env === SHARE_ENV) {
       throw new Error('Workcell does not let a Gemini worker share the environment.');
     }
-    super(file, options);
+    if (options?.eval) {
+      throw new Error('Workcell does not let a Gemini worker run a string.');
+    }
+    const execArgv = [`--import=${import.meta.url}`, ...(options?.execArgv ?? process.execArgv)];
+    super(file, { ...options, execArgv });
   }
 };
 
