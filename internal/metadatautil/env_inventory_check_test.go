@@ -705,3 +705,38 @@ func TestEnvInventoryRealRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestCheckGeminiBin fails unless every bin of the package is the bundle the
+// scan reads.
+func TestCheckGeminiBin(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		json string
+		ok   bool
+	}{
+		{`{"bin": "bundle/gemini.js"}`, true},
+		{`{"bin": {"gemini": "bundle/gemini.js"}}`, true},
+		{`{"bin": {"gemini": "bundle/gemini.js", "g": "bundle/gemini.js"}}`, true},
+		{`{"bin": "LICENSE"}`, false},
+		{`{"bin": "./bundle/gemini.js"}`, false},
+		{`{"bin": {"gemini": "bundle/gemini.js", "x": "LICENSE"}}`, false},
+		{`{"bin": {"gemini": 1}}`, false},
+		{`{"bin": {}}`, false},
+		{`{"name": "x"}`, false},
+	} {
+		root := t.TempDir()
+		mustWriteText(t, filepath.Join(root, "package.json"), tc.json)
+		if err := CheckGeminiBin(filepath.Join(root, "bundle")); (err == nil) != tc.ok {
+			t.Errorf("CheckGeminiBin() with %s = %v, want ok %v", tc.json, err, tc.ok)
+		}
+	}
+	root := t.TempDir()
+	mustWriteText(t, filepath.Join(root, "package.json"), `{"bin": "bundle/gemini.js"`)
+	if err := CheckGeminiBin(filepath.Join(root, "bundle")); err == nil || !strings.Contains(err.Error(), "JSON") {
+		t.Errorf("CheckGeminiBin() with bad JSON = %v, want a JSON error", err)
+	}
+	if err := CheckGeminiBin(filepath.Join(t.TempDir(), "bundle")); err == nil {
+		t.Error("CheckGeminiBin() with no package.json = nil, want an error")
+	}
+}

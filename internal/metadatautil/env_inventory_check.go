@@ -5,6 +5,7 @@ package metadatautil
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -255,6 +256,35 @@ func renderEnvInventory(root, dir string) (inv EnvInventory, stale, err error) {
 		}
 	}
 	return inv, stale, nil
+}
+
+// CheckGeminiBin fails unless the package.json beside the bundle in dir gives
+// Gemini's bin as bundle/gemini.js: the bin, a string, or every bin of an
+// object, which the provider wrapper takes .gemini or the first of. The scan
+// reads bundle/ alone, so a bin elsewhere, such as LICENSE, would run unread.
+func CheckGeminiBin(dir string) error {
+	path := filepath.Join(filepath.Dir(filepath.Clean(dir)), "package.json")
+	data, err := rootio.ReadFileNoFollow(path, "gemini package", envInventoryLimit)
+	if err != nil {
+		return err
+	}
+	var pkg struct{ Bin any }
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	bins, ok := pkg.Bin.(map[string]any)
+	if !ok {
+		bins = map[string]any{"gemini": pkg.Bin}
+	}
+	for name, bin := range bins {
+		if bin != "bundle/gemini.js" {
+			return fmt.Errorf("%s: bin %s is %v, not bundle/gemini.js, which the scan of bundle/ reads", path, name, bin)
+		}
+	}
+	if len(bins) == 0 {
+		return fmt.Errorf("%s: no bin", path)
+	}
+	return nil
 }
 
 // envEntryID is what an entry must keep to keep its class.

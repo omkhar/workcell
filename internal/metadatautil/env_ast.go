@@ -7,7 +7,9 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -63,6 +65,7 @@ type envAST struct {
 	keys        [][2]int // a ref and the index of its value in strs
 	strs        []string
 	calls       []envASTCall
+	load        string // a load that envLoadCheck refuses
 }
 
 // envFn is a function: the variable bound to it, or its property name.
@@ -1308,6 +1311,9 @@ func envASTFile(text string, at int) (a *envAST, ok bool) {
 	}
 	a.analyze(ast)
 	a.settle(at)
+	check := &envLoadCheck{a: a}
+	js.Walk(check, ast)
+	a.load = check.refused
 	return a, true
 }
 
@@ -1325,8 +1331,10 @@ func (a *envAST) settle(at int) {
 
 // envASTScan reads each file of src, before its line ends change, with envAST:
 // a receiver for each use of a variable that holds process.env, each constant
-// key by its offset, and the lookups of the arguments of each helper call.
-func envASTScan(src string, files []string, add func(string, bool) bool, families, dynamic envUses) (reads []envReceiver, keys map[int]string, lookups []envLookup) {
+// key by its offset, the lookups of the arguments of each helper call, and
+// the first load that envLoadCheck, or envDataLoad for a file that does not
+// parse, refuses.
+func envASTScan(src string, files []string, add func(string, bool) bool, families, dynamic envUses) (reads []envReceiver, keys map[int]string, lookups []envLookup, load string) {
 	keys = map[int]string{}
 	at := 0
 	for n, text := range strings.Split(src, envFileSeparator) {
@@ -1341,7 +1349,13 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 			// unsure by its text: any change to it is a new entry.
 			sum := sha256.Sum256([]byte(text))
 			dynamic.add("unsure parse-error "+name+" "+hex.EncodeToString(sum[:6]), start)
+			if call := envDataLoad(text, true); call != "" && load == "" {
+				load = name + ": " + call
+			}
 			continue
+		}
+		if a.load != "" && load == "" {
+			load = name + ": " + a.load
 		}
 		for _, r := range a.reads {
 			ref := a.refs[r]
@@ -1372,7 +1386,7 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 			lookups = append(lookups, a.helperCall(src, start, call, add, families, dynamic)...)
 		}
 	}
-	return reads, keys, lookups
+	return reads, keys, lookups, load
 }
 
 // helperCall adds the entry of each key argument of a helper call: a string or
@@ -1430,4 +1444,190 @@ func (a *envAST) helperCall(src string, start int, call envASTCall, add func(str
 		}
 	}
 	return lookups
+}
+
+// envLoadExts are the extensions of a file that a load may name. Node runs
+// any other file, an extensionless one too, as JavaScript, and the scan reads
+// only .js, .mjs and .cjs files.
+var envLoadExts = []string{".js", ".cjs", ".mjs", ".json", ".node"}
+
+// envLoader returns how the callee name takes the file it loads or runs: m a
+// module (require in any form, import()), f a path (fork, Worker), p a
+// program (spawn, execFile) and d dlopen, or 0.
+func envLoader(name string) byte {
+	name = strings.Trim(name, "_$0123456789")
+	switch {
+	case strings.HasSuffix(strings.ToLower(name), "require"):
+		return 'm'
+	case name == "fork" || name == "Worker":
+		return 'f'
+	case name == "spawn" || name == "spawnSync" || name == "execFile" || name == "execFileSync":
+		return 'p'
+	case name == "dlopen":
+		return 'd'
+	}
+	return 0
+}
+
+// envLoadCheck walks a parsed file for its first load (envLoader, and import
+// or export ... from) whose target, or a path in the arguments of a program,
+// is a string that a literal or a constant gives (loadTexts) and that
+// envLoadAllowed refuses.
+type envLoadCheck struct {
+	a       *envAST
+	refused string
+}
+
+func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
+	if c.refused != "" {
+		return nil
+	}
+	kind, args, name := byte(0), []js.IExpr(nil), ""
+	switch n := n.(type) {
+	case *js.ImportStmt:
+		kind, args = 'm', []js.IExpr{&js.LiteralExpr{TokenType: js.StringToken, Data: n.Module}}
+	case *js.ExportStmt:
+		if n.Module != nil {
+			kind, args = 'm', []js.IExpr{&js.LiteralExpr{TokenType: js.StringToken, Data: n.Module}}
+		}
+	case *js.CallExpr:
+		name = envPath(envUnwrap(n.X))
+		if x, ok := n.X.(*js.LiteralExpr); ok && x.TokenType == js.ImportToken {
+			name = "import"
+		} else if inner, ok := envUnwrap(n.X).(*js.CallExpr); ok && envLoader(envPath(envUnwrap(inner.X))[strings.LastIndexByte(envPath(envUnwrap(inner.X)), '.')+1:]) == 'm' {
+			name = "require" // createRequire(url)(path)
+		}
+		for _, arg := range n.Args.List {
+			args = append(args, arg.Value)
+		}
+	case *js.NewExpr:
+		name = envPath(envUnwrap(n.X))
+		for i := 0; n.Args != nil && i < len(n.Args.List); i++ {
+			args = append(args, n.Args.List[i].Value)
+		}
+	}
+	if name = name[strings.LastIndexByte(name, '.')+1:]; name == "import" {
+		kind = 'm'
+	} else if name != "" && !strings.EqualFold(strings.Trim(name, "_$0123456789"), "createRequire") {
+		kind = envLoader(name)
+	}
+	if kind == 0 {
+		return c
+	}
+	target := map[byte]int{'d': 1}[kind]
+	for i, arg := range args {
+		texts, list := map[string]bool{}, []js.IExpr{arg}
+		if array, ok := arg.(*js.ArrayExpr); ok && kind == 'p' && i == 1 {
+			list = nil
+			for _, element := range array.List {
+				list = append(list, element.Value)
+			}
+		} else if i != target {
+			continue
+		}
+		for _, e := range list {
+			c.a.loadTexts(e, 0, func(text string, whole bool) { texts[text] = whole })
+		}
+		for _, text := range slices.Sorted(maps.Keys(texts)) {
+			if !envLoadAllowed(text, texts[text], kind, i == target) {
+				c.refused = fmt.Sprintf("%s(%q)", cmp.Or(name, "import"), text)
+				return nil
+			}
+		}
+	}
+	return c
+}
+
+func (c *envLoadCheck) Exit(js.INode) {}
+
+// loadTexts passes yield each string that e may be: whole for a literal, a
+// constant, or a + or template of them, else only how it ends, as the last
+// piece of a + or a template, or the last argument of a join or resolve. It
+// passes either branch of ?:, || and ??, and the path of a new URL, its href
+// or pathname, or fileURLToPath of one.
+func (a *envAST) loadTexts(e js.IExpr, depth int, yield func(string, bool)) {
+	if depth > 16 {
+		return
+	}
+	switch n := envUnwrap(e).(type) {
+	case *js.LiteralExpr:
+		if n.TokenType == js.StringToken {
+			yield(string(n.Data[1:len(n.Data)-1]), true)
+		}
+	case *js.Var:
+		if value, ok := a.constant(n); ok {
+			yield(value, true)
+		}
+	case *js.TemplateExpr:
+		tail := strings.TrimSuffix(strings.TrimPrefix(string(n.Tail), "}"), "`")
+		if n.Tag != nil {
+		} else if len(n.List) == 0 {
+			yield(strings.TrimPrefix(tail, "`"), true)
+		} else if tail != "" {
+			yield(tail, false)
+		} else {
+			a.loadTexts(n.List[len(n.List)-1].Expr, depth+1, func(text string, _ bool) { yield(text, false) })
+		}
+	case *js.CondExpr:
+		a.loadTexts(n.X, depth+1, yield)
+		a.loadTexts(n.Y, depth+1, yield)
+	case *js.BinaryExpr:
+		if n.Op == js.OrToken || n.Op == js.NullishToken {
+			a.loadTexts(n.X, depth+1, yield)
+			a.loadTexts(n.Y, depth+1, yield)
+		} else if n.Op == js.AddToken {
+			a.loadTexts(n.Y, depth+1, func(right string, whole bool) {
+				left := false
+				if whole {
+					a.loadTexts(n.X, depth+1, func(text string, all bool) { left = true; yield(text+right, all) })
+				}
+				if !left && right != "" {
+					yield(right, false)
+				}
+			})
+		}
+	case *js.CallExpr:
+		if path := envPath(envUnwrap(n.X)); path == "String.fromCharCode" {
+			var text []rune
+			for _, arg := range n.Args.List {
+				literal, _ := arg.Value.(*js.LiteralExpr)
+				if literal == nil || arg.Rest {
+					return
+				}
+				code, err := strconv.ParseUint(string(literal.Data), 0, 16)
+				if err != nil {
+					return
+				}
+				text = append(text, rune(code))
+			}
+			yield(string(text), true)
+		} else if (strings.HasSuffix(path, "join") || strings.HasSuffix(path, "resolve")) && len(n.Args.List) > 0 {
+			a.loadTexts(n.Args.List[len(n.Args.List)-1].Value, depth+1, func(text string, _ bool) { yield(text, false) })
+		} else if strings.HasSuffix(path, "fileURLToPath") && len(n.Args.List) > 0 {
+			a.loadTexts(n.Args.List[0].Value, depth+1, yield)
+		}
+	case *js.NewExpr:
+		if strings.HasSuffix(envPath(envUnwrap(n.X)), "URL") && n.Args != nil && len(n.Args.List) > 0 {
+			a.loadTexts(n.Args.List[0].Value, depth+1, yield)
+		}
+	case *js.DotExpr:
+		if y, _ := envName(n.Y); string(y) == "href" || string(y) == "pathname" {
+			a.loadTexts(n.X, depth+1, yield)
+		}
+	}
+}
+
+// envLoadAllowed reports whether a load of kind may take text: a node: or
+// bare module name (no ., / or \ at its start, no \ or : in it), a program
+// with no /, \ or : in it that does not start with ., an argument of one, or
+// how one ends, with none of them, or a file whose extension is one of
+// envLoadExts.
+func envLoadAllowed(text string, whole bool, kind byte, target bool) bool {
+	switch {
+	case kind == 'm' && whole && (strings.HasPrefix(text, "node:") || !strings.HasPrefix(text, ".") && !strings.HasPrefix(text, "/") && !strings.ContainsAny(text, `\:`)):
+		return true
+	case kind == 'p' && !strings.ContainsAny(text, `/\:`) && (!target || whole && !strings.HasPrefix(text, ".")):
+		return true
+	}
+	return slices.Contains(envLoadExts, strings.ToLower(filepath.Ext(text))) && !strings.ContainsAny(text, "?#")
 }

@@ -191,7 +191,13 @@ The lockfile pins them, and the scope guard holds a refresh that changes any loc
 
 `envDataLoad` in `internal/metadatautil/env_inventory.go` also fails on a load of a data file other than JSON, as Node would run that file unscanned.
 A load is a `require`, `import()`, `fork`, `spawn`, `execFile`, `Worker` or `dlopen` call whose path is a string or a variable assigned one.
+An `import` or `export` statement with a path is a load too.
+
+The scan in `internal/metadatautil/env_ast.go` also fails on a load whose path ends in anything but `.js`, `.cjs`, `.mjs`, `.json` or `.node`, such as `../LICENSE`.
+A `node:` or bare package name and a program name with no path in it pass.
+It folds a template, a `+`, `path.join`, `new URL`, `fileURLToPath` and `String.fromCharCode` to the path that they give.
 A path that names no file in a string stays a recorded dynamic `require(...)` or `import(...)` entry.
+`CheckGeminiBin` in `internal/metadatautil/env_inventory_check.go` fails unless each `bin` of the Gemini `package.json` is `bundle/gemini.js`, the file that the scan reads.
 
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and

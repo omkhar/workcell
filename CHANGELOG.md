@@ -289,6 +289,10 @@ The fixes are below.
   escaped command word and `printf -vNAME`. They also cover Rust `.env (` and
   `libc::setenv`, an exec call's own env, and a Dockerfile line continued with
   blanks after the backslash or CRLF.
+- `internal/metadatautil/env_ast.go` fails on a load in the Gemini bundle whose
+  path ends in anything but `.js`, `.cjs`, `.mjs`, `.json` or `.node`, such as
+  `../LICENSE`. `internal/metadatautil/env_inventory_check.go` fails on a Gemini
+  `package.json` whose bin is not `bundle/gemini.js`.
 
 ### Fixed
 

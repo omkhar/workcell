@@ -699,6 +699,11 @@ func cmdFlagInventory(args []string) error {
 
 func cmdEnvInventory(args []string) error {
 	action, root := args[0], args[1]
+	if len(args) == 3 && action != "scan" {
+		if err := metadatautil.CheckGeminiBin(args[2]); err != nil {
+			return err
+		}
+	}
 	switch {
 	case action == "check" && len(args) == 2:
 		return metadatautil.CheckEnvInventory(root)

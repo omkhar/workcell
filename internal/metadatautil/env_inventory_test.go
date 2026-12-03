@@ -829,7 +829,7 @@ func TestParseBundleEnvWorkGrowsLinearly(t *testing.T) {
 		for i := range n {
 			fmt.Fprintf(&src, "const KEY_%d = \"NAME_%d\"; process.env[KEY_%d]; var pad%d = 1;\n", i, i, i, i)
 		}
-		entries, read := parseBundleEnv(src.String(), nil)
+		entries, read, _ := parseBundleEnv(src.String(), nil)
 		for _, want := range []string{"NAME_0", fmt.Sprintf("NAME_%d", n-1)} {
 			if !slices.Contains(entries, EnvInventoryEntry{Kind: "name", Key: want, Class: envClassUnclassified}) {
 				t.Fatalf("parseBundleEnv() with %d keys misses %s", n, want)
@@ -916,6 +916,47 @@ func TestReadBundleEnvRefusesDataLoads(t *testing.T) {
 	}, "\n"))
 	if entries, err := ReadBundleEnv(bundle); err != nil || len(entries) == 0 || entries[0].Key != "A" {
 		t.Fatalf("ReadBundleEnv() with loads of code = %v, %v, want A", entries, err)
+	}
+}
+
+// A load whose target a literal or a constant gives must name a .js, .cjs,
+// .mjs, .json or .node file, or a node: or bare package; Node runs any other
+// file, such as LICENSE, as CommonJS that the scan never reads.
+func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
+	t.Parallel()
+
+	for _, src := range []string{
+		`require("../LICENSE");`, `fork2("LICENSE");`, `module.require('./LICENSE');`, `import("../LICENSE");`, `fork("LICENSE");`, `import x from "../README";`, `export * from "/abs/x";`,
+		`spawn(process.execPath, ["../LICENSE"]);`, `fork(path.join(__dirname, "../LICENSE"));`, `const p = "../LICENSE"; require(p);`, `require(x ? "./a.js" : "./b");`,
+		"require(`./a${x}b`);", "require(`../LICENSE`);", `require("./a" + "b");`, `require(x || "./LICENSE");`, `require("./a.js?x");`, `require("C:\\a.js#");`,
+		`process.dlopen(m, "./x.so");`, `import("data:text/javascript,1");`, `createRequire(import.meta.url)("../LICENSE");`, `execFile("./run");`, `execFileSync("/bin/sh");`,
+		`require(fileURLToPath(new URL("../LICENSE", import.meta.url)));`, `new Worker(new URL("./w", import.meta.url).href);`, `fork("./zz" + String.fromCharCode(46, 109, 100));`,
+		`spawnSync("node", ["./x.md"]);`, `require("..\\LICENSE");`, "require('./LICENSE'); (", `require(dir + "/LICENSE");`, "require(`./x${\".md\"}`);",
+		`execFile(dir + "run");`, `execFileSync(".x");`, `import("./LICENSE?.js");`, `import("./LICENSE#.js");`, `require("..\x2fLICENSE"); (`, `process.dlopen(m, "./x.so"); (`,
+	} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.A;\n"+src)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "need not be JavaScript") && !strings.Contains(err.Error(), "loads a data file") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want an error", src, err)
+		}
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), strings.Join([]string{
+		`process.env.A; require("fs"); require("node:fs/promises"); import("@scope/pkg"); require("./a.js"); require("./a.CJS"); import("./a.mjs");`,
+		`require("./a.json"); require("./a.node"); spawn("git", ["log", "-1"]); spawnSync("zip", ["-r", o, "."]); require(name); import(x);`,
+		"/** import('../x') */ require(`./locale/${x}.json`); fs.readFileSync(\"../LICENSE\"); execFile(\"sh\", [\"-c\", `${c} -Force`]);",
+		`createRequire("/opt/x/"); const r = createRequire(import.meta.url); $("../LICENSE"); f("../LICENSE"); new Worker("./w.js"); process.dlopen(m, "./x.node", 1);`,
+	}, "\n"))
+	if entries, err := ReadBundleEnv(bundle); err != nil || len(entries) == 0 || entries[0].Key != "A" {
+		t.Fatalf("ReadBundleEnv() with loads of scripts = %v, %v, want A", entries, err)
+	}
+	mustWriteText(t, filepath.Join(bundle, "b.js"), `require(x); (`)
+	if _, err := ReadBundleEnv(bundle); err != nil {
+		t.Fatalf("ReadBundleEnv() with a dynamic load in a file that does not parse = %v, want nil", err)
+	}
+	mustWriteText(t, filepath.Join(bundle, "b.js"), `require(x ? "../A" : "../B");`)
+	if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), `require("../A")`) {
+		t.Fatalf("ReadBundleEnv() with two refused targets = %v, want the first named", err)
 	}
 }
 

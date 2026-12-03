@@ -47,6 +47,17 @@ func TestEnvInventoryUsageErrorExitsWithItsCode(t *testing.T) {
 	}
 }
 
+func TestEnvInventoryRefusesABinOutsideTheBundle(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(`{"bin": "LICENSE"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := runCitools(t, "env-inventory", "compare", t.TempDir(), filepath.Join(root, "bundle"))
+	if code != 1 || !strings.Contains(stderr, "not bundle/gemini.js") {
+		t.Fatalf("env-inventory compare with bin LICENSE: exit %d, stderr %q; want 1 and the bin", code, stderr)
+	}
+}
+
 func TestNoArgsExitsWithUsageCode(t *testing.T) {
 	assertCitoolsUsageExit(t)
 }

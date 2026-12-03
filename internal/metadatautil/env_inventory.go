@@ -1049,13 +1049,14 @@ var envEnumerators = []string{"Object.keys(", "Object.entries(", "Object.values(
 // through a REPL or child process) is out of scope: the runtime allowlist is
 // the control for that.
 func ParseBundleEnv(src string) []EnvInventoryEntry {
-	entries, _ := parseBundleEnv(src, nil)
+	entries, _, _ := parseBundleEnv(src, nil)
 	return entries
 }
 
 // parseBundleEnv also returns the bytes it walked (shellScanned), linear in
-// src. files names each file of src, which envFileSeparator ends.
-func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int) {
+// src, and the first load that envASTScan refuses. files names each file of
+// src, which envFileSeparator ends.
+func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int, string) {
 	walked := shellScanned.Load()
 	names, families, dynamic := map[string]bool{}, envUses{}, envUses{}
 	add := func(name string, direct bool) bool {
@@ -1078,7 +1079,7 @@ func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int) {
 	envProcessKeys(src, "OCESS", dynamic, aliases)
 	envProcessKeys(src, "lobal", dynamic, aliases)
 	envAliasKeys(src, aliases, dynamic)
-	reads, keys, lookups := envASTScan(decoded, files, add, families, dynamic)
+	reads, keys, lookups, load := envASTScan(decoded, files, add, families, dynamic)
 	for _, receiver := range append(findEnvReceivers(src, aliases), reads...) {
 		if receiver.escape != "" {
 			dynamic.add(receiver.escape, receiver.start)
@@ -1269,7 +1270,7 @@ func parseBundleEnv(src string, files []string) ([]EnvInventoryEntry, int) {
 		}
 	}
 	slices.SortFunc(entries, compareEnvEntries)
-	return entries, int(shellScanned.Load() - walked)
+	return entries, int(shellScanned.Load() - walked), load
 }
 
 // envRoutes passes use each way to run code from a string that envEvalRE
@@ -1843,8 +1844,10 @@ var envLoadCallees = []string{"equire", "import", "fork", "Worker", "spawn", "sp
 // arguments, such as a script that spawn hands node, or in the value that a
 // variable that is the whole of the first argument is assigned. A path that
 // names no data file in a string, such as a config path, stays a dynamic
-// require(...) or import(...) entry.
-func envDataLoad(src string) string {
+// require(...) or import(...) entry. strict, for a file that does not parse,
+// so that the syntax tree cannot check its loads (envLoadCheck), also takes a
+// target in quotes that envLoadAllowed refuses, or one with an escape.
+func envDataLoad(src string, strict bool) string {
 	bound := map[string]string{}
 	for _, word := range envLoadCallees {
 		for from := 0; ; {
@@ -1866,10 +1869,18 @@ func envDataLoad(src string) string {
 				callee += "(" + args + ")"
 				args, _ = envArguments(src, then)
 			}
-			if envNamesData(args) {
+			arg, second, _ := strings.Cut(args, ",")
+			if word == "dlopen" {
+				arg, _, _ = strings.Cut(second, ",")
+			}
+			kind := map[bool]byte{true: 'm'}[word == "equire" || word == "import"]
+			trimmed := strings.TrimSpace(arg)
+			m := envQuotedRE.FindStringSubmatch(trimmed)
+			quoted := trimmed != "" && strings.IndexByte("\"'`", trimmed[0]) >= 0
+			if envNamesData(args) || strict && quoted && (m == nil || !envLoadAllowed(firstGroup(m), true, cmp.Or(kind, envLoader(word)), true)) {
 				return callee + "(" + args + ")"
 			}
-			arg, _, _ := strings.Cut(args, ",")
+			arg, _, _ = strings.Cut(args, ",")
 			if trimmed := strings.TrimSpace(arg); envNameRE.MatchString(strings.TrimPrefix(trimmed, "$")) {
 				bound[trimmed] = callee + "(" + args + ")"
 			}
@@ -2015,7 +2026,7 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			return err
 		}
 		read += int64(len(data))
-		if call := envDataLoad(string(data)); call != "" {
+		if call := envDataLoad(string(data), false); call != "" {
 			return fmt.Errorf("%s: %s loads a data file, which Node may run unscanned", path, call)
 		}
 		rel, _ := filepath.Rel(dir, path)
@@ -2030,6 +2041,9 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 	if src.Len() == 0 {
 		return nil, fmt.Errorf("%s holds no JavaScript", dir)
 	}
-	entries, _ := parseBundleEnv(src.String(), names)
+	entries, _, load := parseBundleEnv(src.String(), names)
+	if load != "" {
+		return nil, fmt.Errorf("%s/%s loads a file that need not be JavaScript, which Node may run unscanned", dir, load)
+	}
 	return entries, nil
 }
