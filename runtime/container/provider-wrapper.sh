@@ -701,7 +701,11 @@ case "${AGENT_NAME}" in
     workcell_provider_policy_check gemini "$@"
     workcell_verify_control_plane_path "/usr/local/libexec/workcell/gemini-env-guard.mjs"
     # Gemini CLI self-relaunch conflicts with Workcell's protected exec boundary.
+    # The bundle's require falls back to $HOME/.node_modules and
+    # $HOME/.node_libraries for a module that is not installed, such as the
+    # optional bufferutil, and the agent can write HOME, so Node skips them.
     GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false exec /usr/local/libexec/workcell/real/node \
+      --no-global-search-paths \
       --import /usr/local/libexec/workcell/gemini-env-guard.mjs \
       "$(gemini_provider_script_path)" \
       "${MANAGED_AUTONOMY_ARGS[@]}" \
