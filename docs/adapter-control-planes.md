@@ -194,6 +194,10 @@ It also counts when it folds to such a name, such as `"e" + "nv"`, an escape or 
 Each site is a dynamic entry of the key and what it holds, such as `env: cfg[...]`.
 The class rule holds such an entry while it is new or changed.
 
+The load check reads a call of an alias of `require` or `createRequire`, or of its `call`, `apply`, `bind` or `Reflect.apply`, as a load.
+`internal/metadatautil/env_ast.go` fails on such a loader used as a value, such as an argument or a return.
+esbuild's `__require` shim is the one exception.
+
 The scan in `internal/metadatautil/env_inventory.go` reads the package's `bundle/`.
 It fails on a file there that is neither JavaScript nor data of a past bundle.
 It fails on anything in the package but `bundle/`, `package.json`, `README.md` and `LICENSE`.

@@ -966,6 +966,21 @@ func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
 		`spawnSync("node", ["./x.md"]);`, `require("..\\LICENSE");`, "require('./LICENSE'); (", `require(dir + "/LICENSE");`, "require(`./x${\".md\"}`);",
 		`execFile(dir + "run");`, `execFileSync(".x");`, `import("./LICENSE?.js");`, `import("./LICENSE#.js");`, `require("..\x2fLICENSE"); (`, `process.dlopen(m, "./x.so"); (`,
 		"require(`${x + \"lodash\"}`);",
+		// An alias, a call, apply or bind, or a loader that leaves where the check reads its calls.
+		`const r = createRequire(import.meta.url); r("../LICENSE");`, `const q = require; q("../LICENSE");`, `const {require: q} = module; q("../LICENSE");`,
+		`const r = createRequire(import.meta.url); export const t = () => r(["./zz", "md"].join("."));`, `let q; (q = require, q)("../LICENSE");`,
+		`const g = globalThis.require; g("../LICENSE");`, `require.call(null, "../LICENSE");`, `require.apply(null, ["../LICENSE"]);`, `require.bind(null, "../LICENSE")();`,
+		`Reflect.apply(require, null, ["../LICENSE"]);`, `const q = Reflect.get(module, "require"); q("../LICENSE");`, `const q = c ? x : await require; q("../LICENSE");`,
+		`let q; q ||= require; q("../LICENSE");`, `const m = module; const q = m.require; q("../LICENSE");`, `const q = Module.prototype.require; q.call(m, "../LICENSE");`,
+		`let q; for ({require: q} of [module]) q("../LICENSE");`, `function f(q = x ?? require) { q("../LICENSE"); }`, `const q = require.main.require.bind(m); q("../LICENSE");`,
+		`import {createRequire as cr} from "module"; cr(import.meta.url)("../LICENSE");`, `const {createRequire: cr} = module; cr(u)("../LICENSE");`, `f(require);`, `new F(require);`,
+		`[require];`, `function f() { return require; }`, `function* g() { yield require; }`, `class A extends require {}`, `class A { x = require; }`, `this.q = require;`,
+		`({q: require});`, `({createRequire: require});`, `const q = require; export {q};`, `export {require as q};`, `export const q = require;`, `export default require;`,
+		`Object.getOwnPropertyDescriptor(module, "require");`, `Reflect.getOwnPropertyDescriptor(globalThis, "require");`, `var __require = f(require);`,
+		`const g = self.require; g("../LICENSE");`, `const g = window.require; g("../LICENSE");`, `const g = global.require; g("../LICENSE");`, `const cr = m.createRequire; cr(u)("../LICENSE");`,
+		`const q = process.mainModule.require; q("../LICENSE");`, `const q = a && (b || (c = require)); q("../LICENSE");`, `let q; q ??= require; q("../LICENSE");`,
+		`let q = 1; q &&= require; q("../LICENSE");`, `let q; ({require: q = 0} = module); q("../LICENSE");`, `function f() { b("../LICENSE"); } var b = a; var a = require;`,
+		`f(createRequire);`, `({q: createRequire});`, `({...require});`,
 	} {
 		bundle := t.TempDir()
 		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.A;\n"+src)
@@ -979,6 +994,17 @@ func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
 		`require("./a.json"); require("./a.node"); spawn("git", ["log", "-1"]); spawnSync("zip", ["-r", o, "."]); require(name); import(x);`,
 		"/** import('../x') */ require(`./locale/${x}.json`); fs.readFileSync(\"../LICENSE\"); execFile(\"sh\", [\"-c\", `${c} -Force`]);",
 		`createRequire("/opt/x/"); const r = createRequire(import.meta.url); $("../LICENSE"); f("../LICENSE"); new Worker("./w.js"); process.dlopen(m, "./x.node", 1);`,
+		`const q = require; q("node:fs"); q(name); r("./a.json"); require.call(null, "./a.js"); require.apply(null, ["fs"]); require.apply(this, args); Reflect.apply();`,
+		`const {resolve} = require; var x = require$$0$4; g(require$$1, opt.demand || opt.require, onrequire); modules[id].call(m.exports, m, __webpack_require__);`,
+		`this._origRequire = Module.prototype.require; Module.prototype.require = function () { return self._origRequire.apply(this, arguments); };`,
+		`import {createRequire as createRequire2} from "module"; var require$1 = createRequire2(u); const shim = {require: require$1}; g(x || shim.require);`,
+		`export {resolve as require}; export const createRequire = 1, {a} = module; export let y; class B { z; } ({require}); Reflect.apply(require, null, ["fs"]); Object.getOwnPropertyDescriptor(o, "x");`,
+		`var __require = ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {`,
+		`  get: (a, b) => (typeof require !== "undefined" ? require : a)[b]`,
+		`}) : x)(function(x) {`,
+		`  if (typeof require !== "undefined") return require.apply(this, arguments);`,
+		"  throw Error('Dynamic require of \"' + x + '\" is not supported');",
+		`}); __require("fs");`,
 	}, "\n"))
 	if entries, err := ReadBundleEnv(bundle); err != nil || len(entries) == 0 || entries[0].Key != "A" {
 		t.Fatalf("ReadBundleEnv() with loads of scripts = %v, %v, want A", entries, err)
@@ -990,6 +1016,11 @@ func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
 	mustWriteText(t, filepath.Join(bundle, "b.js"), `require(x ? "../A" : "../B");`)
 	if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), `require("../A")`) {
 		t.Fatalf("ReadBundleEnv() with two refused targets = %v, want the first named", err)
+	}
+	honest, _ := os.ReadFile(filepath.Join(bundle, "a.js")) // the shim under a name that is not a loader's
+	mustWriteText(t, filepath.Join(bundle, "b.js"), strings.ReplaceAll(string(honest), "__require", "zz")+`zz("../LICENSE");`)
+	if _, err := ReadBundleEnv(bundle); err == nil {
+		t.Fatal("ReadBundleEnv() with the require shim as zz = nil, want an error")
 	}
 }
 

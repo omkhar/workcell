@@ -300,6 +300,9 @@ The fixes are below.
   reads `runtime/container/bin/node`, `wait -p`, `compgen -V` and
   `Command::env`. It fails on a variable as a command word, an exported
   function, a renamed Rust setter or a write to a shell startup file.
+  `internal/metadatautil/env_ast.go` reads a call of an alias of `require` or
+  `createRequire`, or of its `call`, `apply` or `bind`, as a load. It fails
+  on such a loader used as a value, such as an argument or a return.
 
 ### Fixed
 

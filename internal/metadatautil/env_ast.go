@@ -1312,7 +1312,9 @@ func envASTFile(text string, at int) (a *envAST, ok bool) {
 	}
 	a.analyze(ast)
 	a.settle(at)
-	check := &envLoadCheck{a: a, callees: map[js.IExpr]bool{}}
+	check := &envLoadCheck{a: a, callees: map[js.IExpr]bool{}, aliases: map[*js.Var]byte{}, named: map[string]byte{}}
+	js.Walk(&envAliasWalk{c: check}, ast)
+	check.bind()
 	js.Walk(check, ast)
 	a.load, a.sites = check.refused, check.sites
 	return a, true
@@ -1482,6 +1484,9 @@ type envLoadCheck struct {
 	refused string
 	callees map[js.IExpr]bool
 	sites   []envSite
+	aliases map[*js.Var]byte // what a variable may be bound to (envLoaderKind)
+	named   map[string]byte  // what an import binds a name to
+	edges   []envAlias       // what each variable is bound to
 }
 
 // envSite is a dynamic entry key and the offset of its use in the file.
@@ -1491,10 +1496,13 @@ type envSite struct {
 }
 
 func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
-	if c.refused != "" {
+	if c.refused != "" || c.shim(n) {
 		return nil
 	}
 	c.object(n)
+	if c.escape(n); c.refused != "" {
+		return nil
+	}
 	kind, args, name := byte(0), []js.IExpr(nil), ""
 	switch n := n.(type) {
 	case *js.ImportStmt:
@@ -1512,6 +1520,9 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 		}
 		for _, arg := range n.Args.List {
 			args = append(args, arg.Value)
+		}
+		if list, ok := c.form(n); ok {
+			name, args = "require", list
 		}
 	case *js.NewExpr:
 		name = envPath(envUnwrap(n.X))
@@ -1552,6 +1563,243 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 }
 
 func (c *envLoadCheck) Exit(js.INode) {}
+
+// envLoaderKind returns 2 for createRequire and 1 for require by a name: that
+// alone for a variable (exact), else any name that ends in it, in any case,
+// with _, $ or digits off. A name with $$ (rollup's require$$0) is a module.
+func envLoaderKind(name string, exact bool) byte {
+	t := strings.Trim(name, "_$0123456789")
+	switch {
+	case strings.Contains(name, "$$"):
+	case strings.EqualFold(t, "createRequire"):
+		return 2
+	case t == "require" || !exact && len(t) >= 7 && strings.EqualFold(t[len(t)-7:], "require"):
+		return 1
+	}
+	return 0
+}
+
+// envRequireShim is esbuild's __require as the parser prints it; its require
+// reaches only __require, whose calls the check reads.
+const envRequireShim = `(((Params(Binding(x)) => Stmt({ Stmt(return (((typeof require)!=="undefined") ? require : (((typeof Proxy)!=="undefined") ? (new Proxy(x, {get: (Params(Binding(a), Binding(b)) => Stmt({ Stmt(return (((((typeof require)!=="undefined") ? require : a))[b])) }))})) : x))) })))(Decl(function Params(Binding(x)) Stmt({ Stmt(if ((typeof require)!=="undefined") Stmt(return ((require.apply)(this, arguments)))) Stmt(throw (Error((('Dynamic require of "'+x)+'" is not supported')))) }))))`
+
+func (c *envLoadCheck) shim(n js.INode) bool {
+	if b, ok := n.(*js.BindingElement); ok && b.Default != nil {
+		v, ok := b.Binding.(*js.Var)
+		return ok && envLoaderKind(string(v.Data), true) == 1 && b.Default.String() == envRequireShim
+	}
+	return false
+}
+
+// strong returns what e is: a loader kind, or 4 for a holder of require. A
+// variable is by its name (module and the globals hold), import or aliases; a
+// member by its key, of a holder for require (a prototype or main holds); and
+// a call of createRequire, a loader's bind or Reflect.get of a loader key.
+func (c *envLoadCheck) strong(e js.IExpr) byte {
+	switch n := e.(type) {
+	case *js.Var:
+		holder := slices.Contains([]string{"module", "globalThis", "global", "window", "self"}, string(n.Data))
+		return c.aliases[envRoot(n)] | c.named[string(n.Data)] | envLoaderKind(string(n.Data), true) | map[bool]byte{true: 4}[holder]
+	case *js.DotExpr, *js.IndexExpr:
+		x, y := envMember(n)
+		if key := c.key(y); envLoaderKind(key, false) == 2 || envLoaderKind(key, false) == 1 && c.flows(x)&4 != 0 {
+			return envLoaderKind(key, false)
+		} else if key == "prototype" || key == "mainModule" || key == "main" {
+			return 4
+		}
+	case *js.CallExpr:
+		if x, y := envMember(envUnwrap(n.X)); x != nil && c.key(y) == "bind" {
+			return c.flows(x) & 1
+		} else if envPath(n.X) == "Reflect.get" {
+			return envLoaderKind(c.text(envArg(n, 1)), false)
+		}
+		return c.flows(n.X) & 2 >> 1
+	}
+	return 0
+}
+
+// flows returns what e may be (strong) through groups, sequences, branches,
+// ||, ??, the right of &&, await and assignments.
+func (c *envLoadCheck) flows(e js.IExpr) byte {
+	switch n := envUnwrap(e).(type) {
+	case *js.CondExpr:
+		return c.flows(n.X) | c.flows(n.Y)
+	case *js.UnaryExpr:
+		if n.Op == js.AwaitToken {
+			return c.flows(n.X)
+		}
+	case *js.BinaryExpr:
+		if n.Op == js.OrToken || n.Op == js.NullishToken {
+			return c.flows(n.X) | c.flows(n.Y)
+		} else if n.Op == js.AndToken || envAssign(n.Op) {
+			return c.flows(n.Y)
+		}
+	}
+	return c.strong(envUnwrap(e))
+}
+
+// envAssign reports whether op assigns its right side: =, ||=, ??= or &&=.
+func envAssign(op js.TokenType) bool {
+	return op == js.EqToken || op == js.OrEqToken || op == js.NullishEqToken || op == js.AndEqToken
+}
+
+// envAlias binds a variable to an expression, or to the kind of a key.
+type envAlias struct {
+	to   *js.Var
+	from js.IExpr
+	kind byte
+}
+
+// envAliasWalk finds the imports, bindings, assignments and pattern keys of
+// the variables before the check reads their uses; bind then gives each what
+// it may be, through chains.
+type envAliasWalk struct{ c *envLoadCheck }
+
+func (w envAliasWalk) Enter(n js.INode) js.IVisitor {
+	switch n := n.(type) {
+	case *js.ImportStmt:
+		for _, alias := range n.List {
+			w.c.named[string(alias.Binding)] |= envLoaderKind(cmp.Or(string(alias.Name), string(alias.Binding)), true)
+		}
+	case *js.BindingElement:
+		if v, ok := n.Binding.(*js.Var); ok && n.Default != nil {
+			w.c.edges = append(w.c.edges, envAlias{v, n.Default, 0})
+		}
+	case *js.BindingObjectItem:
+		if v, ok := n.Value.Binding.(*js.Var); ok && n.Key != nil {
+			w.c.edges = append(w.c.edges, envAlias{v, nil, envLoaderKind(w.c.key(w.c.propertyKey(n.Key)), false)})
+		}
+	case *js.BinaryExpr:
+		if envAssign(n.Op) {
+			w.c.pattern(n.X, n.Y, 0)
+		}
+	case *js.ForOfStmt:
+		w.c.pattern(n.Init, nil, 0)
+	}
+	return w
+}
+
+func (envAliasWalk) Exit(js.INode) {}
+
+// pattern binds the target of an assignment, or each key of a pattern.
+func (c *envLoadCheck) pattern(x, from js.IExpr, kind byte) {
+	if set, ok := x.(*js.BinaryExpr); ok && set.Op == js.EqToken {
+		x = set.X // a default
+	}
+	switch x := x.(type) {
+	case *js.Var:
+		c.edges = append(c.edges, envAlias{x, from, kind})
+	case *js.ObjectExpr:
+		for _, p := range x.List {
+			c.pattern(p.Value, nil, envLoaderKind(c.key(c.propertyKey(p.Name)), false))
+		}
+	}
+}
+
+func (c *envLoadCheck) bind() {
+	for changed := true; changed; {
+		changed = false
+		for _, edge := range c.edges {
+			if v, kind := envRoot(edge.to), edge.kind|c.flows(edge.from); c.aliases[v]|kind != c.aliases[v] {
+				c.aliases[v] |= kind
+				changed = true
+			}
+		}
+	}
+}
+
+// envValues returns the values of args.
+func envValues(args []js.Arg) (values []js.IExpr) {
+	for _, arg := range args {
+		values = append(values, arg.Value)
+	}
+	return values
+}
+
+// form returns the arguments that a call loads when it calls a loader (flows),
+// its call, apply or bind, or Reflect.apply of it.
+func (c *envLoadCheck) form(n *js.CallExpr) ([]js.IExpr, bool) {
+	args, method := envValues(n.Args.List), ""
+	if x, y := envMember(envUnwrap(n.X)); c.flows(envArg(n, 0))&1 != 0 && envPath(n.X) == "Reflect.apply" {
+		args, method = args[1:], "apply"
+	} else if method = c.key(y); x == nil || c.flows(x)&1 == 0 || !slices.Contains([]string{"call", "apply", "bind"}, method) {
+		return args, c.flows(n.X)&1 != 0
+	}
+	if args = args[min(1, len(args)):]; method == "apply" {
+		array, _ := envUnwrap(append(args, nil)[0]).(*js.ArrayExpr)
+		for args = nil; array != nil && len(args) < len(array.List); {
+			args = append(args, array.List[len(args)].Value)
+		}
+	}
+	return args, true
+}
+
+// escape refuses a loader or createRequire (flows) where the check cannot read
+// its calls: an argument (but the first of Reflect.apply), an element, a
+// return, a yield, a base class, a key, member or export of another kind, and
+// a descriptor of a loader key.
+func (c *envLoadCheck) escape(n js.INode) {
+	var out []js.IExpr
+	keyed := map[string]js.IExpr{}
+	switch n := n.(type) {
+	case *js.CallExpr:
+		out = envValues(n.Args.List)
+		if path := envPath(n.X); path == "Reflect.apply" {
+			out = out[min(1, len(out)):]
+		} else if slices.Contains([]string{"Object.getOwnPropertyDescriptor", "Reflect.getOwnPropertyDescriptor"}, path) && envLoaderKind(c.text(envArg(n, 1)), false) != 0 {
+			c.refused = "a loader used as a value (getOwnPropertyDescriptor)"
+		}
+	case *js.NewExpr:
+		if n.Args != nil {
+			out = envValues(n.Args.List)
+		}
+	case *js.ArrayExpr:
+		for _, element := range n.List {
+			out = append(out, element.Value)
+		}
+	case *js.ReturnStmt:
+		out = append(out, n.Value)
+	case *js.YieldExpr:
+		out = append(out, n.X)
+	case *js.ClassDecl:
+		out = append(out, n.Extends)
+	case *js.Property:
+		keyed[c.key(c.propertyKey(n.Name))] = n.Value
+	case *js.Field:
+		keyed[c.key(c.propertyKey(&n.Name.PropertyName))] = n.Init
+	case *js.BinaryExpr:
+		if _, y := envMember(n.X); y != nil && envAssign(n.Op) {
+			keyed[c.key(y)] = n.Y
+		}
+	case *js.ExportStmt:
+		if decl, ok := n.Decl.(*js.VarDecl); ok {
+			for _, b := range decl.List {
+				if v, ok := b.Binding.(*js.Var); ok {
+					keyed[string(v.Data)] = v
+				}
+			}
+		} else if value, ok := n.Decl.(js.IExpr); ok && n.Default {
+			out = append(out, value)
+		}
+		for _, alias := range n.List {
+			local := &js.Var{Data: []byte(cmp.Or(string(alias.Name), string(alias.Binding)))}
+			for v := range c.aliases {
+				local = map[bool]*js.Var{true: v, false: local}[string(v.Data) == string(local.Data)]
+			}
+			keyed[string(alias.Binding)] = local
+		}
+	}
+	for key, value := range keyed {
+		if kind := c.flows(value) & 3; envLoaderKind(key, false)&kind != kind {
+			out = append(out, value)
+		}
+	}
+	for _, e := range out {
+		if e != nil && c.refused == "" && c.flows(e)&3 != 0 {
+			c.refused = "a loader used as a value (" + c.a.summary(e, 0) + ")"
+		}
+	}
+}
 
 // envObjectName reports whether name, trailing digits or _ off, ends in
 // one of envObjectSuffixes in any case, as envObjectKey reads a key.
