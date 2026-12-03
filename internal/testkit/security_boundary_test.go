@@ -1317,12 +1317,22 @@ const guard = Object.getOwnPropertyDescriptor(process, "env").writable === false
 console.log([isMainThread ? process.argv[2] : workerData, "guard=" + guard, "planted=" + planted, "kept=" + kept, "new=" + (process.env.WORKCELL_NEW ?? "unset")].join(" "));
 `,
 		filepath.Join(dir, "probe.mjs"): `import { spawnSync } from "node:child_process";
-import { Worker } from "node:worker_threads";
+import { SHARE_ENV, Worker } from "node:worker_threads";
 const check = new URL("./check.cjs", import.meta.url);
 const run = (worker) => new Promise((resolve) => worker.on("exit", resolve));
 await run(new Worker(check, { execArgv: [], workerData: "worker" }));
 await run(new Worker(check, { execArgv: [], env: { ...process.env, NODE_OPTIONS: "" }, workerData: "worker-env" }));
 try { new Worker("1", { eval: true }); } catch (error) { console.log("eval " + error.message); }
+try { new (Object.getPrototypeOf(Worker))("1", { eval: true, env: SHARE_ENV }); } catch (error) { console.log("prototype " + error.constructor.name); }
+console.log("constructor " + (Worker.prototype.constructor === Worker));
+try { new Worker(check, { env: SHARE_ENV }); } catch (error) { console.log("share " + error.message); }
+let reads = 0;
+try { new Worker(check, { get env() { return reads++ ? SHARE_ENV : undefined; } }); } catch (error) { console.log("getter " + error.message); }
+const worker = new Worker(check, { workerData: "worker-handle" });
+const handle = worker[Object.getOwnPropertySymbols(worker).find((key) => key.description === "kHandle")];
+await run(worker);
+try { handle.startThread(); } catch (error) { console.log("restart " + error.message); }
+try { new handle.constructor(null, undefined, [], new Float64Array(4), true, false, "raw").startThread(); } catch (error) { console.log("raw " + error.message); }
 process.stdout.write(spawnSync(process.execPath, [check.pathname, "child"], { encoding: "utf8" }).stdout);
 await import("./check.cjs");
 `,
@@ -1345,6 +1355,13 @@ await import("./check.cjs");
 	want := "worker guard=true planted=missing kept=true new=unset\n" +
 		"worker-env guard=true planted=missing kept=true new=unset\n" +
 		"eval Workcell does not let a Gemini worker run a string.\n" +
+		"prototype TypeError\n" +
+		"constructor true\n" +
+		"share Workcell does not let a Gemini worker share the environment.\n" +
+		"getter Workcell does not let a Gemini worker read its options through a getter.\n" +
+		"worker-handle guard=true planted=missing kept=true new=unset\n" +
+		"restart Workcell does not let a Gemini worker start a thread that Node did not make for it.\n" +
+		"raw Workcell does not let a Gemini worker start a thread that Node did not make for it.\n" +
 		"child guard=true planted=missing kept=true new=unset\n" +
 		"main guard=true planted=missing kept=true new=unset\n"
 	if err != nil || string(output) != want {
