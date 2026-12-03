@@ -1096,7 +1096,7 @@ var geminiPinnedEnv = []string{
 	"GEMINI_CLI_IDE_SERVER_STDIO_ARGS", "GEMINI_CLI_IDE_SERVER_STDIO_COMMAND",
 	"GEMINI_CLI_IDE_WORKSPACE_PATH",
 	"GEMINI_SYSTEM_MD", "GEMINI_WRITE_SYSTEM_MD", "GEMINI_CLI_EXP_AGENT",
-	"GEMINI_CLI_EXTENSION_REGISTRY_URI", "NODE_OPTIONS",
+	"GEMINI_CLI_EXTENSION_REGISTRY_URI",
 	"GEMINI_TELEMETRY_ENABLED", "GEMINI_TELEMETRY_TRACES_ENABLED", "GEMINI_TELEMETRY_OTLP_ENDPOINT",
 	"GEMINI_TELEMETRY_OTLP_HEADERS", "GEMINI_TELEMETRY_LOG_PROMPTS", "GEMINI_TELEMETRY_OUTFILE",
 	"GEMINI_TELEMETRY_USE_COLLECTOR", "GEMINI_TELEMETRY_USE_CLI_AUTH", "GEMINI_PROMPT_AGENTCONTEXTS",
@@ -1147,10 +1147,12 @@ var geminiPinnedEnv = []string{
 }
 
 // geminiPinnedEnvValues lists the pinned variables whose value is not empty,
-// because Gemini refuses an empty one.
+// because Gemini refuses an empty one, or, for NODE_OPTIONS, because each Node
+// that Gemini starts loads the env guard from it.
 var geminiPinnedEnvValues = map[string]string{
 	"GEMINI_TELEMETRY_TARGET":        "local",
 	"GEMINI_TELEMETRY_OTLP_PROTOCOL": "grpc",
+	"NODE_OPTIONS":                   "--no-global-search-paths --import=/usr/local/libexec/workcell/gemini-env-guard.mjs",
 }
 
 // TestProviderWrapperClearsGeminiTrustEnv shows that a .env file cannot bring
@@ -1352,5 +1354,83 @@ func TestGeminiAuthEnvListsAgree(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Errorf("%s = %v, want %v", source, got, want)
 		}
+	}
+}
+
+// TestGeminiEnvGuardReachesNodeChildren runs the env guard under the
+// NODE_OPTIONS that the provider wrapper sets, as Gemini's Node starts, and
+// shows that a worker thread, with no execArgv or with its own env, and a Node
+// child of process.execPath load the guard and skip $HOME/.node_modules, that
+// a worker that runs a string is refused, and that NODE_OPTIONS, PATH and HOME
+// keep their start values.
+func TestGeminiEnvGuardReachesNodeChildren(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	dir, home := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".node_modules", "planted"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		filepath.Join(home, ".node_modules", "planted", "index.js"): `module.exports = "loaded";`,
+		filepath.Join(dir, "check.cjs"): `const { workerData, isMainThread } = require("node:worker_threads");
+let planted = "missing";
+try { planted = require("planted"); } catch {}
+const start = [process.env.NODE_OPTIONS, process.env.PATH, process.env.HOME];
+Object.assign(process.env, { NODE_OPTIONS: "--require=/x", PATH: "/x", HOME: "/x", WORKCELL_NEW: "1" });
+const kept = start.every((value, i) => [process.env.NODE_OPTIONS, process.env.PATH, process.env.HOME][i] === value);
+const guard = Object.getOwnPropertyDescriptor(process, "env").writable === false;
+console.log([isMainThread ? process.argv[2] : workerData, "guard=" + guard, "planted=" + planted, "kept=" + kept, "new=" + (process.env.WORKCELL_NEW ?? "unset")].join(" "));
+`,
+		filepath.Join(dir, "probe.mjs"): `import { spawnSync } from "node:child_process";
+import { Worker } from "node:worker_threads";
+const check = new URL("./check.cjs", import.meta.url);
+const run = (worker) => new Promise((resolve) => worker.on("exit", resolve));
+await run(new Worker(check, { execArgv: [], workerData: "worker" }));
+await run(new Worker(check, { execArgv: [], env: { ...process.env, NODE_OPTIONS: "" }, workerData: "worker-env" }));
+try { new Worker("1", { eval: true }); } catch (error) { console.log("eval " + error.message); }
+process.stdout.write(spawnSync(process.execPath, [check.pathname, "child"], { encoding: "utf8" }).stdout);
+await import("./check.cjs");
+`,
+	}
+	for path, text := range files {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guard := filepath.Join(repoRoot(t), "runtime", "container", "gemini-env-guard.mjs")
+	env := []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "NODE_OPTIONS=--no-global-search-paths --import=" + guard}
+	for _, name := range geminiAuthEnv {
+		env = append(env, name+"=")
+	}
+	output, err := execRetryETXTBSY(func() *exec.Cmd {
+		cmd := exec.Command("node", "--no-global-search-paths", "--import", guard, filepath.Join(dir, "probe.mjs"), "main")
+		cmd.Env = env
+		return cmd
+	})
+	want := "worker guard=true planted=missing kept=true new=unset\n" +
+		"worker-env guard=true planted=missing kept=true new=unset\n" +
+		"eval Workcell does not let a Gemini worker run a string.\n" +
+		"child guard=true planted=missing kept=true new=unset\n" +
+		"main guard=true planted=missing kept=true new=unset\n"
+	if err != nil || string(output) != want {
+		t.Fatalf("guard probe = %v %q, want %q", err, output, want)
+	}
+}
+
+// TestPublicNodeSkipsGlobalSearchPaths shows that the public node wrapper
+// starts Node with --no-global-search-paths, so a module that a script or the
+// agent leaves in $HOME/.node_modules is not one that a bare require loads.
+func TestPublicNodeSkipsGlobalSearchPaths(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "runtime", "container", "bin", "node"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	want := `exec "${REAL_NODE}" --no-global-search-paths --import "${NODE_GUARD}" "$@"`
+	if !slices.Contains(lines, want) || slices.Contains(lines, `exec "${REAL_NODE}" --import "${NODE_GUARD}" "$@"`) {
+		t.Fatalf("runtime/container/bin/node does not end with %q", want)
 	}
 }

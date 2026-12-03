@@ -2044,7 +2044,7 @@ var geminiSandboxEnvKnobs = []string{
 // experiment, or override the system prompt, the experimental agent, the
 // extension registry, NODE_OPTIONS, telemetry, OpenTelemetry, the prompt
 // sections, log files, authentication or TLS settings. The provider wrapper sets each to an
-// empty value, so a .env file cannot set it again. Each is a fixed string
+// empty value, or NODE_OPTIONS to the env guard, so a .env file cannot set it again. Each is a fixed string
 // matched by grep -Fq, as each sandbox knob is.
 var geminiTrustEnvKnobs = []string{
 	`export GEMINI_CLI_TRUST_WORKSPACE=""`,
@@ -2066,7 +2066,7 @@ var geminiTrustEnvKnobs = []string{
 	`export GEMINI_WRITE_SYSTEM_MD=""`,
 	`export GEMINI_CLI_EXP_AGENT=""`,
 	`export GEMINI_CLI_EXTENSION_REGISTRY_URI=""`,
-	`export NODE_OPTIONS=""`,
+	`export NODE_OPTIONS="--no-global-search-paths --import=/usr/local/libexec/workcell/gemini-env-guard.mjs"`,
 	`export GEMINI_TELEMETRY_ENABLED=""`,
 	`export GEMINI_TELEMETRY_TRACES_ENABLED=""`,
 	`export GEMINI_TELEMETRY_TARGET="local"`,

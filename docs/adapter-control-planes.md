@@ -130,7 +130,7 @@ environment variables to an empty value, which Gemini reads as unset
   which move the trust and settings files
 - `GEMINI_EXP`, whose file can turn off the server-side admin controls
 - `GEMINI_SYSTEM_MD`, `GEMINI_WRITE_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT`,
-  `GEMINI_CLI_EXTENSION_REGISTRY_URI`, `NODE_OPTIONS` and the sandbox variables
+  `GEMINI_CLI_EXTENSION_REGISTRY_URI` and the sandbox variables
 
 Gemini loads the first `.env` file it finds, such as `.gemini/.env` in the
 workspace, a parent or a worktree, `~/.gemini/.env` or `~/.env`. It loads it at
@@ -147,6 +147,20 @@ the wrapper starts them empty and the guard lets them change. Gemini deletes
 `GEMINI_CLI_AUTH_OVERRIDE` when it reads it, so the wrapper unsets it, and the
 guard keeps a file from setting it.
 
+The wrapper sets `NODE_OPTIONS` to `--no-global-search-paths` and an
+`--import` of the guard. A Node child that Gemini starts, such as its
+relaunch, reads it whatever `execArgv` it is given. So does a worker thread.
+Each loads the guard and skips Node's global folders. The guard keeps
+`NODE_OPTIONS`, `PATH` and `HOME` at their start values.
+
+A worker with its own `env` does not read the parent's `NODE_OPTIONS`, so
+`runtime/container/gemini-env-guard.mjs` adds itself to the `execArgv` of
+each worker. A worker that runs a string loads no `--import`, so the guard
+throws on one. A Node child given an env without `NODE_OPTIONS` does not load
+the guard. The exec guard stops such a start of the real Node outside the
+approved wrappers. The wrapper runs `bundle/gemini.js`, the file that the env
+inventory scans, and does not read the package `bin`.
+
 Gemini's bundle loads its own modules through a `require` that it makes with
 `createRequire`. A module that Workcell does not install, such as the optional
 `bufferutil`, `utf-8-validate` or `encoding`, falls through to Node's global
@@ -154,7 +168,8 @@ folders, `$HOME/.node_modules` and `$HOME/.node_libraries`. The agent can write
 its home, so `runtime/container/provider-wrapper.sh` starts Gemini's Node with
 `--no-global-search-paths`, and Node does not look there.
 `internal/workcellhardening/workcellhardening.go` checks the option. The
-wrapper also unsets `NODE_PATH`.
+wrapper also unsets `NODE_PATH`. The public `node` wrapper,
+`runtime/container/bin/node`, starts Node with `--no-global-search-paths` too.
 
 The wrapper sets each Gemini auth variable from the root-owned auth env mount,
 or to an empty value. The guard keeps that value. Gemini
