@@ -4,10 +4,12 @@
 package metadatautil
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -299,30 +301,45 @@ func envLockPackages(root string) (map[string]bool, error) {
 // object, which the provider wrapper takes .gemini or the first of. The scan
 // reads bundle/ alone, so a bin elsewhere, such as LICENSE, would run unread.
 // It also fails on a main, exports or imports key, which would let a load of
-// the package's own name or of a # name reach such a file.
+// the package's own name or of a # name reach such a file, and on a key that
+// is one of these four in another case, or twice: a reader that folds case or
+// takes another duplicate, as Go's own struct decoding does, would read
+// another bin.
 func CheckGeminiBin(dir string) error {
 	path := filepath.Join(filepath.Dir(filepath.Clean(dir)), "package.json")
 	data, err := rootio.ReadFileNoFollow(path, "gemini package", envInventoryLimit)
 	if err != nil {
 		return err
 	}
-	var pkg struct{ Bin any }
-	var keys map[string]json.RawMessage
-	if err := json.Unmarshal(data, &pkg); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	} else if err := json.Unmarshal(data, &keys); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+	keys, err := envPackageKeys(data)
+	if err != nil {
+		return fmt.Errorf("%s: not one JSON object: %w", path, err)
 	}
-	// main and exports map the package's own name, and imports a # name, to
-	// a file that may lie outside bundle/.
-	for _, key := range []string{"main", "exports", "imports"} {
-		if _, ok := keys[key]; ok {
+	for key, n := range keys {
+		switch folded := strings.ToLower(key); {
+		case folded != "bin" && folded != "main" && folded != "exports" && folded != "imports":
+		case key != folded:
+			return fmt.Errorf("%s: %s is a %s key in another case, which a reader that folds case takes", path, key, folded)
+		case key != "bin":
+			// main and exports map the package's own name, and imports a #
+			// name, to a file that may lie outside bundle/.
 			return fmt.Errorf("%s: %s maps a load to a file that the scan of bundle/ may not read", path, key)
+		case n > 1:
+			return fmt.Errorf("%s: bin appears %d times, and readers differ on which one counts", path, n)
 		}
 	}
-	bins, ok := pkg.Bin.(map[string]any)
+	var pkg map[string]json.RawMessage
+	var bin any
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	} else if raw, ok := pkg["bin"]; !ok {
+		return fmt.Errorf("%s: no bin", path)
+	} else if err := json.Unmarshal(raw, &bin); err != nil {
+		return fmt.Errorf("%s: bin: %w", path, err)
+	}
+	bins, ok := bin.(map[string]any)
 	if !ok {
-		bins = map[string]any{"gemini": pkg.Bin}
+		bins = map[string]any{"gemini": bin}
 	}
 	for name, bin := range bins {
 		if bin != "bundle/gemini.js" {
@@ -333,6 +350,33 @@ func CheckGeminiBin(dir string) error {
 		return fmt.Errorf("%s: no bin", path)
 	}
 	return nil
+}
+
+// envPackageKeys counts each key of the top-level object of a JSON
+// document; it fails on anything but one object.
+func envPackageKeys(data []byte) (map[string]int, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return nil, cmp.Or(err, errors.New("no object"))
+	}
+	keys := map[string]int{}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		keys[key.(string)]++
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	} else if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("more than one value")
+	}
+	return keys, nil
 }
 
 // envEntryID is what an entry must keep to keep its class.
@@ -568,9 +612,10 @@ func ReconcileEnvInventory(root, dir string) ([]string, error) {
 // guard admits for a changed family or dynamic entry of class old ("" if new):
 // recorded unless a review classed it or envObjectKey holds, pinned for a
 // family that was pinned, or "", which waits for a review, as each load of a
-// file or package outside the bundle (envJudge) does.
+// file or package outside the bundle (envJudge) and each key of envHeldKeys
+// or envRunKey does.
 func envReconcileClass(kind, key, old string) string {
-	if slices.ContainsFunc(envHeldKeys, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) {
+	if slices.ContainsFunc(envHeldKeys, func(prefix string) bool { return strings.HasPrefix(key, prefix) }) || envRunKey(key) {
 		return ""
 	}
 	if kind != "name" && (old == envClassRecorded || old == "") && !envObjectKey(key) {
@@ -580,10 +625,26 @@ func envReconcileClass(kind, key, old string) string {
 }
 
 // envHeldKeys start the dynamic entries that the scan holds for a review
-// (envLoadCheck): a load outside the bundle, and what may change a child's
-// env or how Node starts it. A read of /proc/*/environ is held as an object
-// key (envObjectKey) is.
-var envHeldKeys = []string{"load ", "options ", "envPairs", "process binding", "pass process.env to ", "NODE_OPTIONS ", "NODE_OPTIONS=", "execArgv "}
+// (envLoadCheck): a load outside the bundle, what may change a child's env or
+// how Node starts it, what runs code or a child (run), a write of process.env
+// and a file that the scan cannot read whole (unsure). A read of
+// /proc/*/environ is held as an object key (envObjectKey) is.
+var envHeldKeys = []string{"load ", "options ", "envPairs", "process binding", "pass process.env to ", "NODE_OPTIONS ", "NODE_OPTIONS=", "execArgv ", "run ", "write ", "unsure "}
+
+// envRunKeys are the dynamic entries of text (envRoutes) that may run code,
+// load what the scan cannot name or change what Node does: eval, Function,
+// a vm Script or module, a constructor call, require or import of a computed
+// name, a module hook and a prototype write. Node refuses a string for
+// setTimeout, setInterval and setImmediate, so those stay recorded.
+var envRunKeys = map[string]bool{"eval(...)": true, "Function(...)": true, "Script(...)": true, "SourceTextModule(...)": true, "compileFunction(...)": true, "_compile(...)": true, "constructor(...)": true, "require(...)": true, "import(...)": true, "register(...)": true, "registerHooks(...)": true, "inspector(...)": true, "vm(...)": true, "worker_threads(...)": true, "prototype written": true}
+
+// envRunKey reports whether a dynamic entry waits for a review at any change:
+// a key of envRunKeys, a runIn*Context call, and process, the global object
+// or a variable that may hold either handed out or taken by a computed key.
+// Each is reviewed, never recorded, so that any new use waits for a review.
+func envRunKey(key string) bool {
+	return envRunKeys[key] || strings.HasPrefix(key, "runIn") && strings.HasSuffix(key, "Context(...)") || strings.HasSuffix(key, " handed out") || strings.HasSuffix(key, "[...]")
+}
 
 // envObjectEnvRE finds an env member or a variable named env or ending in Env,
 // envObjectWordRE each word of a key, and envObjectMemberRE the object of a

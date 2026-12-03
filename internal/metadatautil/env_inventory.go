@@ -1845,22 +1845,8 @@ var envLoadCallees = []string{"equire", "import", "fork", "Worker", "spawn", "sp
 // arguments, such as a script that spawn hands node, or in the value that a
 // variable that is the whole of the first argument is assigned. A path that
 // names no data file in a string, such as a config path, stays a dynamic
-// require(...) or import(...) entry. strict, for a file that does not parse,
-// so that the syntax tree cannot check its loads (envLoadCheck), also takes a
-// target in quotes that envJudge, from the file at file, refuses or holds, or
-// one with an escape.
-// envStrictAllowed reports whether envDataLoad may take a whole target of a
-// load of kind in a file that does not parse: envJudge takes it, with a fork,
-// Worker or dlopen path from the working directory, and holds none of it.
-func envStrictAllowed(text string, kind byte, file string) bool {
-	if kind == 'f' || kind == 'd' {
-		file = ""
-	}
-	hold, ok := envJudge(text, true, kind, true, false, file, false)
-	return ok && hold == ""
-}
-
-func envDataLoad(src string, strict bool, file string) string {
+// require(...) or import(...) entry.
+func envDataLoad(src string) string {
 	bound := map[string]string{}
 	for _, word := range envLoadCallees {
 		for from := 0; ; {
@@ -1882,18 +1868,10 @@ func envDataLoad(src string, strict bool, file string) string {
 				callee += "(" + args + ")"
 				args, _ = envArguments(src, then)
 			}
-			arg, second, _ := strings.Cut(args, ",")
-			if word == "dlopen" {
-				arg, _, _ = strings.Cut(second, ",")
-			}
-			kind := map[bool]byte{true: 'm'}[word == "equire" || word == "import"]
-			trimmed := strings.TrimSpace(arg)
-			m := envQuotedRE.FindStringSubmatch(trimmed)
-			quoted := trimmed != "" && strings.IndexByte("\"'`", trimmed[0]) >= 0
-			if envNamesData(args) || strict && quoted && (m == nil || !envStrictAllowed(firstGroup(m), cmp.Or(kind, envLoader(word)), file)) {
+			if envNamesData(args) {
 				return callee + "(" + args + ")"
 			}
-			arg, _, _ = strings.Cut(args, ",")
+			arg, _, _ := strings.Cut(args, ",")
 			if trimmed := strings.TrimSpace(arg); envNameRE.MatchString(strings.TrimPrefix(trimmed, "$")) {
 				bound[trimmed] = callee + "(" + args + ")"
 			}
@@ -2066,7 +2044,7 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 			return err
 		}
 		read += int64(len(data))
-		if call := envDataLoad(string(data), false, ""); call != "" {
+		if call := envDataLoad(string(data)); call != "" {
 			return fmt.Errorf("%s: %s loads a data file, which Node may run unscanned", path, call)
 		}
 		rel, _ := filepath.Rel(dir, path)
@@ -2083,7 +2061,7 @@ func readBundleEnv(dir string, byteLimit int64, fileLimit int) ([]EnvInventoryEn
 	}
 	entries, _, load := parseBundleEnv(src.String(), names)
 	if load != "" {
-		return nil, fmt.Errorf("%s/%s loads a file outside the bundle or one that need not be JavaScript, which Node may run unscanned", dir, load)
+		return nil, fmt.Errorf("%s/%s", dir, load)
 	}
 	return entries, nil
 }

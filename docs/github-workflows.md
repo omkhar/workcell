@@ -377,6 +377,8 @@ A lockfile change to any other package, for example a new transitive dependency,
 The guard in `internal/metadatautil/upstream_refresh_scope_guard.go` reads these env changes together.
 A pin needs a new pinned name and a restamp, and fails for a name that bash or the loader reads.
 An entry keeps its class at the same count and fingerprint. It becomes `recorded` only if it was or is new, and is no env object.
+A `run`, `write` or `unsure` entry never becomes `recorded`, and the guard fails a bump that records one.
+Neither does an entry that `envRunKey` in `internal/metadatautil/env_inventory_check.go` names, such as `eval(...)`, `require(...)` or `p handed out`.
 
 `publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).
 If the guard passes, it leaves the PR for `bot-merge.yml`, which runs the guard again.

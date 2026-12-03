@@ -323,6 +323,17 @@ The fixes are below.
   `internal/metadatautil/env_ast.go` fails on a literal one that hands Node
   code. It names an env read through `Reflect.get`, a descriptor, a copy, a
   `Map`, a nested pattern, `k[0]` or `[process.env].map`.
+- `internal/metadatautil/env_ast.go` holds each Gemini use of a module that
+  runs code, such as `child_process`, `inspector` or `vm`, for a review. It
+  also holds a `shell` option, a Node child, a new `execArgv` and each write
+  of `process.env`. It holds a load of a name that it cannot read and each
+  `process.getBuiltinModule`. The env inventory check fails on a bundle file
+  that the parser refuses (`internal/metadatautil/env_ast.go`). It fails on a
+  `bin`, `main`, `exports` or `imports` key of the Gemini `package.json` in
+  another case or twice (`internal/metadatautil/env_inventory_check.go`).
+- `envRunKey` in `internal/metadatautil/env_inventory_check.go` holds each
+  change to `eval`, `Function`, a computed `require` or `import` and a
+  prototype write. It also holds `process` or an alias of it handed out.
 
 ### Fixed
 

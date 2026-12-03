@@ -216,8 +216,9 @@ func TestReconcileEnvInventory(t *testing.T) {
 	}
 	// The test wrapper does not set TMPDIR, so it waits too. A bash, loader
 	// or glibc name waits, and so does a name that the runtime sets, a
-	// changed entry that a review classed and an env object, recorded or new.
-	if want := []string{"name A-B", "name IFS", "name IMAGE_ONE", "name LD_BIND_NOW", "name LIB_ONE", "name POSIXLY_CORRECT", "name TMPDIR", "name UID", "dynamic env: hook.env", "dynamic env: tool.env", "dynamic hook.env", "dynamic key", "dynamic tool.env"}; !slices.Equal(held, want) {
+	// changed entry that a review classed, eval and an env object, recorded
+	// or new.
+	if want := []string{"name A-B", "name IFS", "name IMAGE_ONE", "name LD_BIND_NOW", "name LIB_ONE", "name POSIXLY_CORRECT", "name TMPDIR", "name UID", "dynamic env: hook.env", "dynamic env: tool.env", "dynamic eval(...)", "dynamic hook.env", "dynamic key", "dynamic tool.env"}; !slices.Equal(held, want) {
 		t.Errorf("held = %q, want %q", held, want)
 	}
 	wrapper, _ := os.ReadFile(wrapperPath)
@@ -230,7 +231,7 @@ func TestReconcileEnvInventory(t *testing.T) {
 		t.Errorf("wrapper mode = %v (%v), want it kept", info.Mode(), err)
 	}
 	fixture, _ := os.ReadFile(EnvFixturePath(root))
-	for _, line := range []string{"name\tTERM\tui\n", "name\tNEW_ONE\tpinned\n", "name\tnew_two\tpinned\n", "name\tPINNED_ONE\tpinned\n", "name\tSET_ONE\tset\n", "name\tLD_PRELOAD\tset\n", "name\tLOOP_LOGS_HEADERS\tpinned\n", "name\t_\truntime\n", "name\tLANG\tterminal\n", "name\tPAGER\tagent-reach\n", "name\tUV_THREADPOOL_SIZE\truntime\n", "name\tA-B\tunclassified\n", "\ndynamic\tkey\tunclassified\t", "\ndynamic\thook.env\tunclassified\t", "\ndynamic\ttool.env\tunclassified\t", "\ndynamic\tother\trecorded\t", "\ndynamic\teval(...)\trecorded\t", "\nreason\trecorded\t" + envRecordedReason + "\n", "\nreason\tspare\t"} {
+	for _, line := range []string{"name\tTERM\tui\n", "name\tNEW_ONE\tpinned\n", "name\tnew_two\tpinned\n", "name\tPINNED_ONE\tpinned\n", "name\tSET_ONE\tset\n", "name\tLD_PRELOAD\tset\n", "name\tLOOP_LOGS_HEADERS\tpinned\n", "name\t_\truntime\n", "name\tLANG\tterminal\n", "name\tPAGER\tagent-reach\n", "name\tUV_THREADPOOL_SIZE\truntime\n", "name\tA-B\tunclassified\n", "\ndynamic\tkey\tunclassified\t", "\ndynamic\thook.env\tunclassified\t", "\ndynamic\ttool.env\tunclassified\t", "\ndynamic\tother\trecorded\t", "\ndynamic\teval(...)\tunclassified\t", "\nreason\trecorded\t" + envRecordedReason + "\n", "\nreason\tspare\t"} {
 		if !strings.Contains(string(fixture), line) {
 			t.Errorf("fixture lacks %q:\n%s", line, fixture)
 		}

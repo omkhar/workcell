@@ -234,6 +234,21 @@ It also covers a `NODE_OPTIONS` or `execArgv` value it cannot read, and a read o
 The `child-env` reason in `tests/fixtures/env/gemini.txt` is the reviewed list of the held entries.
 A name read through `Reflect.get`, a descriptor, a copy, a `Map`, a nested pattern, `k[0]` or `[process.env].map` is listed.
 
+`envLoadCheck.run` in `internal/metadatautil/env_ast.go` holds each use of a module that runs code.
+Such modules are `child_process`, `worker_threads`, `inspector`, `vm`, `v8` and `sqlite`, among others.
+It also holds `process.kill`, `process.execve`, `process.getBuiltinModule` and a module path internal such as `Module._resolveFilename`.
+It holds a load whose name it cannot read, such as `r(name)` for a `createRequire` result `r`.
+
+The same check holds a `shell`, `execPath`, `argv0` or `eval` option and a child that starts Node.
+It holds a `fork` or `Worker` whose `execArgv` is not `process.execArgv`.
+`envLoadCheck.write` holds each write, delete or `Object.assign` of `process.env` or of a name in it.
+
+Reconcile keeps no class for these entries.
+`envRunKey` in `internal/metadatautil/env_inventory_check.go` names the text entries that it also holds at any change.
+These are `inspector(...)`, `eval(...)`, `Function(...)`, a computed `require(...)` or `import(...)`, `prototype written`, and `process` or an alias of it handed out, such as `p handed out`.
+The `code-run` and `env-write` reasons in `tests/fixtures/env/gemini.txt` list the reviewed ones.
+`envASTScan` in `internal/metadatautil/env_ast.go` fails the scan on a file that the parser refuses or that panics the walk.
+
 The scan folds a template, a `+`, `path.join`, `new URL`, `fileURLToPath` and `String.fromCharCode` to the path that they give.
 A path that names no file in a string stays a recorded dynamic `require(...)` or `import(...)` entry.
 `CheckGeminiBin` in `internal/metadatautil/env_inventory_check.go` fails unless each `bin` of the Gemini `package.json` is `bundle/gemini.js`, the file that the scan reads.

@@ -1473,6 +1473,13 @@ func (a *envAST) analyze(ast *js.AST) {
 	a.place(len(a.buf))
 }
 
+// envUnparsed is the load refused for a file that the parser refuses or fails
+// on: the check cannot see what such a file loads or runs.
+const envUnparsed = "the parser refuses it or fails on it"
+
+// envOutside follows a load that envLoadCheck refuses.
+const envOutside = " loads a file outside the bundle or one that need not be JavaScript, which Node may run unscanned"
+
 // envASTFile reads the file at at of the bundle, or reports it does not parse.
 func envASTFile(text string, at int, file string) (a *envAST, ok bool) {
 	a = &envAST{buf: make([]byte, len(text), len(text)+1)}
@@ -1489,9 +1496,10 @@ func envASTFile(text string, at int, file string) (a *envAST, ok bool) {
 	}
 	a.analyze(ast)
 	a.settle(at)
-	check := &envLoadCheck{a: a, file: file, callees: map[js.IExpr]bool{}, aliases: map[*js.Var]byte{}, named: map[string]byte{}, browser: map[any]bool{}, modules: map[string]bool{}, written: map[js.IExpr]bool{}, environs: map[js.INode]bool{}}
+	check := &envLoadCheck{a: a, file: file, callees: map[js.IExpr]bool{}, aliases: map[*js.Var]byte{}, named: map[string]byte{}, browser: map[any]bool{}, modules: map[string]bool{}, written: map[js.IExpr]bool{}, environs: map[js.INode]bool{}, runs: map[int]string{}, imports: map[string]string{}, seen: map[string]int{}, found: map[string][]int{}}
 	js.Walk(&envAliasWalk{c: check}, ast)
 	check.bind()
+	check.ranModules = map[js.IExpr]string{}
 	js.Walk(check, ast)
 	a.load, a.sites = check.refused, check.sites
 	return a, true
@@ -1512,8 +1520,8 @@ func (a *envAST) settle(at int) {
 // envASTScan reads each file of src, before its line ends change, with envAST:
 // a receiver for each use of a variable that holds process.env, each constant
 // key by its offset, the lookups of the arguments of each helper call, and
-// the first load that envLoadCheck, or envDataLoad for a file that does not
-// parse, refuses.
+// the first load that envLoadCheck refuses (with envOutside), or envUnparsed
+// for a file that does not parse, each after the name of its file.
 func envASTScan(src string, files []string, add func(string, bool) bool, families, dynamic envUses) (reads []envReceiver, keys map[int]string, lookups []envLookup, load string) {
 	keys = map[int]string{}
 	at := 0
@@ -1525,17 +1533,18 @@ func envASTScan(src string, files []string, add func(string, bool) bool, familie
 		shellScanned.Add(uint64(2 * len(text)))
 		a, ok := envASTFile(text, start, name)
 		if !ok {
-			// A file past the parser (over 1000 nested expressions, say) is
-			// unsure by its text: any change to it is a new entry.
+			// A file past the parser (over 1000 nested expressions, say),
+			// or one that panics the walk, is unsure by its text, and the
+			// check cannot read what it loads or runs: the read refuses it.
 			sum := sha256.Sum256([]byte(text))
 			dynamic.add("unsure parse-error "+name+" "+hex.EncodeToString(sum[:6]), start)
-			if call := envDataLoad(text, true, name); call != "" && load == "" {
-				load = name + ": " + call
+			if load == "" {
+				load = name + ": " + envUnparsed + ", so the scan cannot see what it loads or runs"
 			}
 			continue
 		}
 		if a.load != "" && load == "" {
-			load = name + ": " + a.load
+			load = name + ": " + a.load + envOutside
 		}
 		for _, site := range a.sites {
 			dynamic.add(site.key, start+max(0, site.at))
@@ -1670,6 +1679,14 @@ type envLoadCheck struct {
 	modules  map[string]bool   // a name bound to node:module (nodeModule)
 	written  map[js.IExpr]bool // a member an assignment sets, which binding does not read
 	environs map[js.INode]bool // what a held /proc/*/environ path holds
+	runs     map[int]string    // what a declared variable, by the offset of its name, runs (runOf)
+	imports  map[string]string // what an import binds a name to run; the parser declares no import
+	anchor   int               // the end of the last literal that the walk passed (at)
+	seen     map[string]int    // how many names of each the walk passed since
+	scanned  int               // how far place read the text since anchor
+	found    map[string][]int  // the identifiers of each name that it read there
+	// ranModules holds runModule's answers once the bindings are all made.
+	ranModules map[js.IExpr]string
 }
 
 // envSite is a dynamic entry key and the offset of its use in the file.
@@ -1678,10 +1695,33 @@ type envSite struct {
 	at  int
 }
 
+// Enter checks n, then walks a call or new from its callee on, in the order of
+// the text, so that place finds each name.
 func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
+	if c.enter(n) == nil {
+		return nil
+	}
+	switch n := n.(type) {
+	case *js.CallExpr:
+		js.Walk(c, n.X)
+		js.Walk(c, &n.Args)
+	case *js.NewExpr:
+		js.Walk(c, n.X)
+		if n.Args != nil {
+			js.Walk(c, n.Args)
+		}
+	default:
+		return c
+	}
+	return nil
+}
+
+func (c *envLoadCheck) enter(n js.INode) js.IVisitor {
 	if c.refused != "" || c.shim(n) {
 		return nil
 	}
+	defer c.pass(n)
+	c.run(n)
 	if call, ok := n.(*js.CallExpr); ok {
 		if _, y := envMember(envUnwrap(call.X)); envPageCalls[c.key(y)] || envPageCalls[envPath(call.X)] {
 			for _, arg := range call.Args.List {
@@ -1729,6 +1769,9 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 			args = append(args, n.Args.List[i].Value)
 		}
 	}
+	if call, ok := n.(*js.CallExpr); ok && c.ran(call.X) != "" { // import {spawn as s} from "node:child_process"
+		name = c.ran(call.X)
+	}
 	if name = name[strings.LastIndexByte(name, '.')+1:]; name == "import" {
 		kind = 'm'
 	} else if strings.EqualFold(strings.Trim(name, "_$0123456789"), "createRequire") {
@@ -1755,6 +1798,9 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 	}
 	target := map[byte]int{'d': 1}[kind]
 	node := kind == 'p' && len(args) > 0 && c.node(args[0])
+	if node { // a Node child need not start with the env guard
+		c.hold("run node child", n)
+	}
 	for i, arg := range args {
 		texts, list := map[string]bool{}, []js.IExpr{arg}
 		if array, ok := arg.(*js.ArrayExpr); ok && kind == 'p' && i == 1 {
@@ -1764,6 +1810,8 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 			}
 		} else if i != target {
 			continue
+		} else if (kind == 'm' || kind == 'd') && c.a.loadOpen(arg, 0) {
+			c.hold("run load (computed)", arg) // a name that the check cannot read
 		}
 		file := c.file
 		if (kind == 'f' || kind == 'd') && !envFileRelative(arg) {
@@ -1777,6 +1825,9 @@ func (c *envLoadCheck) Enter(n js.INode) js.IVisitor {
 			}
 		}
 		for _, text := range slices.Sorted(maps.Keys(texts)) {
+			if kind == 'm' && envRunModules[strings.TrimPrefix(text, "node:")] {
+				c.hold("run load "+strings.TrimPrefix(text, "node:"), arg)
+			}
 			if hold, ok := c.judge(text, texts[text], kind, i == target, node, file); !c.take(name, text, arg, hold, ok) {
 				return nil
 			}
@@ -1831,10 +1882,20 @@ func (c *envLoadCheck) options(n js.INode, kind byte) {
 					c.hold("options "+c.a.summary(arg.Value, 0), arg.Value)
 					break
 				}
+				key := c.key(c.propertyKey(property.Name))
+				if envRunOptions[key] {
+					c.hold("run option "+key, property.Name)
+				} else if x, y := envMember(envUnwrap(property.Value)); key == "execArgv" && kind == 'f' && (!c.processOnly(x) || c.key(y) != "execArgv") {
+					c.hold("run execArgv "+c.a.summary(property.Value, 0), property.Name) // not the env guard's own
+				}
 			}
 		}
 	}
 }
+
+// envRunOptions are the options of spawn, execFile, fork or Worker that run
+// a shell, another program as Node, or a string as code.
+var envRunOptions = map[string]bool{"shell": true, "execPath": true, "argv0": true, "eval": true}
 
 // envPlainValue reports whether e is a literal other than a string, or
 // undefined.
@@ -1849,8 +1910,9 @@ func envPlainValue(e js.IExpr) bool {
 }
 
 // child holds for review what may change a child's env or how Node starts
-// it: an envPairs member or key, process.binding or _linkedBinding, a call
-// that takes process.env itself (envEnvCalls aside), a NODE_OPTIONS or
+// it: an envPairs member or key, process.binding or _linkedBinding, a write
+// of process.env (write), a call that takes process.env itself (envEnvCalls
+// aside), a NODE_OPTIONS or
 // execArgv key, member, Reflect.set, defineProperty or fromEntries pair set
 // to anything but a literal, and a read of /proc/*/environ, the whole
 // environment. A literal NODE_OPTIONS or
@@ -1864,6 +1926,9 @@ func (c *envLoadCheck) child(n js.INode) {
 			if !envEnvCalls[path] && c.a.is(c.a.of(arg.Value), envKindEnv) {
 				c.hold("pass process.env to "+cmp.Or(path, "a call"), arg.Value)
 			}
+		}
+		if envWrites[path] && envArg(n, 0) != nil && c.a.is(c.a.of(envArg(n, 0)), envKindEnv) {
+			c.hold("write process.env by "+path, n)
 		}
 		switch path {
 		case "Reflect.set": // Reflect.set(env, "NODE_OPTIONS", v)
@@ -1882,8 +1947,13 @@ func (c *envLoadCheck) child(n js.INode) {
 		if n.Name != nil {
 			c.flag(c.key(c.propertyKey(n.Name)), n.Value, n.Value)
 		}
+	case *js.UnaryExpr:
+		if n.Op == js.DeleteToken || n.Op == js.PreIncrToken || n.Op == js.PreDecrToken || n.Op == js.PostIncrToken || n.Op == js.PostDecrToken {
+			c.write(n.X, n)
+		}
 	case *js.BinaryExpr:
 		if slices.Contains(envAssignOps, n.Op) {
+			c.write(n.X, n)
 			if _, y := envMember(envUnwrap(n.X)); y != nil {
 				value := n.Y
 				if n.Op != js.EqToken {
@@ -1912,9 +1982,43 @@ func (c *envLoadCheck) child(n js.INode) {
 	}
 }
 
+// envWrites are the calls that set, define or delete a key of their first
+// argument, or replace its prototype.
+var envWrites = map[string]bool{"Object.assign": true, "Object.defineProperty": true, "Object.defineProperties": true, "Object.setPrototypeOf": true, "Reflect.set": true, "Reflect.defineProperty": true, "Reflect.deleteProperty": true, "Reflect.setPrototypeOf": true}
+
+// write holds an assignment, delete, ++ or -- of x when it is process.env, a
+// key of it, or such a target in a pattern: the env guard fixes the names
+// that Gemini started with, but Gemini's own write of one changes what it and
+// each child reads.
+func (c *envLoadCheck) write(x js.IExpr, at js.INode) {
+	switch n := envUnwrap(x).(type) {
+	case *js.ObjectExpr:
+		for _, property := range n.List {
+			c.write(property.Value, at)
+		}
+		return
+	case *js.ArrayExpr:
+		for _, element := range n.List {
+			c.write(element.Value, at)
+		}
+		return
+	case *js.BinaryExpr:
+		if n.Op == js.EqToken { // a default in a pattern
+			c.write(n.X, at)
+		}
+		return
+	}
+	if _, local := envUnwrap(x).(*js.Var); local { // a variable that held process.env now holds another
+	} else if c.a.is(c.a.of(x), envKindEnv) {
+		c.hold("write process.env", at)
+	} else if object, y := envMember(envUnwrap(x)); y != nil && c.a.is(c.a.of(object), envKindEnv) {
+		c.hold("write process.env."+cmp.Or(c.memberKey(envUnwrap(x)), "[...]"), at)
+	}
+}
+
 // binding holds a read of process.binding or process._linkedBinding, which
-// reach Node's internals past the child_process module: a member, or a key of
-// a pattern that takes process apart.
+// reach Node's internals past the child_process module, and of a member of
+// envProcessRuns: a member, or a key of a pattern that takes process apart.
 func (c *envLoadCheck) binding(n js.INode) {
 	var keys []string
 	switch n := n.(type) {
@@ -1941,7 +2045,18 @@ func (c *envLoadCheck) binding(n js.INode) {
 	if slices.Contains(keys, "binding") || slices.Contains(keys, "_linkedBinding") {
 		c.hold("process binding", n)
 	}
+	for _, key := range keys {
+		if envProcessRuns[key] {
+			c.hold("run process."+key, n)
+		}
+	}
 }
+
+// envProcessRuns are the members of process that start Node's inspector (a
+// signal to a process, _debugProcess), replace the process with another
+// program, load a native addon or an env file, or hand out a built-in module
+// by a name (getBuiltinModule).
+var envProcessRuns = map[string]bool{"kill": true, "_kill": true, "execve": true, "_debugProcess": true, "_debugEnd": true, "dlopen": true, "loadEnvFile": true, "getBuiltinModule": true}
 
 // processOnly reports whether x is a process object (envProcessObject), or
 // a variable that may hold one, and not its env.
@@ -2213,9 +2328,10 @@ func init() {
 	}
 }
 
-// envNodeFlags are Node's options that load code or an env file; envProgram
-// Allowed refuses them, with their = form for any program.
-var envNodeFlags = []string{"-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-default-config-file", "-e", "--eval", "-p", "--print"}
+// envNodeFlags are Node's options that load code or an env file, or open a
+// debugger port through which any local process runs code; envProgramAllowed
+// refuses them, with their = form for any program.
+var envNodeFlags = []string{"-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "--experimental-config-file", "--experimental-default-config-file", "-e", "--eval", "-p", "--print", "--inspect", "--inspect-brk", "--inspect-wait", "--inspect-port", "--debug-port", "--debug", "--debug-brk"}
 
 // envScriptExts are the extensions of a file that Node runs as a script.
 var envScriptExts = []string{".js", ".mjs", ".cjs", ".node", ".ts", ".mts", ".cts"}
@@ -2399,6 +2515,18 @@ func (w envAliasWalk) Enter(n js.INode) js.IVisitor {
 		if node && n.Default != nil {
 			w.c.modules[string(n.Default)] = true
 		}
+		if run := strings.TrimPrefix(strings.Trim(string(n.Module), "\"'`"), "node:"); envRunModules[run] {
+			if n.Default != nil {
+				w.c.imports[string(n.Default)] = run
+			}
+			for _, alias := range n.List {
+				if name := cmp.Or(string(alias.Name), string(alias.Binding)); name == "*" || name == "default" {
+					w.c.imports[string(alias.Binding)] = run
+				} else {
+					w.c.imports[string(alias.Binding)] = run + "." + name
+				}
+			}
+		}
 		for _, alias := range n.List {
 			w.c.named[string(alias.Binding)] |= envLoaderKind(cmp.Or(string(alias.Name), string(alias.Binding)), true)
 			if node && (string(alias.Name) == "*" || string(alias.Name) == "default") {
@@ -2406,6 +2534,9 @@ func (w envAliasWalk) Enter(n js.INode) js.IVisitor {
 			}
 		}
 	case *js.BindingElement:
+		if n.Default != nil {
+			w.c.bindRun(n.Binding, n.Default)
+		}
 		if v, ok := n.Binding.(*js.Var); ok && n.Default != nil {
 			w.c.edges = append(w.c.edges, envAlias{v, n.Default, 0})
 			w.c.modules[string(v.Data)] = w.c.modules[string(v.Data)] || w.c.nodeModule(n.Default)
@@ -2420,6 +2551,7 @@ func (w envAliasWalk) Enter(n js.INode) js.IVisitor {
 		}
 		if envAssign(n.Op) {
 			w.c.pattern(n.X, n.Y, 0)
+			w.c.bindRun(envUnwrap(n.X), n.Y)
 		}
 	case *js.ForOfStmt:
 		w.c.pattern(n.Init, nil, 0)
@@ -2651,7 +2783,9 @@ func (c *envLoadCheck) text(k js.IExpr) string {
 	return name
 }
 
-// at returns the offset of the first literal or name of n, or -1.
+// at returns the offset of the first literal or name of n, or -1. Each use
+// of a variable shares the text of its first, so a name is placed as the next
+// identifier of its name after the last literal that the walk passed (pass).
 func (c *envLoadCheck) at(n js.INode) int {
 	at := -1
 	js.Walk(envFirst(func(n js.INode) bool {
@@ -2659,11 +2793,236 @@ func (c *envLoadCheck) at(n js.INode) int {
 		case *js.LiteralExpr:
 			at = c.a.offset(n.Data)
 		case *js.Var:
-			at = c.a.offset(n.Data)
+			at = c.place(string(n.Data))
 		}
 		return at < 0
 	}), n)
 	return at
+}
+
+// pass notes each literal and name that the walk passes, for place.
+func (c *envLoadCheck) pass(n js.INode) {
+	switch n := n.(type) {
+	case *js.LiteralExpr:
+		c.anchorAt(c.a.offset(n.Data), len(n.Data))
+	case *js.Var:
+		c.seen[string(n.Data)]++
+	case *js.ImportStmt, *js.ExportStmt: // the names of an import or export are no variables
+		module := map[bool][]byte{true: nil}[false]
+		if i, ok := n.(*js.ImportStmt); ok {
+			module = i.Module
+		} else if e := n.(*js.ExportStmt); e.Module != nil {
+			module = e.Module
+		}
+		c.anchorAt(c.a.offset(module), len(module))
+	}
+}
+
+// anchorAt starts place over after a literal of size bytes at at.
+func (c *envLoadCheck) anchorAt(at, size int) {
+	if at >= c.anchor {
+		c.anchor, c.scanned = at+size, at+size
+		clear(c.seen)
+		clear(c.found)
+	}
+}
+
+// envPlaceReach bounds how far past a literal place reads.
+const envPlaceReach = 1 << 14
+
+// place returns the offset of the identifier name that the walk reaches next:
+// the one after the names of it that it passed since the last literal, or
+// that literal's end when the text within envPlaceReach holds no more. It
+// reads each byte after a literal once.
+func (c *envLoadCheck) place(name string) int {
+	end := min(len(c.a.buf), c.anchor+envPlaceReach)
+	for len(c.found[name]) <= c.seen[name] && c.scanned < end {
+		start := c.scanned
+		for c.scanned < end && (isEnvIdentByte(c.a.buf[c.scanned]) || c.a.buf[c.scanned] >= 0x80) {
+			c.scanned++
+		}
+		if c.scanned == start {
+			c.scanned++
+		} else if start == 0 || c.a.buf[start-1] != '.' {
+			c.found[string(c.a.buf[start:c.scanned])] = append(c.found[string(c.a.buf[start:c.scanned])], start)
+		}
+		shellScanned.Add(uint64(c.scanned - start))
+	}
+	if found := c.found[name]; len(found) > c.seen[name] {
+		return found[c.seen[name]]
+	}
+	return min(c.anchor, len(c.a.buf)-1)
+}
+
+// run holds each use of a module of envRunModules, or of a member of one, by
+// a name that runs bound (runModule), a member of process.mainModule, require
+// or module that Node resolves loads by (envModulePaths), and a key that
+// loads a native SQLite extension.
+func (c *envLoadCheck) run(n js.INode) {
+	switch n := n.(type) {
+	case *js.Var:
+		if run := c.ran(n); run != "" {
+			c.hold("run "+run, n)
+		}
+	case *js.DotExpr, *js.IndexExpr:
+		x, _ := envMember(n.(js.IExpr))
+		key := c.memberKey(n.(js.IExpr))
+		if module := c.runModule(x); module != "" && key != "default" {
+			c.hold("run "+module+"."+cmp.Or(key, "[...]"), n)
+		}
+		if this, ok := envUnwrap(x).(*js.LiteralExpr); ok && this.TokenType == js.ThisToken { // a field of the object's own
+		} else if envModulePaths[key] || key == "paths" && envModuleObjects[c.lastName(x)] {
+			c.hold("run Module."+key, n)
+		}
+		if envExtensionKeys[key] {
+			c.hold("run "+key, n)
+		}
+	case *js.Property:
+		if n.Name != nil && envExtensionKeys[c.key(c.propertyKey(n.Name))] {
+			key := c.key(c.propertyKey(n.Name))
+			c.hold("run "+key, n)
+		}
+	}
+}
+
+// envModulePaths are the members of node:module by which Node resolves and
+// compiles a load: one changed sends a later load anywhere.
+var envModulePaths = map[string]bool{"globalPaths": true, "_initPaths": true, "_nodeModulePaths": true, "_resolveFilename": true, "_findPath": true, "_pathCache": true, "_extensions": true, "_resolveLookupPaths": true, "_load": true, "_compile": true, "_preloadModules": true}
+
+// envExtensionKeys load a native SQLite extension (node:sqlite).
+var envExtensionKeys = map[string]bool{"loadExtension": true, "allowExtension": true, "enableLoadExtension": true}
+
+// envRunModules are the built-in modules that start a child, a worker, a
+// cluster, a test run, Node's inspector, a REPL, WASI or a trace, run a
+// string as code or load a native extension. Each load of one, and each use
+// of what it binds, is held for review.
+var envRunModules = map[string]bool{"child_process": true, "cluster": true, "inspector": true, "inspector/promises": true, "test": true, "sqlite": true, "repl": true, "wasi": true, "trace_events": true, "worker_threads": true, "vm": true, "v8": true}
+
+// ran returns what the variable e is bound to run (runOf), or "".
+func (c *envLoadCheck) ran(e js.IExpr) string {
+	if v, ok := envUnwrap(e).(*js.Var); ok && envRoot(v).Decl == js.NoDecl {
+		return c.imports[string(v.Data)]
+	} else if ok {
+		return c.runs[c.a.offset(envRoot(v).Data)]
+	}
+	return ""
+}
+
+// memberKey returns the key of a member: its name, or what a computed key
+// folds to (text).
+func (c *envLoadCheck) memberKey(e js.IExpr) string {
+	switch n := e.(type) {
+	case *js.DotExpr:
+		return c.key(n.Y)
+	case *js.IndexExpr:
+		return c.text(n.Y)
+	}
+	return ""
+}
+
+// runOf returns what e runs: a module of envRunModules (runModule), a member
+// of one, or a member of process in envProcessRuns, as module.member; or "".
+func (c *envLoadCheck) runOf(e js.IExpr) string {
+	if module := c.runModule(e); module != "" {
+		return module
+	} else if run := c.ran(e); run != "" {
+		return run
+	}
+	x, _ := envMember(envUnwrap(e))
+	if key := c.memberKey(envUnwrap(e)); x != nil && c.runModule(x) != "" && key != "" {
+		return c.runModule(x) + "." + key
+	} else if x != nil && c.processOnly(x) && envProcessRuns[key] {
+		return "process." + key
+	}
+	return ""
+}
+
+// runModule returns the module of envRunModules that e is: a name bound to
+// one, a require or import() of one, its .default, or an interop wrapper or
+// await around one; or "".
+func (c *envLoadCheck) runModule(e js.IExpr) string {
+	if module, ok := c.ranModules[e]; ok {
+		return module
+	}
+	module := c.runModuleOf(e)
+	if c.ranModules != nil {
+		c.ranModules[e] = module
+	}
+	return module
+}
+
+// envModuleObjects name what Node keeps the paths of a module's loads on.
+var envModuleObjects = map[string]bool{"module": true, "mainModule": true, "main": true}
+
+// lastName is the name of a variable, or the key of a member, that e is.
+func (c *envLoadCheck) lastName(e js.IExpr) string {
+	if v, ok := envUnwrap(e).(*js.Var); ok {
+		return string(v.Data)
+	}
+	return c.memberKey(envUnwrap(e))
+}
+
+// runModuleOf is runModule without the memo, which keeps a chain such as
+// .default.default from being read again at each of its links.
+func (c *envLoadCheck) runModuleOf(e js.IExpr) string {
+	switch n := envUnwrap(e).(type) {
+	case *js.Var:
+		if run := c.ran(n); envRunModules[run] {
+			return run
+		}
+	case *js.UnaryExpr:
+		if n.Op == js.AwaitToken {
+			return c.runModule(n.X)
+		}
+	case *js.DotExpr:
+		if c.key(n.Y) == "default" {
+			return c.runModule(n.X)
+		}
+	case *js.CallExpr:
+		if envInterop[envCallee(n)] && len(n.Args.List) > 0 {
+			return c.runModule(n.Args.List[0].Value)
+		}
+		module := ""
+		if x, ok := n.X.(*js.LiteralExpr); ok && x.TokenType == js.ImportToken || c.flows(n.X)&1 != 0 || envLoader(envCallee(n)) == 'm' {
+			c.a.loadTexts(envArg(n, 0), 0, func(text string, _ bool) {
+				if text = strings.TrimPrefix(text, "node:"); envRunModules[text] {
+					module = text
+				}
+			})
+		}
+		return module
+	}
+	return ""
+}
+
+// bindRun binds the variables that a binding or an assignment of what runs
+// (runOf) gives: the whole of it, or a key that a pattern takes from a module
+// or from process.
+func (c *envLoadCheck) bindRun(x js.INode, from js.IExpr) {
+	module, process := c.runModule(from), c.processOnly(from)
+	bind := func(v any, key string) {
+		if v, ok := v.(*js.Var); ok && (module != "" || process && envProcessRuns[key]) {
+			c.runs[c.a.offset(envRoot(v).Data)] = cmp.Or(module, "process") + "." + key
+		}
+	}
+	switch x := x.(type) {
+	case *js.Var:
+		if run := c.runOf(from); run != "" {
+			c.runs[c.a.offset(envRoot(x).Data)] = run
+		}
+	case *js.BindingObject:
+		for _, item := range x.List {
+			if item.Key != nil {
+				bind(item.Value.Binding, c.key(c.propertyKey(item.Key)))
+			}
+		}
+	case *js.ObjectExpr:
+		for _, property := range x.List {
+			if property.Name != nil {
+				bind(envUnwrap(property.Value), c.key(c.propertyKey(property.Name)))
+			}
+		}
+	}
 }
 
 // envUnescape reads the escapes of a JavaScript string or name, and keeps a
@@ -2902,6 +3261,24 @@ func (a *envAST) summary(e js.IExpr, depth int) string {
 		return a.summary(n.X, depth+1) + " " + n.Op.String() + " " + a.summary(n.Y, depth+1)
 	}
 	return "..."
+}
+
+// loadOpen reports whether a branch of e (?:, || and ??) gives no string or
+// literal start that loadTexts or loadHeads reads, so that a load of e may
+// name any module or file.
+func (a *envAST) loadOpen(e js.IExpr, depth int) bool {
+	switch n := envUnwrap(e).(type) {
+	case *js.CondExpr:
+		return depth > 16 || a.loadOpen(n.X, depth+1) || a.loadOpen(n.Y, depth+1)
+	case *js.BinaryExpr:
+		if n.Op == js.OrToken || n.Op == js.NullishToken {
+			return depth > 16 || a.loadOpen(n.X, depth+1) || a.loadOpen(n.Y, depth+1)
+		}
+	}
+	read := false
+	a.loadTexts(e, depth, func(string, bool) { read = true })
+	a.loadHeads(e, depth, func(string) { read = true })
+	return !read
 }
 
 // loadHeads passes yield the literal start of each + or template in e that

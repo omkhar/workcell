@@ -850,8 +850,8 @@ func TestReadBundleEnvRefusesSymlinks(t *testing.T) {
 
 	bundle := t.TempDir()
 	mustWriteText(t, filepath.Join(bundle, "a.js"), `x = "SPLIT_NAME"`)
-	mustWriteText(t, filepath.Join(bundle, "b.js"), `in process.env;`)
-	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "unsure parse-error b.js 118c129df609" }) {
+	mustWriteText(t, filepath.Join(bundle, "b.js"), `y in process.env;`)
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Key == "SPLIT_NAME" }) {
 		t.Fatalf("ReadBundleEnv() = %v, %v; want no name across files", entries, err)
 	}
 	for _, link := range []string{"link.js", "link.txt", "dir"} {
@@ -911,8 +911,8 @@ func TestReadBundleEnvRefusesDataLoads(t *testing.T) {
 	bundle := t.TempDir()
 	mustWriteText(t, filepath.Join(bundle, "a.js"), strings.Join([]string{
 		`process.env.A;`, `require("./data.json"); require("fs"); import("./chunk.js");`,
-		`const c = "/etc/x.json"; require(c); fs.readFileSync("README.md"); p.require; x.import("a.md");`,
-		`requireX("a.md"); xequire("a.md"); const n = "notes.md"; require(m); spawn("git", ["log"]); #fork("a.md");`,
+		`const c = "./x.json"; require(c); fs.readFileSync("README.md"); p.require; x.import("a.md");`,
+		`requireX("a.md"); xequire("a.md"); const n = "notes.md"; require(m); spawn("git", ["log"]); class C { #fork() {} m() { this.#fork("a.md"); } }`,
 	}, "\n"))
 	if entries, err := ReadBundleEnv(bundle); err != nil || len(entries) == 0 || entries[0].Key != "A" {
 		t.Fatalf("ReadBundleEnv() with loads of code = %v, %v, want A", entries, err)
@@ -1147,7 +1147,7 @@ func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
 	} {
 		bundle := t.TempDir()
 		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.A;\n"+src)
-		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "need not be JavaScript") && !strings.Contains(err.Error(), "loads a data file") {
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "need not be JavaScript") && !strings.Contains(err.Error(), "loads a data file") && !strings.Contains(err.Error(), envUnparsed) {
 			t.Errorf("ReadBundleEnv() with %s = %v, want an error", src, err)
 		}
 	}
@@ -1173,8 +1173,8 @@ func TestReadBundleEnvRefusesNonScriptLoads(t *testing.T) {
 		t.Fatalf("ReadBundleEnv() with loads of scripts = %v, %v, want A", entries, err)
 	}
 	mustWriteText(t, filepath.Join(bundle, "b.js"), `require(x); (`)
-	if _, err := ReadBundleEnv(bundle); err != nil {
-		t.Fatalf("ReadBundleEnv() with a dynamic load in a file that does not parse = %v, want nil", err)
+	if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "b.js: "+envUnparsed) {
+		t.Fatalf("ReadBundleEnv() with a dynamic load in a file that does not parse = %v, want b.js refused", err)
 	}
 	mustWriteText(t, filepath.Join(bundle, "b.js"), `require(x ? "../A" : "../B");`)
 	if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), `require("../A")`) {
@@ -1330,7 +1330,7 @@ func TestReadBundleEnvHoldsChildEnv(t *testing.T) {
 	bundle := t.TempDir()
 	mustWriteText(t, filepath.Join(bundle, "a.mjs"), strings.Join([]string{
 		`process.env.A; spawn("git", ["log"], {cwd: "/x", stdio: "pipe", env: {A: "1"}}); spawn("git", ["x"]); spawn("git", ["x"], undefined);`,
-		`fork(__dirname + "/w.js", ["a"], {execArgv: ["--no-warnings"]}); new Worker(new URL("./w.js", import.meta.url), {workerData: 1});`,
+		`fork(__dirname + "/w.js", ["a"]); new Worker(new URL("./w.js", import.meta.url), {workerData: 1});`,
 		`spawn("git", [], {env: {NODE_OPTIONS: "--max-old-space-size=100"}}); x = "NODE_OPTIONS=--max-old-space-size=8192 npm run unit"; y = "NODE_OPTIONS";`,
 		`Object.keys(process.env); JSON.stringify(process.env); fs.readFileSync("/proc/self/status"); spawn("git", ["x"], null);`,
 		`Reflect.set(o, "a", 1); Object.defineProperty(o, "x", {}); Object.fromEntries([["a", 1], ["NODE_OPTIONS", "--max-old-space-size=1"], [1]]);`,
@@ -1379,5 +1379,199 @@ func TestReadBundleEnvKeyReads(t *testing.T) {
 	entries, err := ReadBundleEnv(bundle)
 	if err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key != "A" }) {
 		t.Errorf("ReadBundleEnv() with other objects = %v, %v, want the name A alone", entries, err)
+	}
+}
+
+// envHeld asserts that ReadBundleEnv holds each source for review under its
+// dynamic key, which the reconcile never classes.
+func envHeld(t *testing.T, cases map[string]string) {
+	t.Helper()
+	for src, want := range cases {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), "process.env.A;\n"+src)
+		entries, err := ReadBundleEnv(bundle)
+		if err != nil || !slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return e.Kind == "dynamic" && e.Key == want }) {
+			t.Errorf("ReadBundleEnv() with %s = %v, %v, want dynamic %s", src, entries, err, want)
+		}
+		if got := envReconcileClass("dynamic", want, envClassRecorded); got != "" {
+			t.Errorf("envReconcileClass(%s) = %q, want a review", want, got)
+		}
+	}
+}
+
+// A file that the parser refuses, or that panics the walk, is refused: the
+// check cannot see what it loads or runs, and an unsure entry is never
+// recorded.
+func TestReadBundleEnvRefusesUnparsedFiles(t *testing.T) {
+	t.Parallel()
+
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.A;")
+	mustWriteText(t, filepath.Join(bundle, "b.js"), strings.Repeat("(", 1100)+"1"+strings.Repeat(")", 1100)+`; import(home + "payload.mjs");`)
+	if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "b.js: "+envUnparsed) {
+		t.Errorf("ReadBundleEnv() with an unparsed file = %v, want a refusal", err)
+	}
+	for _, key := range []string{"unsure parse-error b.js 0123456789ab", "unsure place v"} {
+		if got := envReconcileClass("dynamic", key, envClassRecorded); got != "" {
+			t.Errorf("envReconcileClass(%s) = %q, want a review", key, got)
+		}
+	}
+}
+
+// Each use of an API that runs code or a child is held: a module of
+// envRunModules and what it binds, by any name, a member of process that
+// starts the inspector or replaces the process, a shell option, a native
+// extension, a module internal by which Node resolves a load, and the text
+// entries of the modules that run code, of eval, Function, a computed require
+// or import and the other ways to run a string, of a prototype write, and of
+// process, the global object or an alias of either handed out or taken by a
+// computed key.
+func TestReadBundleEnvHoldsCodeRuns(t *testing.T) {
+	t.Parallel()
+
+	envHeld(t, map[string]string{
+		`process.kill(process.pid, "SIGUSR1");`:                                          `run process.kill`,
+		`const {execve: e} = process; e("/bin/sh", []);`:                                 `run process.execve`,
+		`const k = process._debugProcess; k(1);`:                                         `run process._debugProcess`,
+		`import {execSync} from "node:child_process"; execSync("node /x.js");`:           `run child_process.execSync`,
+		`import {exec as e2} from "child_process"; e2("x");`:                             `run child_process.exec`,
+		`require("child_process").exec("x");`:                                            `run child_process.exec`,
+		`const cp = __toESM(__require("child_process")); (0, cp.default.execFile)("x");`: `run child_process.execFile`,
+		`const {execFileSync: f} = require("node:child_process"); f("x");`:               `run child_process.execFileSync`,
+		`import {spawn as s} from "node:child_process"; s("git", [], {shell: "/x/sh"});`: `run option shell`,
+		`spawn("git", [], {execPath: "/x"});`:                                            `run option execPath`,
+		`spawn("git", [], {argv0: "x"});`:                                                `run option argv0`,
+		`new Worker(__dirname + "/w.js", {eval: true});`:                                 `run option eval`,
+		`import cluster from "node:cluster"; cluster.setupPrimary({exec: "/x.js"});`:     `run cluster.setupPrimary`,
+		`import {run} from "node:test"; run({files: ["/x.js"]});`:                        `run test.run`,
+		`const {DatabaseSync} = require("node:sqlite"); new DatabaseSync(":memory:");`:   `run sqlite.DatabaseSync`,
+		`new D(":memory:", {allowExtension: true});`:                                     `run allowExtension`,
+		`db.loadExtension("/x.so");`:                                                     `run loadExtension`,
+		`import("node:inspector").then((i) => i.open(9229));`:                            `run load inspector`,
+		`import * as i from "node:inspector"; i.open(9229);`:                             `run inspector.open`,
+		`const M = require("node:module"); M.Module.globalPaths.unshift("/x");`:          `run Module.globalPaths`,
+		`module.paths.push("/x");`:                                                       `run Module.paths`,
+		`require.main.paths.unshift("/x");`:                                              `run Module.paths`,
+		`require("node:module")._initPaths();`:                                           `run Module._initPaths`,
+		`import vm from "node:vm"; vm.runInThisContext(s);`:                              `run vm.runInThisContext`,
+		`f(process);`:                              `process handed out`,
+		`x = require("inspector");`:                `inspector(...)`,
+		`const q = process; g(q);`:                 `q handed out`,
+		`const q = process; q[k]();`:               `q[...]`,
+		`const cp = require(name); cp.spawn("x");`: `require(...)`,
+		`import(name);`:                            `import(...)`,
+		`eval(atob(s));`:                           `eval(...)`,
+		`new Function(s)();`:                       `Function(...)`,
+		`(() => {}).constructor(s)();`:             `constructor(...)`,
+		`vm.runInNewContext(s);`:                   `runInNewContext(...)`,
+		`Object.prototype.shell = "/bin/sh";`:      `prototype written`,
+		`import {createRequire as c} from "node:module"; const r = c(import.meta.url); r(n).spawn("x");`: `run load (computed)`,
+		`require(c ? "./a.js" : n);`:                                                           `run load (computed)`,
+		`process.getBuiltinModule("child_process").spawn("x");`:                                `run process.getBuiltinModule`,
+		`async function f() { const cp = await import("node:child_process"); cp.spawn("x"); }`: `run child_process.spawn`,
+	})
+	if got := envReconcileClass("dynamic", "setTimeout(...)", envClassRecorded); got != envClassRecorded {
+		t.Errorf("envReconcileClass(setTimeout(...)) = %q, want recorded: Node runs no string", got)
+	}
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.mjs"), `process.env.A; let exec = /x/; exec.exec("y"); function f(spawn) { spawn(1); } this._extensions = {}; ext.loadExtensions(); o.paths = [];`)
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return strings.HasPrefix(e.Key, "run ") }) {
+		t.Errorf("ReadBundleEnv() with names that run nothing = %v, %v, want no run entry", entries, err)
+	}
+}
+
+// A held use is placed at the name that the walk reaches, not at a member of
+// the same name before it, so its fingerprint reads the code around the use.
+func TestReadBundleEnvPlacesHeldUses(t *testing.T) {
+	t.Parallel()
+
+	fingerprint := func(member string) string {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), "process.env.A;\nimport {spawn as s} from \"node:child_process\";\no."+member+";\n"+strings.Repeat("w();\n", 64)+"s(\"x\");\n")
+		entries, err := ReadBundleEnv(bundle)
+		for _, e := range entries {
+			if e.Key == "run child_process.spawn" {
+				return e.Context
+			}
+		}
+		t.Fatalf("ReadBundleEnv() = %v, %v, want run child_process.spawn", entries, err)
+		return ""
+	}
+	if one, two := fingerprint("s"), fingerprint("q"); one != two {
+		t.Errorf("the fingerprint of s(\"x\") changes with the member o.s before it: %q, %q", one, two)
+	}
+}
+
+// A child that runs Node is held, and a fork or Worker whose execArgv is not
+// the one it inherits, which carries the env guard; a debugger flag is
+// refused as a flag that loads code is.
+func TestReadBundleEnvHoldsNodeChildren(t *testing.T) {
+	t.Parallel()
+
+	envHeld(t, map[string]string{
+		`spawn(process.execPath, args, {});`:                                    `run node child`,
+		`execFile("node", ["-v"]);`:                                             `run node child`,
+		`fork(__dirname + "/gemini.js", [], {execArgv: []});`:                   `run execArgv ...`,
+		`new Worker(__dirname + "/w.js", {execArgv: ["--no-warnings"]});`:       `run execArgv ...`,
+		`fork(__dirname + "/w.js", [], {execArgv: process.execArgv.slice(1)});`: `run execArgv process.execArgv.slice()`,
+		`fork(__dirname + "/w.js", [], {execArgv: process.argv});`:              `run execArgv process.argv`,
+		`fork(__dirname + "/w.js", [], {execArgv: other.execArgv});`:            `run execArgv other.execArgv`,
+	})
+	for _, src := range []string{`spawn("node", ["--inspect=9230", "-v"]);`, `spawn("git", ["--inspect-brk=0"]);`, `spawn(process.execPath, ["--inspect", "x"]);`, `fork(__dirname + "/w.js", [], {execArgv: ["--inspect-port=1"]});`} {
+		bundle := t.TempDir()
+		mustWriteText(t, filepath.Join(bundle, "a.mjs"), "process.env.A;\n"+src)
+		if _, err := ReadBundleEnv(bundle); err == nil || !strings.Contains(err.Error(), "outside the bundle") {
+			t.Errorf("ReadBundleEnv() with %s = %v, want a refusal", src, err)
+		}
+	}
+}
+
+// A write of process.env, by name, by key, as a whole, through an alias, a
+// pattern, delete, ++ or a call that sets a key, is held apart from a read of
+// the name; a variable that held it and now holds another is no write.
+func TestReadBundleEnvHoldsEnvWrites(t *testing.T) {
+	t.Parallel()
+
+	envHeld(t, map[string]string{
+		`process.env.PATH = "/x:" + process.env.PATH;`:           `write process.env.PATH`,
+		`process.env["HOME"] ||= "/x";`:                          `write process.env.HOME`,
+		`delete process.env.HOME;`:                               `write process.env.HOME`,
+		`process.env.N++;`:                                       `write process.env.N`,
+		`const e = process.env; e[k] = 1;`:                       `write process.env.[...]`,
+		`({a: process.env.Q = 1} = o);`:                          `write process.env.Q`,
+		`process.env = {...process.env, X: "1"};`:                `write process.env`,
+		`Object.assign(process.env, {A: "1"});`:                  `write process.env by Object.assign`,
+		`Object.defineProperty(process.env, "X", {value: "1"});`: `write process.env by Object.defineProperty`,
+		`Reflect.deleteProperty(process.env, "X");`:              `write process.env by Reflect.deleteProperty`,
+		`Object.setPrototypeOf(process.env, p);`:                 `write process.env by Object.setPrototypeOf`,
+	})
+	bundle := t.TempDir()
+	mustWriteText(t, filepath.Join(bundle, "a.mjs"), `let e = process.env; e = {}; Object.assign({}, process.env); o.env = {}; x = process.env.A;`)
+	if entries, err := ReadBundleEnv(bundle); err != nil || slices.ContainsFunc(entries, func(e EnvInventoryEntry) bool { return strings.HasPrefix(e.Key, "write ") }) {
+		t.Errorf("ReadBundleEnv() with writes of copies = %v, %v, want no write entry", entries, err)
+	}
+}
+
+// A bin, main, exports or imports key in another case, or a second bin, is
+// refused: Go's struct decoding folds case and takes the last of two, while
+// the wrapper's jq reads .bin exactly.
+func TestCheckGeminiBinRefusesFoldedKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, json := range []string{
+		`{"bin": "README.md", "Bin": "bundle/gemini.js"}`, `{"BIN": "bundle/gemini.js"}`, `{"bin": "bundle/gemini.js", "Main": "x.js"}`,
+		`{"bin": "bundle/gemini.js", "EXPORTS": {}}`, `{"bin": "bundle/gemini.js", "Imports": {}}`, `{"bin": "x.js", "bin": "bundle/gemini.js"}`,
+		`{"bin": "bundle/gemini.js"} {}`, `["bin"]`,
+	} {
+		root := t.TempDir()
+		mustWriteText(t, filepath.Join(root, "package.json"), json)
+		if err := CheckGeminiBin(filepath.Join(root, "bundle")); err == nil {
+			t.Errorf("CheckGeminiBin() with %s = nil, want an error", json)
+		}
+	}
+	root := t.TempDir()
+	mustWriteText(t, filepath.Join(root, "package.json"), `{"name": "@google/gemini-cli", "bin": {"gemini": "bundle/gemini.js"}, "binary": 1, "mainly": 2}`)
+	if err := CheckGeminiBin(filepath.Join(root, "bundle")); err != nil {
+		t.Errorf("CheckGeminiBin() with other keys = %v, want nil", err)
 	}
 }
