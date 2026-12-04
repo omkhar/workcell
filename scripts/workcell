@@ -8578,12 +8578,15 @@ workspace_git_has_worktree_changes() {
     status --short --untracked-files=all)" ]]
 }
 
+# The index reads below use run_workspace_safe_git_command_in_dir. The Git
+# config of the workspace is workspace content, and Git runs the program that
+# core.fsmonitor names each time it reads an index.
 git_index_has_path() {
   local workspace="$1"
   local relative_path="$2"
 
   workspace_is_git_worktree "${workspace}" || return 1
-  run_clean_host_command git -C "${workspace}" ls-files --error-unmatch -- "${relative_path}" >/dev/null 2>&1
+  run_workspace_safe_git_command_in_dir "${workspace}" ls-files --error-unmatch -- "${relative_path}" >/dev/null 2>&1
 }
 
 # Print the stage-0 git index mode for a tracked path (e.g. 100644 regular,
@@ -8606,7 +8609,7 @@ git_index_path_mode() {
       printf '%s\n' "${mode}"
       return 0
     fi
-  done < <(run_clean_host_command git -C "${workspace}" ls-files -z --stage -- "${relative_path}")
+  done < <(run_workspace_safe_git_command_in_dir "${workspace}" ls-files -z --stage -- "${relative_path}")
   return 1
 }
 
@@ -8634,7 +8637,7 @@ git_index_materialize_regular_file() {
       found=1
       break
     fi
-  done < <(run_clean_host_command git -C "${workspace}" ls-files -z --stage -- "${relative_path}")
+  done < <(run_workspace_safe_git_command_in_dir "${workspace}" ls-files -z --stage -- "${relative_path}")
   [[ "${found}" -eq 1 ]] || return 1
 
   if [[ ${#oid} -lt 40 ]] || [[ ! "${oid}" =~ ^[0-9a-f]+$ ]]; then
@@ -8676,7 +8679,7 @@ git_index_populate_shadow_dir() {
 
   workspace_is_git_worktree "${workspace}" || return 1
   tracked_paths_file="$(mktemp "${CONTROL_PLANE_SHADOW_ROOT}/index-paths.XXXXXX")"
-  run_clean_host_command git -C "${workspace}" ls-files -z --cached -- "${relative_path}" >"${tracked_paths_file}"
+  run_workspace_safe_git_command_in_dir "${workspace}" ls-files -z --cached -- "${relative_path}" >"${tracked_paths_file}"
   if [[ ! -s "${tracked_paths_file}" ]]; then
     rm -f "${tracked_paths_file}"
     return 1
@@ -8750,7 +8753,9 @@ WORKSPACE_CONTROL_PLANE_NESTED_FILES=(.goosehints)
 
 # workspace_control_plane_nested_file_paths prints, NUL-separated, the
 # workspace-relative path of each WORKSPACE_CONTROL_PLANE_NESTED_FILES name in
-# the working tree or the Git index, at any depth.
+# the working tree or the Git index, at any depth. Git prints a stored index
+# path as it is, so an index path that is absolute or has a .. component
+# fails the read: a mask path built from it would leave the staging root.
 workspace_control_plane_nested_file_paths() {
   local workspace="$1"
   local name="" path=""
@@ -8763,8 +8768,14 @@ workspace_control_plane_nested_file_paths() {
         printf '%s\0' "${path#"${workspace}/"}"
       done || return 1
     workspace_is_git_worktree "${workspace}" || continue
-    run_clean_host_command git -C "${workspace}" ls-files -z --cached |
+    run_workspace_safe_git_command_in_dir "${workspace}" ls-files -z --cached |
       while IFS= read -r -d '' path; do
+        case "${path}" in
+          '' | /* | */../* | ../* | */..)
+            echo "Workcell blocked control-plane shadow materialization: unsafe path in git index rejected: ${path}" >&2
+            exit 1
+            ;;
+        esac
         if [[ "${path}" == "${name}" ]] || [[ "${path}" == */"${name}" ]]; then
           printf '%s\0' "${path}"
         fi
@@ -8822,13 +8833,20 @@ workspace_control_plane_slash_dir_paths() {
 
 # git_index_control_plane_dir_roots prints, NUL-separated, each control-plane
 # directory that holds a path in the Git index, at any depth. A failed index
-# read returns non-zero.
+# read returns non-zero, and so does an index path that is absolute or has a
+# .. component: the callers build host paths from each root.
 git_index_control_plane_dir_roots() {
   local workspace="$1"
   local path="" dir=""
 
   workspace_is_git_worktree "${workspace}" || return 0
-  run_clean_host_command git -C "${workspace}" ls-files -z --cached | while IFS= read -r -d '' path; do
+  run_workspace_safe_git_command_in_dir "${workspace}" ls-files -z --cached | while IFS= read -r -d '' path; do
+    case "${path}" in
+      '' | /* | */../* | ../* | */..)
+        echo "Workcell blocked control-plane shadow materialization: unsafe path in git index rejected: ${path}" >&2
+        exit 1
+        ;;
+    esac
     for dir in "${WORKSPACE_CONTROL_PLANE_DIRS[@]}"; do
       if [[ "${path}" == "${dir}"/* ]]; then
         printf '%s\0' "${dir}"
@@ -9195,6 +9213,11 @@ prepare_workspace_control_plane_shadow() {
   SHADOW_DEST_PATHS=()
   WORKSPACE_IMPORT_MOUNTS=()
   [[ "${mode}" == "breakglass" ]] && return 0
+  # The index reads below run the host git by HOST_GIT_BIN. The staging probe
+  # comes here before the launch path has set it.
+  if [[ -z "${HOST_GIT_BIN}" ]]; then
+    HOST_GIT_BIN="$(resolve_host_tool git /usr/bin/git /opt/homebrew/bin/git /usr/local/bin/git)"
+  fi
 
   # The find -name tests of the control-plane directory names.
   local -a control_dir_name_tests=()

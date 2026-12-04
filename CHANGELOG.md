@@ -257,6 +257,14 @@ The fixes are below.
   authentication and TLS variables that Gemini reads. The OAuth callback and
   redirect host variables, the Bazel test variables, `DEV`, the Cloud Shell
   variables and the metadata server variables are pinned too.
+- The launcher now reads the workspace Git index through its safe Git wrapper.
+  A `core.fsmonitor` program in the workspace Git config no longer runs on the
+  host at launch or at `--dry-run`. This closes a gap that X1-09 left
+  (`internal/testkit/security_boundary_test.go`).
+- The launcher now refuses a workspace whose Git index holds a path that is
+  absolute or has a `..` component. Such a path no longer makes a mask remove
+  or replace a host path outside the workspace
+  (`internal/testkit/security_boundary_test.go`).
 
 ### Added
 

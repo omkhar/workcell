@@ -1,0 +1,1 @@
+This file is not JavaScript, so the extractor skips it: process.env.SKIPPED_NAME

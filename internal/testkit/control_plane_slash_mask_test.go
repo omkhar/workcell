@@ -19,6 +19,7 @@ import (
 const controlPlaneShadowProbe = `set -euo pipefail
 eval "$(sed -n -e '/^[a-z_][a-z0-9_]*() {$/,/^}$/p' -e '/^WORKSPACE_CONTROL_PLANE_DIRS=($/,/^)$/p' -e '/^WORKSPACE_CONTROL_PLANE_FILES=($/,/^)$/p' -e '/^WORKSPACE_CONTROL_PLANE_NESTED_FILES=(/p' -e '/^WORKSPACE_MCP_FILE_SURFACES=(/p' -e '/^SESSION_WORKSPACES_GIT_ENTRY=/p' "${PROBE_SCRIPT}")"
 run_clean_host_command() { "$@"; }
+run_clean_host_command_in_dir() { local dir="$1"; shift; (cd "${dir}" && "$@"); }
 colima_staging_cache_root() { printf '%%s\n' "${PROBE_SHADOW}"; }
 prepare_colima_staging_cache_roots() { mkdir -p "${PROBE_SHADOW}/workcell-shadow"; }
 ensure_session_clone_dir() { :; }
