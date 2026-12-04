@@ -477,7 +477,7 @@ internal/metadatautil	validateDebianSnapshot	709a350f	unreviewed debt: review th
 internal/metadatautil	validateDiscoverabilitySurface	32233c0f,3701cf9c	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	validateGitHubAPIURL	c8f348a5	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	validateJobToolPinSteps	4fdab752	the prefix checks a decoded step uses: value
-internal/metadatautil	validateNodeMarkdownlintPinnedInputs	1b747f1f,217884f9,361c845f,4058be84,9fc0dfb7,a00a3081,a342f88f,abf9a4c5,ac86cfb2,bbeacf0e,bed3f7cf,c6e103b2,da153a0e,ec9a6cd1,f4061ed6	unreviewed debt: review the subject, then port or justify
+internal/metadatautil	validateNodeMarkdownlintPinnedInputs	217884f9,361c845f,4058be84,4e02e9f7,709a1b5a,816e4d54,8f8c12d0,9fb1d6e2,9fc0dfb7,a00a3081,a31d2191,a32ef7fd,a342f88f,abf9a4c5,ac86cfb2,b8c3aa59,bbeacf0e,bcdb2ab6,bed3f7cf,c6e103b2,da153a0e,ec9a6cd1,f4061ed6	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	validateNodeProviderLock	aa25bc5b,aa25bc5b	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	validateProviderChecksumUpdate	eafad8d7	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	validateReleaseAttestationSteps	31c493c3,31c493c3	unreviewed debt: review the subject, then port or justify
@@ -842,3 +842,7 @@ internal/metadatautil	TestDependabotInputsRun	0343a74e,11d9f8a4,a2ff483a,cba7ed6
 internal/metadatautil	envFindAll	08c0bfa6,0b824976,9e592e4d,c1c7fe5d,e7518e59	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envArgument	1aa01e00,22e639f0,fa45258d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envFindRun	356fa325,8d03a9f6,a6bfd68d,ab9c4ad3,bb91ebfa,db7c42a6,f84d918d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
+internal/metadatautil	BotMerge.npmScope	9c118171	the bot-merge npm guard decodes both manifests and lockfiles as JSON and matches only decoded field values: each direct pin must be an exact newer release, and the root entry and the pinned entries must agree with package.json
+internal/metadatautil	npmEntry	3205b4eb,4aff9817,569a0abb,65144a20,8c18307b,9a8ca1ff,a4b6f663	the bot-merge npm guard matches decoded lockfile keys and field values only: a node_modules path of nested package names, an exact version, the registry tarball URL built from them, and a sha512 integrity
+internal/metadatautil	TestBotMergeNPMScope	0ab7309d,5ba90282,69c1d98e,8c4d924a,8c4d924a,df7f676a,e06b16f4	the test edits fixture copies of the real markdownlint manifest and lockfile and checks the hold text the npm guard produces for each smuggling attempt
+internal/metadatautil	TestCheckPinnedInputsRejectsMarkdownlintPinDrift	2892ff03	the test reads the current pin from package.json, edits fixture copies of the files that read it, and checks the error text that the validator produces

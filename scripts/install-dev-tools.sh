@@ -10,8 +10,14 @@ set -euo pipefail
 
 ROOT_DIR="${workcell_entry_root}"
 readonly ROOT_DIR
-readonly MARKDOWNLINT_VERSION="0.50.1"
 readonly MARKDOWNLINT_DIR="${ROOT_DIR}/tools/markdownlint"
+# tools/markdownlint/package.json is the one markdownlint pin; Dependabot moves it.
+MARKDOWNLINT_VERSION="$(sed -n 's/^    "markdownlint-cli": "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "${MARKDOWNLINT_DIR}/package.json")"
+if [[ ! "${MARKDOWNLINT_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "${MARKDOWNLINT_DIR}/package.json must pin markdownlint-cli to one exact release." >&2
+  exit 1
+fi
+readonly MARKDOWNLINT_VERSION
 readonly MARKDOWNLINT_BIN="${MARKDOWNLINT_DIR}/node_modules/.bin/markdownlint"
 readonly MARKDOWNLINT_LOCK_STAMP="${MARKDOWNLINT_DIR}/node_modules/.workcell-package-lock.json"
 readonly MARKDOWNLINT_NODE_22_MINIMUM="22.22.2"
