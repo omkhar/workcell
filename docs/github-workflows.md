@@ -714,6 +714,12 @@ It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refres
   A branch that another PR used, or a PR whose base changed, holds; a check run of GitHub Actions (app 15368) does not count.
 
 The Dependabot rules allow a newer module release in a `require` of `go.mod`, its `go.sum` lines, or a newer image `ARG` in the two Dockerfiles.
+They also allow a bump of the `tools/markdownlint` npm tree, read as JSON (`internal/metadatautil/bot_merge_npm.go`).
+Its `package.json` may move only its exact direct pins, and only up.
+The lockfile root and pinned entries must match them.
+Each new or moved package must be the npm registry tarball of its own name and version, with a `sha512` integrity, no install script, and no older version.
+The provider CLI tree under `runtime/container/providers` runs as an agent, so its bumps wait for a person.
+`tools/markdownlint/package.json` is the one markdownlint pin; the validator image and the dev-tools installer read the version from that tree.
 A PR that changes `.github/workflows/`, such as an action bump, waits for a person, as the App lacks the Workflows permission.
 A PR behind `main` gets a branch update; otherwise the job merges the checked head, one PR a run.
 

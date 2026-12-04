@@ -48,7 +48,8 @@ var (
 
 	// botMergeDependabotRules shapes the changed lines of each file a Dependabot
 	// PR may edit. Group 1 pairs them, and group 2 is a version that must go up.
-	// Go checks go.sum when it downloads, and npm lockfiles are no line format.
+	// Go checks go.sum when it downloads. npm trees are checked as data, by
+	// npmScope, since a lockfile is no line format.
 	botMergeDependabotRules = map[string]*regexp.Regexp{
 		"go.mod":                       regexp.MustCompile(`^(?:require |\t)([A-Za-z0-9_.~/-]+) (v[0-9A-Za-z.+-]+)(?: // indirect)?$`),
 		"go.sum":                       regexp.MustCompile(`^[A-Za-z0-9_.~/-]+ v[0-9A-Za-z.+-]+(?:/go\.mod)? h1:[A-Za-z0-9+/]+=*$`),
@@ -463,10 +464,14 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 	if err != nil || len(raw) == 0 || len(fields)%2 != 0 {
 		return "the change list is empty or cannot be read", err
 	}
+	npmDirs := map[string]bool{}
 	for i := 0; i < len(fields); i += 2 {
 		meta, path := strings.Fields(strings.TrimPrefix(fields[i], ":")), fields[i+1]
 		rule, ok := botMergeDependabotRules[path]
-		if botMergeWorkflowRE.MatchString(path) {
+		if dir, npm := botMergeNPMFile(path); npm && len(meta) == 5 && meta[0] == "100644" && meta[1] == "100644" && meta[4] == "M" {
+			npmDirs[dir] = true
+			continue
+		} else if botMergeWorkflowRE.MatchString(path) {
 			return "it changes .github/workflows/, and the App has no Workflows permission, so a person merges it", nil
 		} else if !ok || len(meta) != 5 || meta[0] != "100644" || meta[1] != "100644" || meta[4] != "M" {
 			return path + " is out of the Dependabot scope (an edit in place of a listed file)", nil
@@ -504,6 +509,11 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 			} else if rule.NumSubexp() > 1 && !botMergeUpgrade(v[0], v[1]) {
 				return fmt.Sprintf("%s: %q goes from %s to %s, not to a newer release", path, key, v[0], v[1]), nil
 			}
+		}
+	}
+	for _, dir := range slices.Sorted(maps.Keys(npmDirs)) {
+		if hold, err := b.npmScope(dir, base, head); hold != "" || err != nil {
+			return hold, err
 		}
 	}
 	return "", nil

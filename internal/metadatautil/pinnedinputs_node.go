@@ -25,6 +25,13 @@ var markdownlintAdvisoryFloors = []struct{ name, minimum string }{
 	{"katex", "0.18.2"},
 }
 
+// markdownlintDockerfileVersionCheck and markdownlintInstallVersionRead are
+// how the validator image and install-dev-tools.sh read the one pin.
+const (
+	markdownlintDockerfileVersionCheck = `test "$(markdownlint --version)" = "$(node -p 'require("/usr/local/lib/workcell-markdownlint/package-lock.json").packages["node_modules/markdownlint-cli"].version')"`
+	markdownlintInstallVersionRead     = `MARKDOWNLINT_VERSION="$(sed -n 's/^    "markdownlint-cli": "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "${MARKDOWNLINT_DIR}/package.json")"`
+)
+
 var versionTriplePattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)$`)
 
 // versionTripleAtLeast reports whether version and minimum are both
@@ -51,6 +58,7 @@ func validateNodeMarkdownlintPinnedInputs(
 	cfg PinnedInputsConfig,
 	validatorDockerfile string,
 	installDevToolsScript string,
+	markdownlintPackageJSONText string,
 	markdownlintPackageJSON markdownlintPackageJSON,
 	markdownlintPackageJSONPath string,
 	markdownlintPackageLock markdownlintPackageLock,
@@ -59,26 +67,33 @@ func validateNodeMarkdownlintPinnedInputs(
 	validateRepoScript string,
 	validateRepoScriptPath string,
 ) error {
-	validatorMarkdownlintVersion, err := requireArg(validatorDockerfile, "MARKDOWNLINT_VERSION", cfg.ValidatorDockerfilePath)
-	if err != nil {
-		return err
-	}
-	if !regexp.MustCompile(`^0\.\d+\.\d+$`).MatchString(validatorMarkdownlintVersion) {
-		return fmt.Errorf("MARKDOWNLINT_VERSION must be an exact pinned release, found %q", validatorMarkdownlintVersion)
-	}
+	// package.json is the one markdownlint pin, so a Dependabot bump of the
+	// tree needs no edit elsewhere. The Dockerfile and install-dev-tools.sh
+	// read the version from the tree instead of repeating it.
 	markdownlintDependency, ok := markdownlintPackageJSON.Dependencies["markdownlint-cli"]
 	if !ok {
 		return fmt.Errorf("%s must depend on markdownlint-cli", markdownlintPackageJSONPath)
 	}
-	if markdownlintDependency != validatorMarkdownlintVersion {
-		return fmt.Errorf("markdownlint-cli version must match between %s and %s; found %q and %q", markdownlintPackageJSONPath, cfg.ValidatorDockerfilePath, markdownlintDependency, validatorMarkdownlintVersion)
+	if !regexp.MustCompile(`^0\.\d+\.\d+$`).MatchString(markdownlintDependency) {
+		return fmt.Errorf("%s must pin markdownlint-cli to an exact release, found %q", markdownlintPackageJSONPath, markdownlintDependency)
+	}
+	// install-dev-tools.sh reads the pin with sed, so it must stand on its own line.
+	if !regexp.MustCompile(`(?m)^    "markdownlint-cli": "` + regexp.QuoteMeta(markdownlintDependency) + `"$`).MatchString(markdownlintPackageJSONText) {
+		return fmt.Errorf("%s must pin markdownlint-cli on its own line as `    \"markdownlint-cli\": \"%s\"`", markdownlintPackageJSONPath, markdownlintDependency)
+	}
+	validatorMarkdownlintVersion := markdownlintDependency
+	if regexp.MustCompile(`(?m)^ARG MARKDOWNLINT_VERSION`).MatchString(validatorDockerfile) || strings.Contains(validatorDockerfile, "${MARKDOWNLINT_VERSION}") {
+		return fmt.Errorf("%s must not repeat the markdownlint version; %s is its one pin", cfg.ValidatorDockerfilePath, markdownlintPackageJSONPath)
+	}
+	if !strings.Contains(validatorDockerfile, markdownlintDockerfileVersionCheck) {
+		return fmt.Errorf("%s must check the installed markdownlint against the locked version with %q", cfg.ValidatorDockerfilePath, markdownlintDockerfileVersionCheck)
 	}
 	markdownlintLockRoot, ok := markdownlintPackageLock.Packages[""]
 	if !ok {
 		return fmt.Errorf("%s must include the root package lock entry", markdownlintPackageLockPath)
 	}
 	if markdownlintLockRoot.Dependencies["markdownlint-cli"] != validatorMarkdownlintVersion {
-		return fmt.Errorf("markdownlint-cli version must match between %s and %s; found %q and %q", markdownlintPackageLockPath, cfg.ValidatorDockerfilePath, markdownlintLockRoot.Dependencies["markdownlint-cli"], validatorMarkdownlintVersion)
+		return fmt.Errorf("markdownlint-cli version must match between %s and %s; found %q and %q", markdownlintPackageLockPath, markdownlintPackageJSONPath, markdownlintLockRoot.Dependencies["markdownlint-cli"], validatorMarkdownlintVersion)
 	}
 	for _, floor := range markdownlintAdvisoryFloors {
 		if _, ok := markdownlintPackageLock.Packages["node_modules/"+floor.name]; !ok {
@@ -98,14 +113,10 @@ func validateNodeMarkdownlintPinnedInputs(
 		return fmt.Errorf("%s must lock node_modules/markdownlint-cli", markdownlintPackageLockPath)
 	}
 	if markdownlintLockPackage.Version != validatorMarkdownlintVersion {
-		return fmt.Errorf("locked markdownlint-cli package version must match %s; found %q and %q", cfg.ValidatorDockerfilePath, markdownlintLockPackage.Version, validatorMarkdownlintVersion)
+		return fmt.Errorf("locked markdownlint-cli package version must match %s; found %q and %q", markdownlintPackageJSONPath, markdownlintLockPackage.Version, validatorMarkdownlintVersion)
 	}
-	_, installMarkdownlintVersionMatch, err := requireRegex(installDevToolsScript, `(?m)^readonly MARKDOWNLINT_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"$`, "install-dev-tools markdownlint version", installDevToolsScriptPath)
-	if err != nil {
-		return err
-	}
-	if installMarkdownlintVersionMatch[1] != validatorMarkdownlintVersion {
-		return fmt.Errorf("MARKDOWNLINT_VERSION must match between %s and %s; found %q and %q", installDevToolsScriptPath, cfg.ValidatorDockerfilePath, installMarkdownlintVersionMatch[1], validatorMarkdownlintVersion)
+	if regexp.MustCompile(`(?m)^(?:readonly )?MARKDOWNLINT_VERSION="[0-9]`).MatchString(installDevToolsScript) || !strings.Contains(installDevToolsScript, markdownlintInstallVersionRead) {
+		return fmt.Errorf("%s must read MARKDOWNLINT_VERSION from %s with %q, not repeat it", installDevToolsScriptPath, markdownlintPackageJSONPath, markdownlintInstallVersionRead)
 	}
 	iniLockPackage, ok := markdownlintPackageLock.Packages["node_modules/ini"]
 	if !ok || iniLockPackage.Engines["node"] == "" {
@@ -260,7 +271,7 @@ func validateNodeMarkdownlintPinnedInputs(
 		`npm ci --prefix /usr/local/lib/workcell-markdownlint --ignore-scripts --omit=dev`,
 		`install -m 0444 /usr/local/lib/workcell-markdownlint/package-lock.json /usr/local/lib/workcell-markdownlint/node_modules/.workcell-package-lock.json`,
 		`ln -sf /usr/local/lib/workcell-markdownlint/node_modules/.bin/markdownlint /usr/local/bin/markdownlint`,
-		`markdownlint --version | grep -F "${MARKDOWNLINT_VERSION}" >/dev/null`,
+		markdownlintDockerfileVersionCheck,
 	} {
 		if !strings.Contains(validatorDockerfile, needle) {
 			return fmt.Errorf("%s must contain %q", cfg.ValidatorDockerfilePath, needle)

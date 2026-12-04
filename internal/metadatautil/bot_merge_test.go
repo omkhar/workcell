@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +125,100 @@ func TestBotMergeScope(t *testing.T) {
 	bump := map[string]string{"go.mod": regexp.MustCompile(`(?m)^toolchain go.*$`).ReplaceAllString(files["go.mod"], "toolchain go1.99.1")}
 	if hold, err := (BotMerge{Root: r.root}).scope("toolchain", base, r.commit(base, bump)); hold != "" || err != nil {
 		t.Errorf("a toolchain bump: scope() = (%q, %v)", hold, err)
+	}
+}
+
+// TestBotMergeNPMScope backtests the npm guard on the real markdownlint tree:
+// a Dependabot-shaped bump passes, and each way to smuggle more holds.
+func TestBotMergeNPMScope(t *testing.T) {
+	files := map[string]string{}
+	for _, rel := range []string{"tools/markdownlint/package.json", "tools/markdownlint/package-lock.json", "go.mod"} {
+		data, err := os.ReadFile(filepath.Join("..", "..", rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[rel] = string(data)
+	}
+	var manifest struct{ Dependencies map[string]string }
+	if err := json.Unmarshal([]byte(files["tools/markdownlint/package.json"]), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	from := manifest.Dependencies["markdownlint-cli"]
+	parts := strings.Split(from, ".")
+	patch, _ := strconv.Atoi(parts[2])
+	to := fmt.Sprintf("%s.%s.%d", parts[0], parts[1], patch+1)
+	const integrity = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+	lock := files["tools/markdownlint/package-lock.json"]
+	entry := regexp.MustCompile(`(?s)"node_modules/markdownlint-cli": \{\n      "version": "[^"]+",\n      "resolved": "[^"]+",\n      "integrity": "[^"]+",`)
+	bumped := func(lock string) string {
+		lock = strings.Replace(lock, `"markdownlint-cli": "`+from+`"`, `"markdownlint-cli": "`+to+`"`, 1)
+		return entry.ReplaceAllString(lock, `"node_modules/markdownlint-cli": {
+      "version": "`+to+`",
+      "resolved": "https://registry.npmjs.org/markdownlint-cli/-/markdownlint-cli-`+to+`.tgz",
+      "integrity": "`+integrity+`",`)
+	}
+	transitive := regexp.MustCompile(`(?s)"node_modules/ignore": \{\n      "version": "[^"]+",\n      "resolved": "[^"]+",\n      "integrity": "[^"]+",`)
+	if !entry.MatchString(lock) || !transitive.MatchString(lock) {
+		t.Fatal("the lockfile has no markdownlint-cli or ignore entry to bump")
+	}
+	good := map[string]string{
+		"tools/markdownlint/package.json":      strings.Replace(files["tools/markdownlint/package.json"], `"markdownlint-cli": "`+from+`"`, `"markdownlint-cli": "`+to+`"`, 1),
+		"tools/markdownlint/package-lock.json": bumped(lock),
+	}
+	with := func(path, old, new string) map[string]string {
+		out := maps.Clone(good)
+		if !strings.Contains(out[path], old) {
+			t.Fatalf("%s has no %q", path, old)
+		}
+		out[path] = strings.Replace(out[path], old, new, 1)
+		return out
+	}
+	newEntry := `"node_modules/zz-new": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/zz-new/-/zz-new-1.0.0.tgz",
+      "integrity": "` + integrity + `",
+      "license": "MIT"
+    },
+    "node_modules/markdownlint-cli": {`
+	for name, tc := range map[string]struct {
+		change map[string]string
+		want   string
+	}{
+		"merges a direct bump": {change: good},
+		"holds a lock that disagrees with the pin": {change: map[string]string{"tools/markdownlint/package-lock.json": entry.ReplaceAllString(lock, `"node_modules/markdownlint-cli": {
+      "version": "`+to+`",
+      "resolved": "https://registry.npmjs.org/markdownlint-cli/-/markdownlint-cli-`+to+`.tgz",
+      "integrity": "`+integrity+`",`)}, want: "does not match the pin"},
+		"merges a transitive bump alone": {change: map[string]string{"tools/markdownlint/package-lock.json": transitive.ReplaceAllString(lock, `"node_modules/ignore": {
+      "version": "99.0.0",
+      "resolved": "https://registry.npmjs.org/ignore/-/ignore-99.0.0.tgz",
+      "integrity": "`+integrity+`",`)}},
+		"merges a new transitive package":    {change: with("tools/markdownlint/package-lock.json", `"node_modules/markdownlint-cli": {`, newEntry)},
+		"holds another registry":             {change: with("tools/markdownlint/package-lock.json", "https://registry.npmjs.org/markdownlint-cli/", "https://evil.example/markdownlint-cli/"), want: "not its npm registry tarball"},
+		"holds a tarball of another package": {change: with("tools/markdownlint/package-lock.json", "markdownlint-cli/-/markdownlint-cli-"+to, "markdownlint-cli/-/evil-"+to), want: "not its npm registry tarball"},
+		"holds an install script": {change: with("tools/markdownlint/package-lock.json", `"integrity": "`+integrity+`",`, `"integrity": "`+integrity+`",
+      "hasInstallScript": true,`), want: "hasInstallScript"},
+		"holds a weak integrity": {change: with("tools/markdownlint/package-lock.json", integrity, "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="), want: "no sha512 integrity"},
+		"holds a downgrade":      {change: with("tools/markdownlint/package.json", `"markdownlint-cli": "`+to+`"`, `"markdownlint-cli": "0.0.1"`), want: "not to a newer release"},
+		"holds a range":          {change: with("tools/markdownlint/package.json", `"markdownlint-cli": "`+to+`"`, `"markdownlint-cli": "^`+to+`"`), want: "not to a newer release"},
+		"holds an overrides change": {change: with("tools/markdownlint/package.json", `"overrides": {`, `"overrides": {
+    "zz-evil": "1.0.0",`), want: "changes more than its dependencies"},
+		"holds a new direct dependency": {change: with("tools/markdownlint/package.json", `"markdownlint-cli": "`+to+`"`, `"markdownlint-cli": "`+to+`",
+    "zz-evil": "1.0.0"`), want: "added, removed"},
+		"holds a package outside node_modules": {change: with("tools/markdownlint/package-lock.json", `"node_modules/markdownlint-cli": {`, strings.Replace(newEntry, `"node_modules/zz-new": {`, `"evil/node_modules/zz-new": {`, 1)), want: "is not a node_modules package"},
+		"holds a dot-dot package path":         {change: with("tools/markdownlint/package-lock.json", `"node_modules/markdownlint-cli": {`, strings.Replace(newEntry, `"node_modules/zz-new": {`, `"node_modules/../zz-new": {`, 1)), want: "is not"},
+		"holds a git dependency":               {change: with("tools/markdownlint/package-lock.json", `"node_modules/markdownlint-cli": {`, strings.Replace(newEntry, `"resolved": "https://registry.npmjs.org/zz-new/-/zz-new-1.0.0.tgz"`, `"resolved": "git+ssh://git@example.com/zz.git"`, 1)), want: "not its npm registry tarball"},
+		"holds a provider CLI bump":            {change: map[string]string{"runtime/container/providers/package-lock.json": "{\"b\": 1}\n"}, want: "out of the Dependabot scope"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := maps.Clone(files)
+			start["runtime/container/providers/package-lock.json"] = "{\"a\": 1}\n"
+			r, base := newBMRepo(t, start)
+			hold, err := (BotMerge{Root: r.root}).scope("dependabot", base, r.commit(base, tc.change))
+			if err != nil || (tc.want == "") != (hold == "") || !strings.Contains(hold, tc.want) {
+				t.Errorf("scope() = (%q, %v), want a hold with %q", hold, err, tc.want)
+			}
+		})
 	}
 }
 
@@ -251,7 +346,7 @@ func TestBotMergeMerge(t *testing.T) {
 		"merges a clean Dependabot PR":            {want: "merged", call: merge},
 		"waits when main moved":                   {edit: func(h *bmHub) { h.main = strings.Repeat("d", 40) }, want: "not at this checkout"},
 		"holds a workflow change":                 {ref: "dependabot/github_actions/x", files: map[string]string{".github/workflows/ci.yml": strings.Replace(bmWF, "3d3c", "0000", 1)}, want: "no Workflows permission"},
-		"holds an npm lockfile":                   {files: map[string]string{"tools/markdownlint/package-lock.json": "{\"a\": 1}\n"}, want: "package-lock.json is out"},
+		"holds an npm lockfile":                   {files: map[string]string{"tools/markdownlint/package-lock.json": "{\"a\": 1}\n"}, want: "tools/markdownlint/package.json"},
 		"merges one PR a run":                     {edit: func(h *bmHub) { h.prs = 2 }, want: `#8 "dependabot/go_modules/x": waiting: this run merged a PR`, call: merge},
 		"merges after a merge of main":            {merged: true, want: "merged", call: merge},
 		"holds a merge with a change of its own":  {merged: true, evil: true, want: "is not a clean merge of main"},

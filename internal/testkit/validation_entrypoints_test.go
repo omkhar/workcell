@@ -1120,6 +1120,18 @@ func TestInstallDevToolsEnforcesLockedMarkdownlintNodeRanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeExecFile(t, probe, []byte(prefix+"version=\"$(node_version)\"\nmarkdownlint_node_compatible \"${version}\"\n"), 0o700)
+	// The script reads its markdownlint pin from the tree's package.json.
+	manifest, err := os.ReadFile(filepath.Join(repoRoot(t), "tools", "markdownlint", "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeManifest := filepath.Join(filepath.Dir(probe), "..", "tools", "markdownlint", "package.json")
+	if err := os.MkdirAll(filepath.Dir(probeManifest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(probeManifest, manifest, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		version string
