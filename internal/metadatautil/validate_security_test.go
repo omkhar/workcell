@@ -947,14 +947,14 @@ func TestCheckPinnedInputsRejectsMarkdownlintPinDrift(t *testing.T) {
 		{
 			name:         "package-json",
 			relativePath: "tools/markdownlint/package.json",
-			old:          `"markdownlint-cli": "0.50.0"`,
+			old:          `"markdownlint-cli": "0.50.1"`,
 			new:          `"markdownlint-cli": "0.48.0"`,
 			want:         "markdownlint-cli version must match",
 		},
 		{
 			name:         "package-lock-dependency",
 			relativePath: "tools/markdownlint/package-lock.json",
-			old:          `"markdownlint-cli": "0.50.0"`,
+			old:          `"markdownlint-cli": "0.50.1"`,
 			new:          `"markdownlint-cli": "0.48.0"`,
 			want:         "markdownlint-cli version must match",
 		},
@@ -962,7 +962,7 @@ func TestCheckPinnedInputsRejectsMarkdownlintPinDrift(t *testing.T) {
 			name:         "package-lock-entry",
 			relativePath: "tools/markdownlint/package-lock.json",
 			old: `"node_modules/markdownlint-cli": {
-      "version": "0.50.0"`,
+      "version": "0.50.1"`,
 			new: `"node_modules/markdownlint-cli": {
       "version": "0.48.0"`,
 			want: "locked markdownlint-cli package version",
