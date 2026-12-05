@@ -209,10 +209,9 @@ The fixes are below.
 - `publish-pr` now refuses a workspace whose Git directory is not its own `.git` directory.
   The session could write a `.git` file, a `.git` link, or a `commondir` file.
   Each one sent the commit, the index write, and the push to another repository on the host.
-  A `commondir` file in the workspace also gave the session the Git configuration, which can run programs on the host.
   `publish-pr` also refuses an `objects/info/alternates` or `http-alternates` file and a symbolic link in the Git directory.
   It refuses a `config.worktree` file when `extensions.worktreeConfig` is on, because the session can write that file.
-  This includes a linked worktree, which the launcher already refuses on the safe path.
+  The launcher already refuses a linked worktree on the safe path, and now `publish-pr` does too.
 - Session capture no longer follows container symbolic links on the host (#750).
 - The launcher now refuses a safe-path workspace with a Git `commondir` redirect (#744).
 - The SSH config check parses `Keyword=value` syntax and rejects SSH sources in the workspace (#743).
