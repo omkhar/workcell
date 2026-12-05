@@ -106,7 +106,8 @@ func (f *shapeHistoryFixture) requireRefusal(t *testing.T) {
 	}
 	if !strings.Contains(output, "changed_areas=3") {
 		t.Fatalf("check-pr-shape did not count the three areas of the head: %q", output)
-	} // The gate reads no graft file, and git says nothing about one.
+	}
+	// The gate reads no graft file, and git says nothing about one.
 	if strings.Contains(output, "graft") {
 		t.Fatalf("check-pr-shape printed a graft hint: %q", output)
 	}
