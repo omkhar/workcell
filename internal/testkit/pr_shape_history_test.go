@@ -144,6 +144,10 @@ func TestCheckPRShapeIgnoresTheCommitGraph(t *testing.T) {
 	}
 	setCommitGraphParent(t, graph, f.main, f.p)
 	setCommitGraphParent(t, graph, f.tip, f.main)
+	// Git writes the commit-graph read-only.
+	if err := os.Chmod(graphPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(graphPath, graph, 0o644); err != nil {
 		t.Fatal(err)
 	}
