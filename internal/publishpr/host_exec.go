@@ -733,7 +733,9 @@ func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex s
 // copyRegularFileNoFollow copies src to a new file dst that only the operator
 // can read, and returns the time of src. src must be a regular file of at most
 // limit bytes, and no component of its path may be a symbolic link: the
-// session can replace a directory of the workspace with a link. O_NONBLOCK
+// session can replace a directory with a link after git reports the path. The
+// check does not find a .git file or link that sends git to another Git
+// directory before git reports the path. O_NONBLOCK
 // keeps a FIFO in its place from blocking the open.
 func copyRegularFileNoFollow(src, dst string, limit int64) (time.Time, error) {
 	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(src)
@@ -800,8 +802,9 @@ func installGitIndex(indexFile, gitIndex string) error {
 		return err
 	}
 	// The session can replace a directory on the path of the Git directory
-	// with a symbolic link. Each step below is relative to the Git directory
-	// that this descriptor holds, so it stays in that directory.
+	// with a symbolic link after git reports the path. Each step below is
+	// relative to the Git directory that this descriptor holds, so it stays in
+	// that directory.
 	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(gitIndex)
 	if err != nil {
 		return &fs.PathError{Op: "open", Path: filepath.Dir(gitIndex), Err: err}

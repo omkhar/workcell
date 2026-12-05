@@ -147,9 +147,6 @@ func (f *nestedRepositoryFixture) gitMayFail(dir string, args ...string) {
 	_ = exec.Command("git", full...).Run()
 }
 
-// planGitCommand returns the arguments after the subcommand of the one git
-// command of the dry-run plan stdout whose subcommand is command. The fixture
-// paths hold no character that the plan quotes.
 // planWords splits one command line of the dry-run plan into the words that
 // bash reads from it. The plan quotes each word as printf %q does, and a
 // path of the test can hold spaces and other bytes that bash quotes. Only
@@ -167,6 +164,8 @@ func planWords(t *testing.T, line string) []string {
 	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 }
 
+// planGitCommand returns the arguments after the subcommand of the one git
+// command of the dry-run plan stdout whose subcommand is command.
 func planGitCommand(t *testing.T, stdout, command string) []string {
 	t.Helper()
 	var found []string
@@ -936,11 +935,11 @@ func TestTimevalNotAfterTruncates(t *testing.T) {
 	}
 }
 
-func TestGitIndexFilesRefuseALinkedGitDirectory(t *testing.T) {
+func TestGitIndexFilesRefuseALinkInTheirPath(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	// The session moved the Git directory and left a link to a directory of
-	// the operator in its place.
+	// After git reported the Git directory, the session moved it and left a
+	// link to a directory of the operator in its place.
 	operator := filepath.Join(dir, "operator")
 	if err := os.Mkdir(operator, 0o700); err != nil {
 		t.Fatal(err)
