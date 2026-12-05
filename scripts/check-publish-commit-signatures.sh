@@ -120,7 +120,7 @@ resolve_verification_commit_or_die() {
   local ref="$3"
   local commit=""
 
-  commit="$(run_clean_host_command_in_dir "${verify_root}" "${HOST_GIT_BIN}" --no-replace-objects --git-dir "${git_dir}" rev-parse --verify --quiet "${object}^{commit}" || true)"
+  commit="$(run_clean_host_command_in_dir "${verify_root}" "${HOST_GIT_BIN}" --no-replace-objects -c core.multiPackIndex=false -c core.commitGraph=false --git-dir "${git_dir}" rev-parse --verify --quiet "${object}^{commit}" || true)"
   if [[ -z "${commit}" ]]; then
     echo "Unable to resolve commit for ref: ${ref}" >&2
     exit 2
@@ -232,12 +232,12 @@ head_commit="$(resolve_verification_commit_or_die "${verification_git_dir}" "${h
 # the unread commits unverified. Capture the walk first: `set -e` then aborts on
 # a failed or partial listing instead of reporting a pass over commits that were
 # never read.
-commit_list="$(run_clean_host_command_in_dir "${verify_root}" "${HOST_GIT_BIN}" --no-replace-objects --git-dir "${verification_git_dir}" rev-list --reverse "${base_commit}..${head_commit}")"
+commit_list="$(run_clean_host_command_in_dir "${verify_root}" "${HOST_GIT_BIN}" --no-replace-objects -c core.multiPackIndex=false -c core.commitGraph=false --git-dir "${verification_git_dir}" rev-list --reverse "${base_commit}..${head_commit}")"
 
 while IFS= read -r commit; do
   [[ -n "${commit}" ]] || continue
   commit_count=$((commit_count + 1))
-  if ! run_clean_host_command_in_dir "${verify_root}" "${HOST_GIT_BIN}" --no-replace-objects --git-dir "${verification_git_dir}" verify-commit "${commit}" >/dev/null 2>"${verify_log}"; then
+  if ! run_clean_host_command_in_dir "${verify_root}" "${HOST_GIT_BIN}" --no-replace-objects -c core.multiPackIndex=false -c core.commitGraph=false --git-dir "${verification_git_dir}" verify-commit "${commit}" >/dev/null 2>"${verify_log}"; then
     echo "publish-pr requires verifiable signed commits; unable to verify commit ${commit} in ${BASE_REF}..${HEAD_REF}." >&2
     if [[ -s "${verify_log}" ]]; then
       sed 's/^/  /' "${verify_log}" >&2

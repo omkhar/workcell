@@ -6,7 +6,7 @@
     },
     {
       "repo_path": "scripts/check-publish-commit-signatures.sh",
-      "sha256": "864c914e668d2949392f2bde0624962b52900c3caf4a4dddfb224beb4e1c4054"
+      "sha256": "1d23cf9f765077db2f3342241dd892d2399102cc7b59d45826d61c8bd1cb5a57"
     },
     {
       "repo_path": "scripts/lib/extract_direct_mounts",
