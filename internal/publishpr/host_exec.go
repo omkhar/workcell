@@ -453,11 +453,17 @@ func currentBranch(ctx *BashContext, workspace string) string {
 	return out
 }
 
+// publicationGitConfig turns off the Git features that read files the
+// session chooses from outside the checks of requireOwnGitDirectory:
+// core.fsmonitor runs a program, and a multi-pack-index can name packs outside
+// the Git directory.
+var publicationGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.multiPackIndex=false"}
+
 // runHostGit runs git in workspace with the operator's full Git configuration,
 // as publication does, unlike runCleanGit.
 func runHostGit(ctx *BashContext, workspace string, args ...string) (string, error) {
 	var stdout bytes.Buffer
-	full := append([]string{ctx.HostGitBin, "-c", "core.hooksPath=/dev/null", "-C", workspace}, args...)
+	full := append(append(append([]string{ctx.HostGitBin}, publicationGitConfig...), "-c", "core.hooksPath=/dev/null", "-C", workspace), args...)
 	err := RunPublishHostCommandInDir(workspace, &PublishEnv{Path: ctx.TrustedHostPath, Home: ctx.RealHome}, full, nil, &stdout, io.Discard)
 	return strings.TrimRight(stdout.String(), "\n"), err
 }
@@ -520,8 +526,10 @@ func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
 
 // findGitDirectoryLink returns the path of the first symbolic link below dir,
 // relative to the Git directory, or "" when there is none. It reads each
-// directory through a descriptor and opens no link. It skips hooks, because
-// publication runs git with no hooks, and the isolated clones of
+// directory through a descriptor and opens no link. An entry that is not a
+// regular file, a directory, or a link, such as a FIFO, is an error, because
+// git can block on it. It skips hooks at each level, because publication runs
+// git with no hooks, and the isolated clones of
 // workcell-sessions, which the launcher masks and which hold Git directories
 // of their own.
 func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
@@ -531,12 +539,14 @@ func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
 	}
 	for _, entry := range entries {
 		rel := path.Join(prefix, entry.Name())
-		if prefix == "" && (entry.Name() == "hooks" || entry.Name() == "workcell-sessions") {
+		if entry.Name() == "hooks" || (prefix == "" && entry.Name() == "workcell-sessions") {
 			continue
 		}
 		switch {
 		case entry.Type()&fs.ModeSymlink != 0:
 			return rel, nil
+		case entry.Type()&fs.ModeType&^fs.ModeDir != 0:
+			return "", fmt.Errorf("%q is not a regular file or a directory, and git can block on it", rel)
 		case entry.IsDir():
 			child, err := rootio.OpenDirAtNoFollow(dir, entry.Name())
 			if err != nil {
@@ -587,15 +597,18 @@ func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
 	}
 	defer parent.Close()
 	gitDirFile, err := rootio.OpenDirAtNoFollow(parent, filepath.Base(cleaned))
+	if errors.Is(err, unix.ENOENT) {
+		return refuse("The workspace has no .git entry. Pass the root of the repository as the workspace.")
+	}
 	if err != nil {
 		return refuse(moved)
 	}
 	defer gitDirFile.Close()
 	if link, err := findGitDirectoryLink(gitDirFile, ""); err != nil || link != "" {
 		if err != nil {
-			return refuse(fmt.Sprintf("publish-pr could not read the Git directory: %v", err))
+			return refuse(fmt.Sprintf("publish-pr could not check the Git directory: %v", err))
 		}
-		return refuse(fmt.Sprintf("Remove the symbolic link %s from the Git directory: git follows it to the files of another repository.", link))
+		return refuse(fmt.Sprintf("Remove the symbolic link %q from the Git directory: git follows it to the files of another repository.", link))
 	}
 	for _, redirect := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates"} {
 		if _, err := rootio.LstatAtNoFollow(gitDirFile, redirect); !errors.Is(err, unix.ENOENT) {
@@ -618,7 +631,7 @@ func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
 		}
 		var info unix.Stat_t
 		if err := unix.Stat(reported, &info); err != nil || info.Dev != ownInfo.Dev || info.Ino != ownInfo.Ino {
-			return refuse(moved)
+			return refuse(fmt.Sprintf("git uses another Git directory: %q", reported))
 		}
 	}
 	return nil

@@ -484,7 +484,7 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	}
 	defer cleanup()
 
-	publishGitCmd := []string{ctx.HostGitBin, "-c", "core.hooksPath=/dev/null", "-C", resolvedWorkspace}
+	publishGitCmd := append(append([]string{ctx.HostGitBin}, publicationGitConfig...), "-c", "core.hooksPath=/dev/null", "-C", resolvedWorkspace)
 	clone := func(extra ...string) []string {
 		return slices.Concat(publishGitCmd, extra)
 	}

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // ownGitDirectoryContext returns a context that runs the git of PATH with no
@@ -113,8 +115,8 @@ func TestRequireOwnGitDirectoryRefusesALinkedWorktree(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	if err := requireOwnGitDirectory(ctx, linked); err == nil {
-		t.Fatal("requireOwnGitDirectory(linked worktree) = nil, want a refusal")
+	if err := requireOwnGitDirectory(ctx, linked); err == nil || !strings.Contains(err.Error(), "A .git file or a .git link") {
+		t.Fatalf("requireOwnGitDirectory(linked worktree) = %v, want a refusal of the .git file", err)
 	}
 }
 
@@ -174,7 +176,7 @@ func TestRequireOwnGitDirectoryRefusesALinkInTheGitDirectory(t *testing.T) {
 				t.Fatal(err)
 			}
 			err := requireOwnGitDirectory(ctx, workspace)
-			if err == nil || !strings.Contains(err.Error(), "symbolic link "+rel) {
+			if err == nil || !strings.Contains(err.Error(), "symbolic link \""+rel+"\"") {
 				t.Fatalf("requireOwnGitDirectory() = %v, want a refusal that names %s", err, rel)
 			}
 		})
@@ -243,8 +245,8 @@ func TestRequireOwnGitDirectoryComparesWhatGitReports(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(workspace, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := requireOwnGitDirectory(ctx, workspace); err == nil {
-		t.Fatal("requireOwnGitDirectory(empty .git below a repository) = nil, want a refusal")
+	if err := requireOwnGitDirectory(ctx, workspace); err == nil || !strings.Contains(err.Error(), "git uses another Git directory") {
+		t.Fatalf("requireOwnGitDirectory(empty .git below a repository) = %v, want a refusal from the comparison", err)
 	}
 }
 
@@ -295,7 +297,47 @@ func TestRequireOwnGitDirectoryRefusesASubdirectory(t *testing.T) {
 	if err := os.Mkdir(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := requireOwnGitDirectory(ctx, sub); err == nil {
-		t.Fatal("requireOwnGitDirectory(subdirectory) = nil, want a refusal")
+	if err := requireOwnGitDirectory(ctx, sub); err == nil || !strings.Contains(err.Error(), "no .git entry") {
+		t.Fatalf("requireOwnGitDirectory(subdirectory) = %v, want a refusal that names the missing .git", err)
+	}
+}
+
+// TestRequireOwnGitDirectoryRefusesAFIFO: git blocks when it opens a FIFO in
+// place of the Git index, so publication would hang.
+func TestRequireOwnGitDirectoryRefusesAFIFO(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	workspace := filepath.Join(resolvedTempDir(t), "workspace")
+	ownGitDirectoryRepo(t, workspace)
+	if err := unix.Mkfifo(filepath.Join(workspace, ".git", "index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := requireOwnGitDirectory(ctx, workspace)
+	if err == nil || !strings.Contains(err.Error(), `"index" is not a regular file`) {
+		t.Fatalf("requireOwnGitDirectory() = %v, want a refusal of the FIFO", err)
+	}
+}
+
+// TestRequireOwnGitDirectorySkipsHooksAndSessionClones: publication runs git
+// with no hooks, and the launcher masks workcell-sessions, so a link there
+// sends git nowhere. A submodule Git directory has hooks too.
+func TestRequireOwnGitDirectorySkipsHooksAndSessionClones(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	root := resolvedTempDir(t)
+	workspace := filepath.Join(root, "workspace")
+	ownGitDirectoryRepo(t, workspace)
+	for _, dir := range []string{"workcell-sessions/clone/.git", "modules/sub/hooks"} {
+		if err := os.MkdirAll(filepath.Join(workspace, ".git", filepath.FromSlash(dir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, link := range []string{"workcell-sessions/clone/.git/objects", "modules/sub/hooks/pre-commit"} {
+		if err := os.Symlink(root, filepath.Join(workspace, ".git", filepath.FromSlash(link))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := requireOwnGitDirectory(ctx, workspace); err != nil {
+		t.Fatalf("requireOwnGitDirectory() = %v, want nil", err)
 	}
 }
