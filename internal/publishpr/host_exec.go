@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/omkhar/workcell/internal/cliexit"
+	"github.com/omkhar/workcell/internal/rootio"
+	"golang.org/x/sys/unix"
 )
 
 // BashContext carries the scripts/workcell publish_pr_main globals
@@ -512,6 +514,32 @@ func hasStagedChanges(ctx *BashContext, workspace string) bool {
 func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
 	_, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--is-inside-work-tree"})
 	return err == nil
+}
+
+// requireOwnGitDirectory refuses a workspace whose Git directory is not the
+// .git directory at its root. The session can write the workspace, and a .git
+// file or a .git link sends git to any Git directory of the host. Publication
+// would then commit, write the index, and push in that repository. The
+// launcher refuses such a workspace on its safe path, and this check makes
+// publish-pr refuse it too. A linked worktree has a .git file, so publish-pr
+// also refuses it. workspace is a resolved path with no link in it.
+func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
+	own := filepath.Join(workspace, ".git")
+	refuse := &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr requires the Git directory of the workspace to be its own .git directory: %s\nA .git file or a .git link, as in a linked worktree, sends git to a Git directory outside the workspace.", own)}
+	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(own)
+	if err != nil {
+		return refuse
+	}
+	defer parent.Close()
+	info, err := rootio.LstatAtNoFollow(parent, filepath.Base(cleaned))
+	if err != nil || info.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return refuse
+	}
+	gitDir, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--absolute-git-dir"})
+	if err != nil || gitDir != cleaned {
+		return refuse
+	}
+	return nil
 }
 
 // checkRefFormatHook returns a CheckRefFormatFunc backed by the trusted

@@ -206,6 +206,9 @@ The X1 baseline audit produced 10 items.
 The fixes are below.
 `docs/security/audit-2026-10.md` lists scope, severity, and the status of each item.
 
+- `publish-pr` now refuses a workspace whose Git directory is not its own `.git` directory.
+  A `.git` file or a `.git` link from the session sent the commit, the index write, and the push to another repository on the host.
+  This includes a linked worktree, which the launcher already refuses on the safe path.
 - Session capture no longer follows container symbolic links on the host (#750).
 - The launcher now refuses a safe-path workspace with a Git `commondir` redirect (#744).
 - The SSH config check parses `Keyword=value` syntax and rejects SSH sources in the workspace (#743).
