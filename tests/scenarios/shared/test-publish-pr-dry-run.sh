@@ -707,10 +707,10 @@ graft_ref_output="$(XDG_CONFIG_HOME="${HOST_XDG_CONFIG_HOME}" bash "${ROOT_DIR}/
 graft_ref_rc=$?
 set -e
 test "${graft_ref_rc}" -eq 2
-grep -q 'publish-pr requires verifiable signed commits' <<<"${graft_ref_output}"
+grep -q 'Remove info/grafts from the Git directory' <<<"${graft_ref_output}"
 test ! -e "${GH_LOG}"
 if git --git-dir="${ORIGIN}" show-ref --verify --quiet refs/heads/feature/graft-ref; then
-  echo "publish-pr should ignore workspace grafts during signature checks" >&2
+  echo "publish-pr should refuse a workspace with info/grafts" >&2
   exit 1
 fi
 rm -f "${graft_file}"
