@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/omkhar/workcell/internal/cliexit"
@@ -510,9 +511,72 @@ func hasOnBranchGitIncludes(ctx *BashContext, workspace string) (bool, error) {
 	return false, err
 }
 
+// hasWorktreeChanges reports whether git status finds a change in workspace.
+// --ignore-submodules=dirty keeps git status out of a nested repository; see
+// recordedNestedRepositories.
 func hasWorktreeChanges(ctx *BashContext, workspace string) bool {
-	out, _ := runCleanGit(ctx, workspace, []string{"status", "--short", "--untracked-files=all"})
+	out, _ := runCleanGit(ctx, workspace, []string{"status", "--short", "--untracked-files=all", "--ignore-submodules=dirty"})
 	return strings.TrimSpace(out) != ""
+}
+
+// recordedNestedRepositories returns the paths that the Git index of workspace
+// records as a nested repository (mode 160000), relative to workspace.
+//
+// Host git can start a second git in a nested repository. That git reads the
+// Git config of the nested repository, which is workspace content: a clean
+// filter, an upload-pack or a receive-pack there is a command line that runs on
+// the host. No -c option of this helper turns such a program off, so no host
+// git command of publish-pr may enter a nested repository:
+//
+//   - hasWorktreeChanges passes --ignore-submodules=dirty. Git status then
+//     still reports a nested repository that is new or whose commit changed,
+//     which the value all hides. A .gitmodules file overrides -c
+//     diff.ignoreSubmodules, so the option must be on the command line.
+//   - stageWorktreeCommands keeps the recorded paths out of git add and
+//     stages them with git update-index, which reads the commit of a nested
+//     repository in its own process.
+//   - git switch passes --quiet. Without it git switch reports the local
+//     changes, and for that report it enters a nested repository.
+//   - git switch, git fetch and git push turn off submodule recursion. A
+//     .gitmodules file can ask git fetch to recurse, and the Git config can
+//     ask all three.
+func recordedNestedRepositories(ctx *BashContext, workspace string) ([]string, error) {
+	out, err := runCleanGit(ctx, workspace, []string{"ls-files", "--stage", "-z", "--", ":(top)"})
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range strings.Split(out, "\x00") {
+		// An entry is "<mode> <object> <stage>\t<path>".
+		meta, path, found := strings.Cut(entry, "\t")
+		if !found || !strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		// An unmerged path has one entry for each stage, one after the other.
+		if len(paths) == 0 || paths[len(paths)-1] != path {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}
+
+// stageWorktreeCommands returns the publication commands that stage the work
+// tree, from publishGitCmd and the paths that recordedNestedRepositories
+// returned. Without such a path the one command is git add -A. With one, git
+// add -A leaves the paths out and git update-index stages them. Like git add
+// -A, it records the commit of a nested repository, a path that is gone, or a
+// file that took its place.
+func stageWorktreeCommands(publishGitCmd, nested []string) [][]string {
+	if len(nested) == 0 {
+		return [][]string{slices.Concat(publishGitCmd, []string{"add", "-A"})}
+	}
+	addCmd := slices.Concat(publishGitCmd, []string{"add", "-A", "--", ":(top)"})
+	updateCmd := slices.Concat(publishGitCmd, []string{"update-index", "--add", "--remove", "--"})
+	for _, path := range nested {
+		addCmd = append(addCmd, ":(exclude,literal)"+path)
+		updateCmd = append(updateCmd, path)
+	}
+	return [][]string{addCmd, updateCmd}
 }
 
 func hasStagedChanges(ctx *BashContext, workspace string) bool {

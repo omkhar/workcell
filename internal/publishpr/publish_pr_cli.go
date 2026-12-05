@@ -489,16 +489,26 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		return slices.Concat(publishGitCmd, extra)
 	}
 
+	// No publication command may start a second git in a nested repository:
+	// see recordedNestedRepositories.
 	var branchCmd []string
 	if current == opts.Branch || branchExists(ctx, resolvedWorkspace, opts.Branch) {
-		branchCmd = clone("switch", "--no-guess", opts.Branch)
+		branchCmd = clone("switch", "--quiet", "--no-recurse-submodules", "--no-guess", opts.Branch)
 	} else {
-		branchCmd = clone("switch", "--no-guess", "-c", opts.Branch)
+		branchCmd = clone("switch", "--quiet", "--no-recurse-submodules", "--no-guess", "-c", opts.Branch)
 	}
-	addCmd := clone("add", "-A")
+	// stageCmds reads the Git index when it is called, so publication calls it
+	// after git switch.
+	stageCmds := func() ([][]string, error) {
+		nested, err := recordedNestedRepositories(ctx, resolvedWorkspace)
+		if err != nil {
+			return nil, &cliexit.ExitCodeError{Code: 1, Message: fmt.Sprintf("publish-pr could not list the nested repositories in the Git index of %s.", resolvedWorkspace)}
+		}
+		return stageWorktreeCommands(publishGitCmd, nested), nil
+	}
 	commitCmd := clone("commit", "--no-verify", "-S", "-F", resolvedCommitMessageFile)
 	shapeBaseRef := "refs/remotes/origin/" + opts.Base
-	fetchBaseCmd := clone("fetch", "--no-tags", "--prune", "origin", "+refs/heads/"+opts.Base+":"+shapeBaseRef)
+	fetchBaseCmd := clone("fetch", "--no-recurse-submodules", "--no-tags", "--prune", "origin", "+refs/heads/"+opts.Base+":"+shapeBaseRef)
 	signatureCmd := []string{
 		"/bin/bash",
 		filepath.Join(ctx.RootDir, "scripts", "check-publish-commit-signatures.sh"),
@@ -523,7 +533,7 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	}
 	// Dry run cannot query GitHub and plans for first publication.
 	shapeMarginArgs := []string{"--margin", shapeMargin("", opts.FullShapeBudget)}
-	pushCmd := clone("push", "--no-verify", "-u", "origin", opts.Branch)
+	pushCmd := clone("push", "--no-verify", "--recurse-submodules=no", "-u", "origin", opts.Branch)
 
 	draft := !preflight.Ready
 	resolvedBodyFile := ""
@@ -554,12 +564,18 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 
 	if opts.DryRun {
 		repoViewCmd, prListCmd, prCmd := buildGitHubCommands(dryRunRepositorySelector)
+		var dryRunStageCmds [][]string
+		if opts.Snapshot == "worktree" && publishExistingCommits == 0 {
+			if dryRunStageCmds, err = stageCmds(); err != nil {
+				return err
+			}
+		}
 		if err := emitDryRunHeader(stdout, opts, preflight, resolvedWorkspace, publishExistingCommits, draft); err != nil {
 			return err
 		}
 		EmitCommand(stdout, branchCmd)
-		if opts.Snapshot == "worktree" && publishExistingCommits == 0 {
-			EmitCommand(stdout, addCmd)
+		for _, stageCmd := range dryRunStageCmds {
+			EmitCommand(stdout, stageCmd)
 		}
 		if publishExistingCommits == 0 {
 			EmitCommand(stdout, commitCmd)
@@ -595,8 +611,14 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		}
 	} else {
 		if opts.Snapshot == "worktree" {
-			if err := run(addCmd, nil); err != nil {
+			stage, err := stageCmds()
+			if err != nil {
 				return err
+			}
+			for _, stageCmd := range stage {
+				if err := run(stageCmd, nil); err != nil {
+					return err
+				}
 			}
 		}
 		if !hasStagedChanges(ctx, resolvedWorkspace) {
