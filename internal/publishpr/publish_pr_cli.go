@@ -673,7 +673,14 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 			return err
 		}
 		if indexFile != "" {
-			if err := installGitIndex(indexFile, gitIndex); err != nil {
+			// git writes the copy once more with the config of publication,
+			// which holds the core.sharedRepository of the operator, so the
+			// copy gets the mode that git gives the Git index.
+			err := run(slices.Concat(commitGitCmd, []string{"update-index", "--force-write-index"}), nil)
+			if err == nil {
+				err = installGitIndex(indexFile, gitIndex)
+			}
+			if err != nil {
 				fmt.Fprintf(stderr, "publish-pr committed, but could not update the Git index of %s: %v. Until you run 'git read-tree HEAD' there, the index holds the old tree, and a commit there would undo the published changes.\n", resolvedWorkspace, err)
 			}
 		}

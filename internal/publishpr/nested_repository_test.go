@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -388,46 +389,52 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		f.requireFilterDidNotRun("the publication")
 	})
 
-	t.Run("publication of an index that git does not write", func(t *testing.T) {
-		f := newNestedRepositoryFixture(t)
-		f.record()
-		f.git(f.workspace, "commit", "-q", "-m", "record the nested repository")
-		f.git(f.workspace, "config", "core.sharedRepository", "group")
-		f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
-		// Files older than the index are not racy, so git trusts their stat
-		// data and has no entry to write again.
-		old := time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
-		entries, err := os.ReadDir(f.workspace)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			if entry.Name() == ".git" {
-				continue
+	for _, where := range []string{"repository", "operator"} {
+		t.Run("publication of an index that git does not write, shared in the "+where+" config", func(t *testing.T) {
+			f := newNestedRepositoryFixture(t)
+			f.record()
+			f.git(f.workspace, "commit", "-q", "-m", "record the nested repository")
+			if where == "repository" {
+				f.git(f.workspace, "config", "core.sharedRepository", "group")
+			} else {
+				f.git(f.workspace, "config", "--global", "core.sharedRepository", "group")
 			}
-			if err := os.Chtimes(filepath.Join(f.workspace, entry.Name()), old, old); err != nil {
+			f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
+			// Files older than the index are not racy, so git trusts their stat
+			// data and has no entry to write again.
+			old := time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
+			entries, err := os.ReadDir(f.workspace)
+			if err != nil {
 				t.Fatal(err)
 			}
-		}
-		// The session staged the change and wrote the cache tree, so git add
-		// and git commit find nothing to write in the copy.
-		f.git(f.workspace, "add", "-A")
-		f.git(f.workspace, "write-tree")
-		f.signCommits()
-		f.arm()
-		_, stderr, err := f.publish(false)
-		if err == nil || !strings.Contains(stderr, "refs/heads/main") {
-			t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
-		}
-		if committed := f.git(f.workspace, "diff", "--name-only", "HEAD~1", "HEAD"); committed != "README.md" {
-			t.Fatalf("publication committed %q, want README.md\nstderr: %s", committed, stderr)
-		}
-		f.requireIndexMatchesHead()
-		if info, err := os.Stat(filepath.Join(f.workspace, ".git", "index")); err != nil || info.Mode().Perm()&0o060 != 0o060 {
-			t.Fatalf("index of a shared repository after publication: %v, %v; want group read and write", info.Mode(), err)
-		}
-		f.requireFilterDidNotRun("the publication")
-	})
+			for _, entry := range entries {
+				if entry.Name() == ".git" {
+					continue
+				}
+				if err := os.Chtimes(filepath.Join(f.workspace, entry.Name()), old, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The session staged the change and wrote the cache tree, so git add
+			// and git commit find nothing to write in the copy.
+			f.git(f.workspace, "add", "-A")
+			f.git(f.workspace, "write-tree")
+			f.signCommits()
+			f.arm()
+			_, stderr, err := f.publish(false)
+			if err == nil || !strings.Contains(stderr, "refs/heads/main") {
+				t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
+			}
+			if committed := f.git(f.workspace, "diff", "--name-only", "HEAD~1", "HEAD"); committed != "README.md" {
+				t.Fatalf("publication committed %q, want README.md\nstderr: %s", committed, stderr)
+			}
+			f.requireIndexMatchesHead()
+			if info, err := os.Stat(filepath.Join(f.workspace, ".git", "index")); err != nil || info.Mode().Perm()&0o060 != 0o060 {
+				t.Fatalf("index of a shared repository after publication: %v, %v; want group read and write", info.Mode(), err)
+			}
+			f.requireFilterDidNotRun("the publication")
+		})
+	}
 
 	t.Run("publication of a new commit of the nested repository", func(t *testing.T) {
 		f := newNestedRepositoryFixture(t)
@@ -753,16 +760,28 @@ func TestInstallGitIndexLeavesALockedIndex(t *testing.T) {
 	if err := os.Remove(gitIndex + ".lock"); err != nil {
 		t.Fatal(err)
 	}
-	stamp := time.Date(2002, time.February, 2, 0, 0, 0, 0, time.UTC)
+	stamp := time.Unix(1700000000, 123456789)
 	if err := os.Chtimes(copyFile, stamp, stamp); err != nil {
 		t.Fatal(err)
+	}
+	if info, err := os.Stat(copyFile); err != nil || !info.ModTime().Equal(stamp) {
+		t.Skip("the file system does not keep nanoseconds")
 	}
 	if err := installGitIndex(copyFile, gitIndex); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(gitIndex)
-	if got, _ := os.ReadFile(gitIndex); err != nil || string(got) != "new" || !info.ModTime().Equal(stamp) {
-		t.Fatalf("installed index holds %q at %v, want %q at %v", got, info.ModTime(), "new", stamp)
+	if got, _ := os.ReadFile(gitIndex); err != nil || string(got) != "new" {
+		t.Fatalf("installed index holds %q, want %q", got, "new")
+	}
+	// The index must not be newer than the copy. On Linux it keeps the
+	// nanoseconds, elsewhere the microseconds.
+	want := stamp
+	if runtime.GOOS != "linux" {
+		want = stamp.Truncate(time.Microsecond)
+	}
+	if !info.ModTime().Equal(want) {
+		t.Fatalf("installed index time = %v, want %v", info.ModTime(), want)
 	}
 }
 
