@@ -661,6 +661,13 @@ var publicationStep func(step string)
 // on macOS.
 var stageCommandEdit func(stage [][]string) [][]string
 
+// timevalNotAfter returns the latest microsecond time that is not after t.
+// unix.NsecToTimeval rounds up, and an index newer than its copy makes git
+// trust the stat data of files that it must read again.
+func timevalNotAfter(t time.Time) unix.Timeval {
+	return unix.NsecToTimeval(t.Truncate(time.Microsecond).UnixNano())
+}
+
 // installStep, when a test sets it, runs in installGitIndex after it opens
 // the lock. A test uses it to replace the lock, as a session can.
 var installStep func()
@@ -697,7 +704,10 @@ func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex s
 		return indexFile, gitIndex, cleanup, nil
 	}
 	if err == nil {
-		_, err = runCleanGitWithIndex(ctx, workspace, indexFile, []string{"-c", "core.splitIndex=false", "update-index", "--no-split-index"})
+		// --force-write-index: git writes the copy also when it holds no
+		// split index, and so gives it the mode of a Git index of the
+		// workspace. installGitIndex takes that mode.
+		_, err = runCleanGitWithIndex(ctx, workspace, indexFile, []string{"-c", "core.splitIndex=false", "update-index", "--no-split-index", "--force-write-index"})
 	}
 	if err == nil {
 		err = os.Chtimes(indexFile, modTime, modTime)
@@ -777,11 +787,8 @@ func installGitIndex(indexFile, gitIndex string) error {
 	}
 	if err == nil {
 		// Set the time through the descriptor. The session can replace the
-		// lock path with a symbolic link to another file. Futimes keeps
-		// microseconds, so the index can only become older, and git then
-		// reads more files again, not fewer.
-		tv := unix.NsecToTimeval(info.ModTime().Truncate(time.Microsecond).UnixNano())
-		err = unix.Futimes(fd, []unix.Timeval{tv, tv})
+		// lock path with a symbolic link to another file.
+		err = setFileTime(fd, info.ModTime())
 	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
