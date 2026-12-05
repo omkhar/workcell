@@ -330,19 +330,19 @@ FROM runtime-base AS runtime-builder
 # from the public release bucket, verify the per-platform checksums in the
 # corresponding manifest.json, update CLAUDE_VERSION, and refresh the
 # CLAUDE_SHA256 values below.
-ARG CLAUDE_VERSION=2.1.332
+ARG CLAUDE_VERSION=2.1.335
 # OpenAI Codex CLI version and SHA256 checksums for each architecture.
 # Workcell follows the stable npm channel and matching non-prerelease Rust
 # release after the cool-off in policy/provider-bumps.toml. The runtime
 # consumes the signed, statically linked musl Linux CLI and code-mode host.
 # To update manually, verify all four GitHub release asset digests. Then
 # refresh both checksum values for arm64 and amd64 below.
-ARG CODEX_VERSION=0.172.0
+ARG CODEX_VERSION=0.173.0
 # GitHub Copilot CLI native binary version and SHA256 checksums for each Linux
 # architecture. Workcell pins the non-prerelease GitHub release asset and keeps
 # token auth explicit through copilot_github_token instead of host GitHub CLI
 # state.
-ARG COPILOT_VERSION=1.0.117
+ARG COPILOT_VERSION=1.0.119
 ARG CODEX_RELEASE_URL=
 ARG CODEX_CODE_MODE_HOST_RELEASE_URL=
 ARG COPILOT_RELEASE_URL=
@@ -419,11 +419,11 @@ RUN TARGET_ARCH="${TARGETARCH:-}" \
   && case "${TARGET_ARCH}" in \
     arm64) \
       CLAUDE_PLATFORM="linux-arm64"; \
-      CLAUDE_SHA256="50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0"; \
+      CLAUDE_SHA256="118fd760c9d782a5068216f28fb5c6f47cdfe14cec629c9236685a96670dc6c8"; \
       ;; \
     amd64) \
       CLAUDE_PLATFORM="linux-x64"; \
-      CLAUDE_SHA256="a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"; \
+      CLAUDE_SHA256="bddfd8542422b9ffa26d9d21e5cad439fa825a211ec471cbe36b79ba51fbd848"; \
       ;; \
     *) \
       echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; \
@@ -455,13 +455,13 @@ RUN TARGET_ARCH="${TARGETARCH:-}" \
   && case "${TARGET_ARCH}" in \
     arm64) \
       CODEX_ARCH="aarch64-unknown-linux-musl"; \
-      CODEX_SHA256="0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e"; \
-      CODEX_CODE_MODE_HOST_SHA256="b6637ebaa353ea3a934d40e3751289a9a39ed81cf96fe3fa3afea11e3840dc68"; \
+      CODEX_SHA256="a85c2cbc13783d191e1828c2474e86099a6d9350dddff42aa5fd88b6d07c39cc"; \
+      CODEX_CODE_MODE_HOST_SHA256="7cfb7a5aa5d80639a0986cb1b4efc12c73468aaf5cf8dbf381c4c1badb60305b"; \
       ;; \
     amd64) \
       CODEX_ARCH="x86_64-unknown-linux-musl"; \
-      CODEX_SHA256="a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392"; \
-      CODEX_CODE_MODE_HOST_SHA256="20b0a4bcf332415a5997914c943d04af6c3627af0c379fdbf65400550e352bb4"; \
+      CODEX_SHA256="9f2e6e3cc1979d74c262aab702db9c1140d3c7480594e7bc02955544ccd24619"; \
+      CODEX_CODE_MODE_HOST_SHA256="637c7ff464ad1fc2bc5f21cafb4ceef4a638f9d247f762b754d295bb10faa61d"; \
       ;; \
     *) \
       echo "Unsupported TARGETARCH: ${TARGET_ARCH}" >&2; \
@@ -523,11 +523,11 @@ RUN TARGET_ARCH="${TARGETARCH:-}" \
   && case "${TARGET_ARCH}" in \
     arm64) \
       COPILOT_PLATFORM="linux-arm64"; \
-      COPILOT_SHA256="24591c89a6a155f26e97bd081ea20f55c12e8a423eaad01386e7c49a80990846"; \
+      COPILOT_SHA256="e4559593be2846f894187ad960c31198816273307c3a8a7cd7800452efced5df"; \
       ;; \
     amd64) \
       COPILOT_PLATFORM="linux-x64"; \
-      COPILOT_SHA256="d12052d8cb42c0ee4345fb625d3d65dfc6e19f65277e2a4827ee10723adce8aa"; \
+      COPILOT_SHA256="196e9265e0cc37308c99b9286244833bdc82db572284595b2ff08969fa745fce"; \
       ;; \
     *) \
       echo "Unsupported TARGETARCH: ${TARGET_ARCH}" >&2; \
