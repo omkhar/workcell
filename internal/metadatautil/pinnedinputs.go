@@ -4,6 +4,7 @@
 package metadatautil
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -60,7 +61,8 @@ func NewPinnedInputsConfig(repoRoot string, maxDebianSnapshotAgeDays int) Pinned
 }
 
 type markdownlintPackageJSON struct {
-	Dependencies map[string]string `json:"dependencies"`
+	Dependencies map[string]string          `json:"dependencies"`
+	Overrides    map[string]json.RawMessage `json:"overrides"`
 }
 
 type markdownlintPackageLock struct {
@@ -68,9 +70,11 @@ type markdownlintPackageLock struct {
 }
 
 type markdownlintPackageLockEntry struct {
-	Version      string            `json:"version"`
-	Dependencies map[string]string `json:"dependencies"`
-	Engines      map[string]string `json:"engines"`
+	Version              string            `json:"version"`
+	Dependencies         map[string]string `json:"dependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
+	Engines              map[string]string `json:"engines"`
 }
 
 // readText, isHexDigest, hexDigestPattern live in core.go.

@@ -4,8 +4,10 @@
 package metadatautil
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -18,7 +20,7 @@ import (
 var markdownlintAdvisoryFloors = []struct{ name, minimum string }{
 	{"brace-expansion", "5.0.12"},
 	{"markdown-it", "15.0.3"},
-	{"minimatch", "11.0.1"},
+	{"minimatch", "11.0.8"},
 	{"re2js", "2.8.7"},
 	{"smol-toml", "1.9.0"},
 	{"js-yaml", "5.4.1"},
@@ -33,6 +35,79 @@ const (
 )
 
 var versionTriplePattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)$`)
+
+// rangeLowerBoundPattern reads the lowest version that one alternative of an
+// npm range accepts: an exact version, or one after ^, ~, >= or =. A missing
+// minor or patch counts as 0.
+var rangeLowerBoundPattern = regexp.MustCompile(`^(?:\^|~|>=|=)?\s*v?([0-9]+)(?:\.([0-9]+))?(?:\.([0-9]+))?(?:[-+ ]|$)`)
+
+// npmRangeLowerBound returns the lowest MAJOR.MINOR.PATCH that the npm range
+// accepts, and false when an alternative has no lower bound that this reads
+// (such as *, x or <).
+func npmRangeLowerBound(npmRange string) (string, bool) {
+	lowest := ""
+	for _, alternative := range strings.Split(npmRange, "||") {
+		match := rangeLowerBoundPattern.FindStringSubmatch(strings.TrimSpace(alternative))
+		if match == nil {
+			return "", false
+		}
+		parts := []string{match[1], match[2], match[3]}
+		for i, part := range parts {
+			if part == "" {
+				parts[i] = "0"
+			}
+		}
+		bound := strings.Join(parts, ".")
+		if lowest == "" || !versionTripleAtLeast(bound, lowest) {
+			lowest = bound
+		}
+	}
+	return lowest, lowest != ""
+}
+
+// validateMarkdownlintOverrides refuses an override that is not an exact
+// version, and one that pins a package below the lowest version that a
+// package in the lock asks for. An override like that downgrades the tree:
+// it is left behind when a bump raises the range, keeps the old version
+// locked, and stops Dependabot from raising it (Dependabot alerts 34 to 36:
+// minimatch held at 11.0.5 while markdownlint-cli asked for ~11.0.9).
+func validateMarkdownlintOverrides(
+	overrides map[string]json.RawMessage,
+	markdownlintPackageJSONPath string,
+	markdownlintPackageLock markdownlintPackageLock,
+	markdownlintPackageLockPath string,
+) error {
+	names := make([]string, 0, len(overrides))
+	for name := range overrides {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		var pinned string
+		if err := json.Unmarshal(overrides[name], &pinned); err != nil || !versionTriplePattern.MatchString(pinned) {
+			return fmt.Errorf("%s must override %s with an exact MAJOR.MINOR.PATCH version, found %s", markdownlintPackageJSONPath, name, string(overrides[name]))
+		}
+		paths := make([]string, 0, len(markdownlintPackageLock.Packages))
+		for path := range markdownlintPackageLock.Packages {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			entry := markdownlintPackageLock.Packages[path]
+			for _, requested := range []map[string]string{entry.Dependencies, entry.OptionalDependencies, entry.PeerDependencies} {
+				npmRange, ok := requested[name]
+				if !ok {
+					continue
+				}
+				bound, ok := npmRangeLowerBound(npmRange)
+				if ok && !versionTripleAtLeast(pinned, bound) {
+					return fmt.Errorf("%s overrides %s to %s, below the %q that %s asks for in %s; remove the override or raise it", markdownlintPackageJSONPath, name, pinned, npmRange, path, markdownlintPackageLockPath)
+				}
+			}
+		}
+	}
+	return nil
+}
 
 // versionTripleAtLeast reports whether version and minimum are both
 // MAJOR.MINOR.PATCH and version >= minimum.
@@ -107,6 +182,9 @@ func validateNodeMarkdownlintPinnedInputs(
 				return fmt.Errorf("%s must lock %s at %s or newer (Dependabot advisory fix); %s has %q", markdownlintPackageLockPath, floor.name, floor.minimum, path, entry.Version)
 			}
 		}
+	}
+	if err := validateMarkdownlintOverrides(markdownlintPackageJSON.Overrides, markdownlintPackageJSONPath, markdownlintPackageLock, markdownlintPackageLockPath); err != nil {
+		return err
 	}
 	markdownlintLockPackage, ok := markdownlintPackageLock.Packages["node_modules/markdownlint-cli"]
 	if !ok {
