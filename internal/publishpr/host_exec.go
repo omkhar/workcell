@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/omkhar/workcell/internal/cliexit"
@@ -230,10 +231,15 @@ func bashQuote(s string) string {
 		b.WriteString("$'")
 		for i := 0; i < len(s); {
 			r, size := utf8.DecodeRuneInString(s[i:])
-			if r == utf8.RuneError && size == 1 {
+			if (r == utf8.RuneError && size == 1) || isTerminalControl(r) {
 				// A byte that is not UTF-8 keeps its value, as in printf %q.
-				fmt.Fprintf(&b, `\%03o`, s[i])
-				i++
+				// A control or format character is written as octal bytes,
+				// so that the terminal shows the plan as the operator reads
+				// it.
+				for _, c := range []byte(s[i : i+size]) {
+					fmt.Fprintf(&b, `\%03o`, c)
+				}
+				i += size
 				continue
 			}
 			i += size
@@ -300,11 +306,19 @@ func hasUnprintable(s string) bool {
 		return true
 	}
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || isTerminalControl(r) {
 			return true
 		}
 	}
 	return false
+}
+
+// isTerminalControl reports a C1 control, a line or paragraph separator, or
+// a Unicode format character such as a bidirectional override. A path in
+// the workspace can hold one, and a terminal can act on it or show the text
+// around it in another order.
+func isTerminalControl(r rune) bool {
+	return (r >= 0x80 && r <= 0x9f) || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r)
 }
 
 // PublishEnv captures the env -i sandbox baseline (PATH/HOME) that the
@@ -642,13 +656,19 @@ func hasStagedChanges(ctx *BashContext, workspace, indexFile string) bool {
 // workspace there, as a session can.
 var publicationStep func(step string)
 
+// stageCommandEdit, when a test sets it, changes the stage commands before
+// publish-pr checks them. A test uses it to make an exclude miss, as git can
+// on macOS.
+var stageCommandEdit func(stage [][]string) [][]string
+
 // maxGitIndexBytes bounds the copy of snapshotGitIndex. The session can make
 // the Git index of the workspace as large as the disk holds.
 const maxGitIndexBytes = 1 << 30
 
 // snapshotGitIndex reads the Git index of workspace once and writes it to a
-// new file that only the operator can read. The session can write the Git
-// index while publish-pr runs, so publication stages and commits on the copy;
+// new file in a directory that only the operator can read. The session can
+// write the Git index while publish-pr runs, so publication stages and commits
+// on the copy;
 // see recordedNestedRepositories. A split index keeps its entries in a shared
 // index file in the Git directory, which the session can also write, so
 // snapshotGitIndex makes the copy hold its own entries. The copy keeps the
@@ -732,15 +752,23 @@ func installGitIndex(indexFile, gitIndex string) error {
 		return err
 	}
 	lock := gitIndex + ".lock"
-	fd, err := unix.Open(lock, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+	fd, err := unix.Open(lock, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o666)
 	if err != nil {
 		return &fs.PathError{Op: "create", Path: lock, Err: err}
 	}
 	out := os.NewFile(uintptr(fd), lock)
-	in, err := os.Open(indexFile)
+	// Keep the read and write bits of the index that this replaces, as git
+	// does under core.sharedRepository.
+	if old, statErr := os.Lstat(gitIndex); statErr == nil && old.Mode().IsRegular() {
+		err = out.Chmod(old.Mode().Perm() & 0o666)
+	}
 	if err == nil {
-		_, err = io.Copy(out, in)
-		in.Close()
+		var in *os.File
+		in, err = os.Open(indexFile)
+		if err == nil {
+			_, err = io.Copy(out, in)
+			in.Close()
+		}
 	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr

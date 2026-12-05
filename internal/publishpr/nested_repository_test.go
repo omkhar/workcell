@@ -560,6 +560,40 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		f.requireFilterDidNotRun("the check of the excludes")
 	})
 
+	for _, dryRun := range []bool{true, false} {
+		name := "publication"
+		if dryRun {
+			name = "dry run"
+		}
+		t.Run(name+" with an exclude that misses", func(t *testing.T) {
+			f := newNestedRepositoryFixture(t)
+			f.record()
+			f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
+			f.signCommits()
+			f.arm()
+			// The exclude names another path, as a precomposed exclude does
+			// on macOS for a decomposed path.
+			stageCommandEdit = func(stage [][]string) [][]string {
+				out := make([][]string, 0, len(stage))
+				for _, cmd := range stage {
+					cmd = slices.Clone(cmd)
+					for i, arg := range cmd {
+						cmd[i] = strings.ReplaceAll(arg, "literal)nested", "literal)nestee")
+					}
+					out = append(out, cmd)
+				}
+				return out
+			}
+			t.Cleanup(func() { stageCommandEdit = nil })
+			_, stderr, err := f.publish(dryRun)
+			var exitErr *cliexit.ExitCodeError
+			if !errors.As(err, &exitErr) || exitErr.Code != 2 || !strings.Contains(exitErr.Message, "cannot keep git add out") {
+				t.Fatalf("an exclude that misses: err = %v, want the refusal\nstderr: %s", err, stderr)
+			}
+			f.requireFilterDidNotRun("the " + name)
+		})
+	}
+
 	t.Run("publication of a branch that exists", func(t *testing.T) {
 		f := newNestedRepositoryFixture(t)
 		f.git(f.workspace, "switch", "-q", "-c", "feature/publish")
@@ -683,5 +717,85 @@ func TestInstallGitIndexLeavesALockedIndex(t *testing.T) {
 	info, err := os.Stat(gitIndex)
 	if got, _ := os.ReadFile(gitIndex); err != nil || string(got) != "new" || !info.ModTime().Equal(stamp) {
 		t.Fatalf("installed index holds %q at %v, want %q at %v", got, info.ModTime(), "new", stamp)
+	}
+}
+
+func TestInstallGitIndexKeepsTheIndexMode(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []os.FileMode{0o664, 0o600, 0o644} {
+		dir := t.TempDir()
+		copyFile := filepath.Join(dir, "copy")
+		gitIndex := filepath.Join(dir, "index")
+		if err := os.WriteFile(copyFile, []byte("new"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(gitIndex, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// A shared repository keeps its index writable by the group.
+		if err := os.Chmod(gitIndex, mode|0o100); err != nil {
+			t.Fatal(err)
+		}
+		if err := installGitIndex(copyFile, gitIndex); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(gitIndex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Errorf("installed index mode = %v, want %v", got, mode)
+		}
+	}
+}
+
+func TestSnapshotGitIndexKeepsTheIndexTime(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	workspace := t.TempDir()
+	home := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(gitBin, append([]string{"-C", workspace}, args...)...)
+		cmd.Env = append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	if err := os.WriteFile(filepath.Join(workspace, "a"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "a")
+	run("update-index", "--split-index")
+	// Git compares the time of each entry with the time of the index to find
+	// entries that it must read again. The copy must keep that time.
+	stamp := time.Date(2002, time.February, 2, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(workspace, ".git", "index"), stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &BashContext{HostGitBin: gitBin, TrustedHostPath: os.Getenv("PATH"), RealHome: home}
+	indexFile, _, cleanup, err := snapshotGitIndex(ctx, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	info, err := os.Stat(indexFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(stamp) {
+		t.Errorf("index copy time = %v, want %v", info.ModTime(), stamp)
+	}
+	// Git writes the copy again with the umask, so its directory keeps it
+	// from other users.
+	dirInfo, err := os.Stat(filepath.Dir(indexFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm()&0o077 != 0 {
+		t.Errorf("index copy directory mode = %v, want only the operator", dirInfo.Mode().Perm())
 	}
 }

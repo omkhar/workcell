@@ -524,6 +524,9 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 			return nil, &cliexit.ExitCodeError{Code: 1, Message: fmt.Sprintf("publish-pr could not list the nested repositories in the Git index of %s.", resolvedWorkspace)}
 		}
 		stage := stageWorktreeCommands(commitGitCmd, nested)
+		if stageCommandEdit != nil {
+			stage = stageCommandEdit(stage)
+		}
 		if err := requireNestedRepositoriesExcluded(resolvedWorkspace, env, stage); err != nil {
 			return nil, err
 		}
@@ -592,6 +595,9 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 
 	if opts.DryRun {
 		repoViewCmd, prListCmd, prCmd := buildGitHubCommands(dryRunRepositorySelector)
+		// The plan shows the commands as publication runs them. Their
+		// GIT_INDEX_FILE names the private index copy, which is removed
+		// when publish-pr exits.
 		var dryRunStageCmds [][]string
 		if opts.Snapshot == "worktree" && publishExistingCommits == 0 {
 			if err := useIndexSnapshot(); err != nil {
