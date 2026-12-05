@@ -118,6 +118,93 @@ func TestRequireOwnGitDirectoryRefusesALinkedWorktree(t *testing.T) {
 	}
 }
 
+// TestRequireOwnGitDirectoryRefusesARedirectInTheGitDirectory: the .git
+// directory stays, but a file in it sends git to the files of another
+// repository. git still reports the .git directory of the workspace, so only
+// the file check finds these.
+func TestRequireOwnGitDirectoryRefusesARedirectInTheGitDirectory(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	for _, redirect := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates"} {
+		t.Run(redirect, func(t *testing.T) {
+			t.Parallel()
+			root := resolvedTempDir(t)
+			operator := filepath.Join(root, "operator")
+			ownGitDirectoryRepo(t, operator)
+			workspace := filepath.Join(root, "workspace")
+			ownGitDirectoryRepo(t, workspace)
+			target := filepath.Join(operator, ".git")
+			if redirect != "commondir" {
+				target = filepath.Join(target, "objects")
+			}
+			path := filepath.Join(workspace, ".git", filepath.FromSlash(redirect))
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(target+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := requireOwnGitDirectory(ctx, workspace)
+			if err == nil || !strings.Contains(err.Error(), "Remove "+redirect) {
+				t.Fatalf("requireOwnGitDirectory() = %v, want a refusal that names %s", err, redirect)
+			}
+		})
+	}
+}
+
+// TestRequireOwnGitDirectoryComparesWhatGitReports: an empty .git directory
+// is no Git directory, so git takes the repository of the parent. The file
+// checks pass, and only the comparison with what git reports finds it.
+func TestRequireOwnGitDirectoryComparesWhatGitReports(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	repo := filepath.Join(resolvedTempDir(t), "repo")
+	ownGitDirectoryRepo(t, repo)
+	workspace := filepath.Join(repo, "workspace")
+	if err := os.MkdirAll(filepath.Join(workspace, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireOwnGitDirectory(ctx, workspace); err == nil {
+		t.Fatal("requireOwnGitDirectory(empty .git below a repository) = nil, want a refusal")
+	}
+}
+
+// TestPublishPRMainRefusesARedirectedGitDirectory runs publish-pr itself, so
+// the test fails when publication does not call the check.
+func TestPublishPRMainRefusesARedirectedGitDirectory(t *testing.T) {
+	gitBin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	root := resolvedTempDir(t)
+	operator := filepath.Join(root, "operator")
+	ownGitDirectoryRepo(t, operator)
+	workspace := filepath.Join(root, "workspace")
+	ownGitDirectoryRepo(t, workspace)
+	if err := os.RemoveAll(filepath.Join(workspace, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, ".git"), []byte("gitdir: "+filepath.Join(operator, ".git")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{
+		"--bash-workspace-root=" + workspace,
+		"--bash-real-home=" + t.TempDir(),
+		"--bash-trusted-host-path=" + os.Getenv("PATH"),
+		"--bash-host-git-bin=" + gitBin,
+		"--workspace", workspace,
+		"--branch", "feature/x",
+		"--title", "T",
+		"--commit-message", "C",
+		"--dry-run",
+	}
+	var stdout, stderr strings.Builder
+	err = PublishPRMain(args, strings.NewReader(""), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "its own .git directory") {
+		t.Fatalf("PublishPRMain() = %v, want a refusal of the .git file\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
+	}
+}
+
 // TestRequireOwnGitDirectoryRefusesASubdirectory: a directory below the root
 // of a repository has no .git directory of its own.
 func TestRequireOwnGitDirectoryRefusesASubdirectory(t *testing.T) {

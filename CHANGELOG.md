@@ -207,7 +207,10 @@ The fixes are below.
 `docs/security/audit-2026-10.md` lists scope, severity, and the status of each item.
 
 - `publish-pr` now refuses a workspace whose Git directory is not its own `.git` directory.
-  A `.git` file or a `.git` link from the session sent the commit, the index write, and the push to another repository on the host.
+  The session could write a `.git` file, a `.git` link, or a `commondir` file.
+  Each one sent the commit, the index write, and the push to another repository on the host.
+  A `commondir` file in the workspace also gave the session the Git configuration, which can run programs on the host.
+  `publish-pr` also refuses an `objects/info/alternates` or `http-alternates` file.
   This includes a linked worktree, which the launcher already refuses on the safe path.
 - Session capture no longer follows container symbolic links on the host (#750).
 - The launcher now refuses a safe-path workspace with a Git `commondir` redirect (#744).

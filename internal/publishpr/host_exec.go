@@ -517,27 +517,55 @@ func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
 }
 
 // requireOwnGitDirectory refuses a workspace whose Git directory is not the
-// .git directory at its root. The session can write the workspace, and a .git
-// file or a .git link sends git to any Git directory of the host. Publication
-// would then commit, write the index, and push in that repository. The
-// launcher refuses such a workspace on its safe path, and this check makes
-// publish-pr refuse it too. A linked worktree has a .git file, so publish-pr
-// also refuses it. workspace is a resolved path with no link in it.
+// .git directory at its root. The session can write the workspace and the Git
+// directory, and git follows each redirect below to any repository of the
+// host. Publication would then commit, write the index, and push there, and
+// the configuration of that repository, which the session can write, would
+// run programs on the host. The launcher refuses such a workspace on its safe
+// path, but the session can make the redirect after the launch.
+//   - A .git file or a .git link, as in a linked worktree, moves the Git
+//     directory.
+//   - A commondir file moves the refs, the objects, and the configuration.
+//   - An alternates file adds the objects of another repository, so a commit
+//     can push the history of that repository.
+//
+// workspace is a resolved path with no link in it. The check compares
+// directories by device and inode, because git can print the path in another
+// letter case on a volume that ignores case.
 func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
 	own := filepath.Join(workspace, ".git")
-	refuse := &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr requires the Git directory of the workspace to be its own .git directory: %s\nA .git file or a .git link, as in a linked worktree, sends git to a Git directory outside the workspace.", own)}
+	refuse := func(reason string) error {
+		return &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr requires the Git directory of the workspace to be its own .git directory: %s\n%s", own, reason)}
+	}
+	const moved = "A .git file or a .git link, as in a linked worktree, sends git to a Git directory outside the workspace."
 	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(own)
 	if err != nil {
-		return refuse
+		return refuse(moved)
 	}
 	defer parent.Close()
-	info, err := rootio.LstatAtNoFollow(parent, filepath.Base(cleaned))
-	if err != nil || info.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return refuse
+	gitDirFile, err := rootio.OpenDirAtNoFollow(parent, filepath.Base(cleaned))
+	if err != nil {
+		return refuse(moved)
 	}
-	gitDir, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--absolute-git-dir"})
-	if err != nil || gitDir != cleaned {
-		return refuse
+	defer gitDirFile.Close()
+	for _, redirect := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates"} {
+		if _, err := rootio.LstatAtNoFollow(gitDirFile, redirect); !errors.Is(err, unix.ENOENT) {
+			return refuse(fmt.Sprintf("Remove %s from the Git directory: it sends git to the files of another repository.", redirect))
+		}
+	}
+	var ownInfo unix.Stat_t
+	if err := unix.Fstat(int(gitDirFile.Fd()), &ownInfo); err != nil {
+		return refuse(moved)
+	}
+	for _, query := range []string{"--absolute-git-dir", "--git-common-dir"} {
+		reported, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--path-format=absolute", query})
+		if err != nil || !filepath.IsAbs(reported) {
+			return refuse(moved)
+		}
+		var info unix.Stat_t
+		if err := unix.Stat(reported, &info); err != nil || info.Dev != ownInfo.Dev || info.Ino != ownInfo.Ino {
+			return refuse(moved)
+		}
 	}
 	return nil
 }
