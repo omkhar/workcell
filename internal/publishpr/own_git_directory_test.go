@@ -152,6 +152,85 @@ func TestRequireOwnGitDirectoryRefusesARedirectInTheGitDirectory(t *testing.T) {
 	}
 }
 
+// TestRequireOwnGitDirectoryRefusesALinkInTheGitDirectory: git follows a
+// link in the Git directory to the objects and refs of another repository.
+func TestRequireOwnGitDirectoryRefusesALinkInTheGitDirectory(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	for _, rel := range []string{"objects/pack", "packed-refs", "refs/heads", "objects/info"} {
+		t.Run(rel, func(t *testing.T) {
+			t.Parallel()
+			root := resolvedTempDir(t)
+			operator := filepath.Join(root, "operator")
+			ownGitDirectoryRepo(t, operator)
+			workspace := filepath.Join(root, "workspace")
+			ownGitDirectoryRepo(t, workspace)
+			link := filepath.Join(workspace, ".git", filepath.FromSlash(rel))
+			if err := os.RemoveAll(link); err != nil {
+				t.Fatal(err)
+			}
+			// The target need not exist where the session runs.
+			if err := os.Symlink(filepath.Join(operator, ".git", filepath.FromSlash(rel)), link); err != nil {
+				t.Fatal(err)
+			}
+			err := requireOwnGitDirectory(ctx, workspace)
+			if err == nil || !strings.Contains(err.Error(), "symbolic link "+rel) {
+				t.Fatalf("requireOwnGitDirectory() = %v, want a refusal that names %s", err, rel)
+			}
+		})
+	}
+}
+
+// TestRequireOwnGitDirectoryAcceptsLinkedHooks: publication runs git with no
+// hooks, so a hooks link sends git nowhere.
+func TestRequireOwnGitDirectoryAcceptsLinkedHooks(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	root := resolvedTempDir(t)
+	workspace := filepath.Join(root, "workspace")
+	ownGitDirectoryRepo(t, workspace)
+	hooks := filepath.Join(workspace, ".git", "hooks")
+	if err := os.RemoveAll(hooks); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "shared-hooks"), hooks); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireOwnGitDirectory(ctx, workspace); err != nil {
+		t.Fatalf("requireOwnGitDirectory() = %v, want nil", err)
+	}
+}
+
+// TestRequireOwnGitDirectoryRefusesAWorktreeConfig: with
+// extensions.worktreeConfig, git reads config.worktree, which the session can
+// write when it was absent at launch. Without the extension git ignores it.
+func TestRequireOwnGitDirectoryRefusesAWorktreeConfig(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	for _, extension := range []bool{false, true} {
+		root := resolvedTempDir(t)
+		workspace := filepath.Join(root, "workspace")
+		ownGitDirectoryRepo(t, workspace)
+		if extension {
+			cmd := exec.Command("git", "-C", workspace, "config", "extensions.worktreeConfig", "true")
+			cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git config: %v\n%s", err, out)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(workspace, ".git", "config.worktree"), []byte("[core]\n\tsshCommand = /tmp/run\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := requireOwnGitDirectory(ctx, workspace)
+		if extension && (err == nil || !strings.Contains(err.Error(), "config.worktree")) {
+			t.Fatalf("requireOwnGitDirectory(extension on) = %v, want a refusal", err)
+		}
+		if !extension && err != nil {
+			t.Fatalf("requireOwnGitDirectory(extension off) = %v, want nil", err)
+		}
+	}
+}
+
 // TestRequireOwnGitDirectoryComparesWhatGitReports: an empty .git directory
 // is no Git directory, so git takes the repository of the parent. The file
 // checks pass, and only the comparison with what git reports finds it.

@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -516,6 +518,40 @@ func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
 	return err == nil
 }
 
+// findGitDirectoryLink returns the path of the first symbolic link below dir,
+// relative to the Git directory, or "" when there is none. It reads each
+// directory through a descriptor and opens no link. It skips hooks, because
+// publication runs git with no hooks, and the isolated clones of
+// workcell-sessions, which the launcher masks and which hold Git directories
+// of their own.
+func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		rel := path.Join(prefix, entry.Name())
+		if prefix == "" && (entry.Name() == "hooks" || entry.Name() == "workcell-sessions") {
+			continue
+		}
+		switch {
+		case entry.Type()&fs.ModeSymlink != 0:
+			return rel, nil
+		case entry.IsDir():
+			child, err := rootio.OpenDirAtNoFollow(dir, entry.Name())
+			if err != nil {
+				return "", err
+			}
+			link, err := findGitDirectoryLink(child, rel)
+			child.Close()
+			if err != nil || link != "" {
+				return link, err
+			}
+		}
+	}
+	return "", nil
+}
+
 // requireOwnGitDirectory refuses a workspace whose Git directory is not the
 // .git directory at its root. The session can write the workspace and the Git
 // directory, and git follows each redirect below to any repository of the
@@ -528,6 +564,13 @@ func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
 //   - A commondir file moves the refs, the objects, and the configuration.
 //   - An alternates file adds the objects of another repository, so a commit
 //     can push the history of that repository.
+//   - A symbolic link in the Git directory, such as objects/pack, refs, or
+//     packed-refs, does the same with the files of another repository. Git
+//     follows these links, and the session can make a link to a host path
+//     that it cannot see.
+//   - With extensions.worktreeConfig, git reads config.worktree. The launcher
+//     masks it only when it is present at launch, so the session can write
+//     configuration that runs a program on the host, such as core.sshCommand.
 //
 // workspace is a resolved path with no link in it. The check compares
 // directories by device and inode, because git can print the path in another
@@ -548,9 +591,20 @@ func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
 		return refuse(moved)
 	}
 	defer gitDirFile.Close()
+	if link, err := findGitDirectoryLink(gitDirFile, ""); err != nil || link != "" {
+		if err != nil {
+			return refuse(fmt.Sprintf("publish-pr could not read the Git directory: %v", err))
+		}
+		return refuse(fmt.Sprintf("Remove the symbolic link %s from the Git directory: git follows it to the files of another repository.", link))
+	}
 	for _, redirect := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates"} {
 		if _, err := rootio.LstatAtNoFollow(gitDirFile, redirect); !errors.Is(err, unix.ENOENT) {
 			return refuse(fmt.Sprintf("Remove %s from the Git directory: it sends git to the files of another repository.", redirect))
+		}
+	}
+	if _, err := rootio.LstatAtNoFollow(gitDirFile, "config.worktree"); !errors.Is(err, unix.ENOENT) {
+		if on, _ := runCleanGit(ctx, workspace, []string{"config", "--type=bool", "--get", "extensions.worktreeConfig"}); on != "false" && on != "" {
+			return refuse("Remove config.worktree from the Git directory, or turn off extensions.worktreeConfig: the session can write config.worktree.")
 		}
 	}
 	var ownInfo unix.Stat_t
