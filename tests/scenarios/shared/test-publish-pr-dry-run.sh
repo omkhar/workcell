@@ -173,7 +173,7 @@ if grep -q -- ' add -A ' <<<"${existing_branch_dry_run}"; then
   echo "publish-pr existing branch mode should not stage the worktree" >&2
   exit 1
 fi
-if grep -q -- ' commit --no-verify -S -F ' <<<"${existing_branch_dry_run}"; then
+if grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${existing_branch_dry_run}"; then
   echo "publish-pr existing branch mode should not create another commit" >&2
   exit 1
 fi
@@ -276,7 +276,7 @@ grep -q '^publish_draft=1$' <<<"${worktree_dry_run}"
 grep -q -- ' -c core.fsmonitor=false -c core.multiPackIndex=false -c core.useReplaceRefs=false -c core.commitGraph=false -c core.hooksPath=/dev/null -C ' <<<"${worktree_dry_run}"
 grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-scenario' <<<"${worktree_dry_run}"
 grep -q -- ' add -A ' <<<"${worktree_dry_run}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${worktree_dry_run}"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${worktree_dry_run}"
 worktree_fetch_line="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${worktree_dry_run}" | cut -d: -f1)"
 worktree_signature_line="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${worktree_dry_run}" | cut -d: -f1)"
 worktree_shape_line="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${worktree_dry_run}" | cut -d: -f1)"
@@ -323,7 +323,7 @@ grep -q '^publish_snapshot=index$' <<<"${index_dry_run}"
 grep -q '^publish_branch=feature/publish-index$' <<<"${index_dry_run}"
 grep -q -- ' -c core.fsmonitor=false -c core.multiPackIndex=false -c core.useReplaceRefs=false -c core.commitGraph=false -c core.hooksPath=/dev/null -C ' <<<"${index_dry_run}"
 grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-index' <<<"${index_dry_run}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${index_dry_run}"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${index_dry_run}"
 index_fetch_line="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${index_dry_run}" | cut -d: -f1)"
 index_signature_line="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${index_dry_run}" | cut -d: -f1)"
 index_shape_line="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${index_dry_run}" | cut -d: -f1)"

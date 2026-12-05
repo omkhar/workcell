@@ -6095,7 +6095,7 @@ grep -q '^publish_repo_owned_pr_checks_expected=1$' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-fixture' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- ' add -A ' <<<"${PUBLISH_PR_DRY_RUN}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_DRY_RUN}"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_DRY_RUN}"
 PUBLISH_PR_WORKTREE_FETCH_LINE="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_WORKTREE_SIGNATURE_LINE="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_WORKTREE_SHAPE_LINE="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
@@ -6124,7 +6124,7 @@ if grep -q -- ' add -A ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"; then
 fi
 grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
 grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-index' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
 PUBLISH_PR_INDEX_FETCH_LINE="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_INDEX_SIGNATURE_LINE="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_INDEX_SHAPE_LINE="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
@@ -6153,7 +6153,7 @@ if grep -q -- ' add -A ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
   echo "publish-pr existing branch mode should not stage the worktree" >&2
   exit 1
 fi
-if grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
+if grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
   echo "publish-pr existing branch mode should not create another commit" >&2
   exit 1
 fi
