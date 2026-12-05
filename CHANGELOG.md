@@ -127,6 +127,13 @@ The GitHub Releases page contains old details that are not in this file.
 
 ### Changed
 
+- The markdownlint tree no longer overrides `minimatch` and `re2js` to
+  versions below what `markdownlint-cli` and `markdownlint` ask for. The lock
+  now has `minimatch` 11.0.9 and `re2js` 2.9.1, which closes Dependabot alerts
+  34, 35 and 36. Pinned-input checks refuse an override that is not an exact
+  version. They also refuse an override below a range in the lock. The
+  `minimatch` advisory floor is now 11.0.8
+  (`internal/metadatautil/pinnedinputs_node.go`).
 - The provider argument policy of the runtime is now Go code
   (`internal/providerpolicy`). The entrypoint and the provider wrapper run it
   through `workcell-provider-policy` in place of the shell policy functions. A

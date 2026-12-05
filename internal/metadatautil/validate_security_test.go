@@ -1039,8 +1039,8 @@ func TestCheckPinnedInputsRejectsMarkdownlintAdvisoryFloorRegression(t *testing.
 	for _, tc := range []struct{ name, old, new string }{
 		{"brace-expansion", `"version": "5.0.12"`, `"version": "5.0.9"`},
 		{"markdown-it", `"version": "15.0.3"`, `"version": "15.0.2"`},
-		{"minimatch", `"version": "11.0.5"`, `"version": "10.2.6"`},
-		{"re2js", `"version": "2.8.8"`, `"version": "2.8.6"`},
+		{"minimatch", `"version": "11.0.9"`, `"version": "11.0.7"`},
+		{"re2js", `"version": "2.9.1"`, `"version": "2.8.6"`},
 		{"smol-toml", `"version": "1.9.1"`, `"version": "1.8.0"`},
 		{"js-yaml", `"version": "5.5.0"`, `"version": "5.2.2"`},
 		{"katex", `"version": "0.18.2"`, `"version": "0.18.1"`},
@@ -1057,6 +1057,31 @@ func TestCheckPinnedInputsRejectsMarkdownlintAdvisoryFloorRegression(t *testing.
 				return content[:idx] + strings.Replace(content[idx:], tc.old, tc.new, 1)
 			})
 			requirePinnedInputsErrorContains(t, cfg, "must lock "+tc.name)
+		})
+	}
+}
+
+func TestCheckPinnedInputsRejectsStaleMarkdownlintOverride(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, old, new, want string }{
+		{"downgrade below the dependent range", `"katex": "0.18.2"`, `"katex": "0.18.2",
+    "minimatch": "11.0.5"`, "overrides minimatch to 11.0.5, below the \"~11.0.9\""},
+		{"downgrade below an exact dependency", `"katex": "0.18.2"`, `"katex": "0.18.2",
+    "re2js": "2.8.8"`, "overrides re2js to 2.8.8, below the \"2.9.1\""},
+		{"range instead of a version", `"katex": "0.18.2"`, `"katex": "^0.18.2"`, "must override katex with an exact MAJOR.MINOR.PATCH version"},
+		{"nested override", `"katex": "0.18.2"`, `"katex": {"commander": "8.3.0"}`, "must override katex with an exact MAJOR.MINOR.PATCH version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := rewritePinnedInputsFixtureFile(t, "tools/markdownlint/package.json", func(content string) string {
+				if !strings.Contains(content, tc.old) {
+					t.Fatalf("package.json has no %q", tc.old)
+				}
+				return strings.Replace(content, tc.old, tc.new, 1)
+			})
+			requirePinnedInputsErrorContains(t, cfg, tc.want)
 		})
 	}
 }

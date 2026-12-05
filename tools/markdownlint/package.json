@@ -7,8 +7,6 @@
     "markdownlint-cli": "0.50.1"
   },
   "overrides": {
-    "katex": "0.18.2",
-    "minimatch": "11.0.5",
-    "re2js": "2.8.8"
+    "katex": "0.18.2"
   }
 }
