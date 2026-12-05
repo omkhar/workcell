@@ -273,7 +273,7 @@ grep -q '^publish_base=main$' <<<"${worktree_dry_run}"
 grep -q '^publish_base_mode=main$' <<<"${worktree_dry_run}"
 grep -q '^publish_repo_owned_pr_checks_expected=1$' <<<"${worktree_dry_run}"
 grep -q '^publish_draft=1$' <<<"${worktree_dry_run}"
-grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${worktree_dry_run}"
+grep -q -- ' -c core.fsmonitor=false -c core.multiPackIndex=false -c core.useReplaceRefs=false -c core.commitGraph=false -c core.hooksPath=/dev/null -C ' <<<"${worktree_dry_run}"
 grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-scenario' <<<"${worktree_dry_run}"
 grep -q -- ' add -A ' <<<"${worktree_dry_run}"
 grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${worktree_dry_run}"
@@ -321,7 +321,7 @@ index_dry_run="$("${ROOT_DIR}/scripts/workcell" publish-pr \
 
 grep -q '^publish_snapshot=index$' <<<"${index_dry_run}"
 grep -q '^publish_branch=feature/publish-index$' <<<"${index_dry_run}"
-grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${index_dry_run}"
+grep -q -- ' -c core.fsmonitor=false -c core.multiPackIndex=false -c core.useReplaceRefs=false -c core.commitGraph=false -c core.hooksPath=/dev/null -C ' <<<"${index_dry_run}"
 grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-index' <<<"${index_dry_run}"
 grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${index_dry_run}"
 index_fetch_line="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${index_dry_run}" | cut -d: -f1)"
@@ -707,10 +707,10 @@ graft_ref_output="$(XDG_CONFIG_HOME="${HOST_XDG_CONFIG_HOME}" bash "${ROOT_DIR}/
 graft_ref_rc=$?
 set -e
 test "${graft_ref_rc}" -eq 2
-grep -q 'publish-pr requires verifiable signed commits' <<<"${graft_ref_output}"
+grep -q 'Remove info/grafts from the Git directory' <<<"${graft_ref_output}"
 test ! -e "${GH_LOG}"
 if git --git-dir="${ORIGIN}" show-ref --verify --quiet refs/heads/feature/graft-ref; then
-  echo "publish-pr should ignore workspace grafts during signature checks" >&2
+  echo "publish-pr should refuse a workspace with info/grafts" >&2
   exit 1
 fi
 rm -f "${graft_file}"

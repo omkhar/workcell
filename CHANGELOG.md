@@ -206,6 +206,12 @@ The X1 baseline audit produced 10 items.
 The fixes are below.
 `docs/security/audit-2026-10.md` lists scope, severity, and the status of each item.
 
+- `publish-pr` (`internal/publishpr/host_exec.go`) now refuses a workspace whose Git directory is not its own `.git` directory.
+  A `.git` file, a `.git` link, or a `commondir` file from the session sent the publication to another repository on the host.
+  It also refuses an alternates file, `info/grafts`, a symbolic link, a FIFO, or a foreign `worktrees/*/commondir` in the Git directory.
+  With `extensions.worktreeConfig` on, it refuses a `config.worktree` file.
+  Publication and `scripts/check-pr-shape.sh` turn off `core.fsmonitor`, replace refs, grafts, the commit-graph, and the multi-pack index.
+  Like the launcher on the safe path, `publish-pr` refuses a linked worktree.
 - Session capture no longer follows container symbolic links on the host (#750).
 - The launcher now refuses a safe-path workspace with a Git `commondir` redirect (#744).
 - The SSH config check parses `Keyword=value` syntax and rejects SSH sources in the workspace (#743).

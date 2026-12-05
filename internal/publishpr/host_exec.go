@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -489,11 +490,18 @@ func currentBranch(ctx *BashContext, workspace string) string {
 	return out
 }
 
+// publicationGitConfig turns off the Git features that read files the
+// session chooses from outside the checks of requireOwnGitDirectory:
+// core.fsmonitor runs a program, a multi-pack-index can name packs outside
+// the Git directory, a replace ref swaps one object for another, and a
+// commit-graph gives git parents that the commits do not have.
+var publicationGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.multiPackIndex=false", "-c", "core.useReplaceRefs=false", "-c", "core.commitGraph=false"}
+
 // runHostGit runs git in workspace with the operator's full Git configuration,
 // as publication does, unlike runCleanGit.
 func runHostGit(ctx *BashContext, workspace string, args ...string) (string, error) {
 	var stdout bytes.Buffer
-	full := append([]string{ctx.HostGitBin, "-c", "core.hooksPath=/dev/null", "-C", workspace}, args...)
+	full := append(append(append([]string{ctx.HostGitBin}, publicationGitConfig...), "-c", "core.hooksPath=/dev/null", "-C", workspace), args...)
 	err := RunPublishHostCommandInDir(workspace, &PublishEnv{Path: ctx.TrustedHostPath, Home: ctx.RealHome}, full, nil, &stdout, io.Discard)
 	return strings.TrimRight(stdout.String(), "\n"), err
 }
@@ -851,6 +859,195 @@ func installGitIndex(indexFile, gitIndex string) error {
 func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
 	_, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--is-inside-work-tree"})
 	return err == nil
+}
+
+// findGitDirectoryLink returns the path of the first symbolic link below dir,
+// relative to the Git directory, or "" when there is none. It reads each
+// directory through a descriptor and opens no link. An entry that is not a
+// regular file, a directory, or a link, such as a FIFO, is an error, because
+// git can block on it. It skips the hooks of each Git directory, because publication runs
+// git with no hooks, and the isolated clones of
+// workcell-sessions, which the launcher masks and which hold Git directories
+// of their own.
+func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		rel := path.Join(prefix, entry.Name())
+		if entry.Name() == "hooks" && isGitDirectoryHooks(prefix) {
+			continue
+		}
+		if prefix == "" && entry.Name() == "workcell-sessions" {
+			continue
+		}
+		switch {
+		case entry.Type()&fs.ModeSymlink != 0:
+			return rel, nil
+		case entry.Type()&fs.ModeType&^fs.ModeDir != 0:
+			return "", fmt.Errorf("%q is not a regular file or a directory, and git can block on it", rel)
+		case entry.IsDir():
+			child, err := rootio.OpenDirAtNoFollow(dir, entry.Name())
+			if err != nil {
+				return "", err
+			}
+			link, err := findGitDirectoryLink(child, rel)
+			child.Close()
+			if err != nil || link != "" {
+				return link, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// isGitDirectoryHooks reports whether a hooks entry in the directory prefix is
+// the hooks of a Git directory: the top level, or a submodule Git directory
+// under modules, whose name can hold slashes and whose Git directory can have
+// modules of its own. A hooks entry under refs, objects, logs, or info, such as
+// refs/modules/x/hooks, is not, because git reads it as a ref or an object.
+func isGitDirectoryHooks(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	parts := strings.Split(prefix, "/")
+	if parts[0] != "modules" || len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts[1:] {
+		switch part {
+		case "refs", "objects", "logs", "info", "worktrees":
+			return false
+		}
+	}
+	return true
+}
+
+// findForeignWorktreeCommondir returns the first worktrees/<name>/commondir
+// that does not name this Git directory, or "" when there is none. Git writes
+// "../.." there for a linked worktree of this repository, and reads the refs
+// of the directory that the file names, for example in git worktree list.
+func findForeignWorktreeCommondir(gitDir *os.File) (string, error) {
+	worktrees, err := rootio.OpenDirAtNoFollow(gitDir, "worktrees")
+	if errors.Is(err, unix.ENOENT) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer worktrees.Close()
+	entries, err := worktrees.ReadDir(-1)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		rel := path.Join("worktrees", entry.Name(), "commondir")
+		worktree, err := rootio.OpenDirAtNoFollow(worktrees, entry.Name())
+		if err != nil {
+			return "", err
+		}
+		data, err := rootio.ReadFileAtNoFollow(worktree, "commondir", "worktree commondir", 4096)
+		worktree.Close()
+		if errors.Is(err, unix.ENOENT) {
+			continue
+		}
+		if err != nil || strings.TrimRight(string(data), "\n") != "../.." {
+			return rel, nil
+		}
+	}
+	return "", nil
+}
+
+// requireOwnGitDirectory refuses a workspace whose Git directory is not the
+// .git directory at its root. The session can write the workspace and the Git
+// directory, and git follows each redirect below to any repository of the
+// host. Publication would then commit, write the index, and push there, and
+// the configuration of that repository, which the session can write, would
+// run programs on the host. The launcher refuses such a workspace on its safe
+// path, but the session can make the redirect after the launch.
+//   - A .git file or a .git link, as in a linked worktree, moves the Git
+//     directory.
+//   - A commondir file moves the refs, the objects, and the configuration.
+//   - An alternates file adds the objects of another repository, so a commit
+//     can push the history of that repository.
+//   - A grafts file changes the parents of commits, so the checks read
+//     another history than the one that publication pushes.
+//   - A symbolic link in the Git directory, such as objects/pack, refs, or
+//     packed-refs, does the same with the files of another repository. Git
+//     follows these links, and the session can make a link to a host path
+//     that it cannot see.
+//   - With extensions.worktreeConfig, git reads config.worktree. The launcher
+//     masks it only when it is present at launch, so the session can write
+//     configuration that runs a program on the host, such as core.sshCommand.
+//
+// workspace is a resolved path with no link in it. The check compares
+// directories by device and inode, because git can print the path in another
+// letter case on a volume that ignores case.
+func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
+	own := filepath.Join(workspace, ".git")
+	refuse := func(reason string) error {
+		return &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr requires the Git directory of the workspace to be its own .git directory: %s\n%s", own, reason)}
+	}
+	const moved = "A .git file or a .git link, as in a linked worktree, sends git to a Git directory outside the workspace."
+	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(own)
+	if err != nil {
+		return refuse(moved)
+	}
+	defer parent.Close()
+	gitDirFile, err := rootio.OpenDirAtNoFollow(parent, filepath.Base(cleaned))
+	if errors.Is(err, unix.ENOENT) {
+		return refuse("The workspace has no .git entry. Pass the root of the repository as the workspace.")
+	}
+	if err != nil {
+		return refuse(moved)
+	}
+	defer gitDirFile.Close()
+	if link, err := findGitDirectoryLink(gitDirFile, ""); err != nil || link != "" {
+		if err != nil {
+			return refuse(fmt.Sprintf("publish-pr could not check the Git directory: %v", err))
+		}
+		return refuse(fmt.Sprintf("Remove the symbolic link %q from the Git directory: git follows it to the files of another repository.", link))
+	}
+	for _, redirect := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates"} {
+		if _, err := rootio.LstatAtNoFollow(gitDirFile, redirect); !errors.Is(err, unix.ENOENT) {
+			return refuse(fmt.Sprintf("Remove %s from the Git directory: it sends git to the files of another repository.", redirect))
+		}
+	}
+	// A grafts file gives commits other parents, so the shape and signature
+	// checks would read another history than the one that publication pushes.
+	if _, err := rootio.LstatAtNoFollow(gitDirFile, "info/grafts"); !errors.Is(err, unix.ENOENT) {
+		return refuse("Remove info/grafts from the Git directory: it changes the parents that git reads.")
+	}
+	if bad, err := findForeignWorktreeCommondir(gitDirFile); err != nil || bad != "" {
+		if err != nil {
+			return refuse(fmt.Sprintf("publish-pr could not check the worktrees of the Git directory: %v", err))
+		}
+		return refuse(fmt.Sprintf("Remove %q from the Git directory: it sends git to the refs of another repository.", bad))
+	}
+	if _, err := rootio.LstatAtNoFollow(gitDirFile, "config.worktree"); !errors.Is(err, unix.ENOENT) {
+		if on, _ := runCleanGit(ctx, workspace, []string{"config", "--type=bool", "--get", "extensions.worktreeConfig"}); on != "false" && on != "" {
+			return refuse("Remove config.worktree from the Git directory, or turn off extensions.worktreeConfig: the session can write config.worktree.")
+		}
+	}
+	var ownInfo unix.Stat_t
+	if err := unix.Fstat(int(gitDirFile.Fd()), &ownInfo); err != nil {
+		return refuse(moved)
+	}
+	for _, query := range []string{"--absolute-git-dir", "--git-common-dir"} {
+		reported, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--path-format=absolute", query})
+		if err != nil || !filepath.IsAbs(reported) {
+			return refuse(moved)
+		}
+		var info unix.Stat_t
+		if err := unix.Stat(reported, &info); err != nil || info.Dev != ownInfo.Dev || info.Ino != ownInfo.Ino {
+			return refuse(fmt.Sprintf("git uses another Git directory: %q", reported))
+		}
+	}
+	return nil
 }
 
 // checkRefFormatHook returns a CheckRefFormatFunc backed by the trusted

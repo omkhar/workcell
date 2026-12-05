@@ -497,6 +497,73 @@ func TestCheckPRShapeCountsRenameDestinationArea(t *testing.T) {
 	}
 }
 
+// TestCheckPRShapeIgnoresReplaceRefs: the session can write refs/replace. A
+// replace ref that swaps the head commit for one that changes fewer files
+// would make the shape gate count the wrong diff, while the push still sends
+// the real commit.
+func TestCheckPRShapeIgnoresReplaceRefs(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	if output, err := exec.Command("git", "init", "--bare", origin).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v output=%q", err, string(output))
+	}
+	if output, err := exec.Command("git", "init", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v output=%q", err, string(output))
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v output=%q", args, err, string(output))
+		}
+		return strings.TrimSpace(string(output))
+	}
+
+	runGit("config", "user.name", "Workcell Test")
+	runGit("config", "user.email", "workcell-test@example.com")
+	runGit("config", "commit.gpgsign", "false")
+	runGit("remote", "add", "origin", origin)
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "tracked.txt")
+	runGit("commit", "-m", "init")
+	runGit("branch", "-M", "main")
+	runGit("push", "-u", "origin", "main")
+	runGit("switch", "-c", "feature/small")
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("small\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("commit", "-am", "one file")
+	small := runGit("rev-parse", "HEAD")
+	runGit("switch", "-c", "feature/wide", "main")
+	for _, area := range []string{"a", "b", "c"} {
+		if err := os.MkdirAll(filepath.Join(repo, area), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, area, "file.txt"), []byte(area+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit("add", "-A")
+	runGit("commit", "-m", "three areas")
+	runGit("replace", runGit("rev-parse", "HEAD"), small)
+
+	scriptPath := filepath.Join(repoRoot(t), "scripts", "check-pr-shape.sh")
+	code, output := runBashProbe(t, `set -euo pipefail
+`+ShellQuote(scriptPath)+` --repo-root `+ShellQuote(repo)+` --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 1 --max-binaries 0
+`, nil)
+	if code == 0 {
+		t.Fatalf("check-pr-shape counted the replaced commit, not the head: %q", output)
+	}
+	if !strings.Contains(output, "changed_areas=3") {
+		t.Fatalf("check-pr-shape did not count the three areas of the head: %q", output)
+	}
+}
+
 // runtimeStartupPrologueScripts lists the runtime scripts whose prologue must
 // clear BASH_ENV and ENV. Callers start several of them as plain
 // `/bin/bash <script>`, which bypasses the shebang that would otherwise clear

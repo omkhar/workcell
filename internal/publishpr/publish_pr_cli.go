@@ -421,6 +421,9 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	if !workspaceIsGitWorkTree(ctx, resolvedWorkspace) {
 		return &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr requires a git worktree: %s", resolvedWorkspace)}
 	}
+	if err := requireOwnGitDirectory(ctx, resolvedWorkspace); err != nil {
+		return err
+	}
 	resolveRepositorySelector := func() (string, error) {
 		return originRepositorySelector(ctx, resolvedWorkspace)
 	}
@@ -481,7 +484,7 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	}
 	defer cleanup()
 
-	publishGitCmd := []string{ctx.HostGitBin, "-c", "core.hooksPath=/dev/null", "-C", resolvedWorkspace}
+	publishGitCmd := append(append([]string{ctx.HostGitBin}, publicationGitConfig...), "-c", "core.hooksPath=/dev/null", "-C", resolvedWorkspace)
 	clone := func(extra ...string) []string {
 		return slices.Concat(publishGitCmd, extra)
 	}
