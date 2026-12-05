@@ -270,6 +270,12 @@ The fixes are below.
   nested repository. Thus a program that the Git config of a nested repository
   names no longer runs on the host, also with `--dry-run`
   (`internal/publishpr/nested_repository_test.go`).
+- `publish-pr` stages and commits on a private copy of the Git index. Then it
+  makes that copy the Git index of the workspace. Thus a session that writes
+  the Git index during `publish-pr` cannot add a nested repository to it
+  (`internal/publishpr/nested_repository_test.go`).
+- The `publish-pr --dry-run` plan keeps each byte of a path that is not UTF-8
+  (`internal/publishpr/host_exec_test.go`).
 
 ### Added
 

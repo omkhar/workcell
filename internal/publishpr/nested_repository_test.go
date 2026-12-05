@@ -5,6 +5,7 @@ package publishpr
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/omkhar/workcell/internal/cliexit"
 )
 
 // nestedRepositoryFixture is a workspace with a nested repository. arm makes
@@ -179,6 +182,27 @@ func (f *nestedRepositoryFixture) record() {
 	f.git(f.workspace, "update-index", "--add", "--cacheinfo", "160000,"+f.git(f.nested, "rev-parse", "HEAD")+",nested")
 }
 
+// signCommits makes the commit of publication pass: a stand-in for gpg signs
+// it. Publication then stops at git fetch, because origin has no base branch.
+func (f *nestedRepositoryFixture) signCommits() {
+	f.t.Helper()
+	signer := filepath.Join(filepath.Dir(f.workspace), "signer")
+	f.write(signer, "#!/bin/sh\ncat >/dev/null\nprintf '\\n[GNUPG:] SIG_CREATED D 1 8 00 1 X\\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nstand-in\\n-----END PGP SIGNATURE-----\\n'\n")
+	if err := os.Chmod(signer, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	f.git(f.workspace, "config", "gpg.program", signer)
+}
+
+// requireIndexMatchesHead fails unless the Git index of the workspace holds
+// the tree of HEAD: publication installs the index that it committed.
+func (f *nestedRepositoryFixture) requireIndexMatchesHead() {
+	f.t.Helper()
+	if tree, head := f.git(f.workspace, "write-tree"), f.git(f.workspace, "rev-parse", "HEAD^{tree}"); tree != head {
+		f.t.Fatalf("the Git index of the workspace holds tree %s, want the tree %s of HEAD", tree, head)
+	}
+}
+
 // arm is the last step of a fixture: no fixture command may read the nested
 // work tree after it, because that git would run the filter.
 func (f *nestedRepositoryFixture) arm() {
@@ -311,16 +335,18 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		f.record()
 		f.git(f.workspace, "commit", "-q", "-m", "record the nested repository")
 		f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
+		f.signCommits()
 		f.arm()
 		// The commit of the nested repository is the recorded one, so git add
 		// -A would look into the nested repository.
 		_, stderr, err := f.publish(false)
-		if err == nil {
-			t.Fatal("publication passed the commit, which the fixture makes fail")
+		if err == nil || !strings.Contains(stderr, "refs/heads/main") {
+			t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
 		}
-		if staged := f.git(f.workspace, "diff", "--cached", "--name-only"); staged != "README.md" {
-			t.Fatalf("publication staged %q, want README.md; err = %v\nstderr: %s", staged, err, stderr)
+		if committed := f.git(f.workspace, "diff", "--name-only", "HEAD~1", "HEAD"); committed != "README.md" {
+			t.Fatalf("publication committed %q, want README.md\nstderr: %s", committed, stderr)
 		}
+		f.requireIndexMatchesHead()
 		f.requireFilterDidNotRun("the publication")
 	})
 
@@ -330,16 +356,18 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		f.git(f.workspace, "commit", "-q", "-m", "record the nested repository")
 		f.git(f.nested, "commit", "-q", "--allow-empty", "-m", "a new commit")
 		want := f.git(f.nested, "rev-parse", "HEAD")
+		f.signCommits()
 		f.arm()
 		// Nothing else changed: publish-pr must see the new commit as a change
-		// and must stage it.
+		// and must commit it.
 		_, stderr, err := f.publish(false)
-		if err == nil {
-			t.Fatal("publication passed the commit, which the fixture makes fail")
+		if err == nil || !strings.Contains(stderr, "refs/heads/main") {
+			t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
 		}
-		if entry := f.git(f.workspace, "ls-files", "--stage", "nested"); entry != "160000 "+want+" 0\tnested" {
-			t.Fatalf("publication staged %q for the nested repository, want commit %s; err = %v\nstderr: %s", entry, want, err, stderr)
+		if entry := f.git(f.workspace, "ls-tree", "HEAD", "nested"); entry != "160000 commit "+want+"\tnested" {
+			t.Fatalf("publication committed %q for the nested repository, want commit %s\nstderr: %s", entry, want, stderr)
 		}
+		f.requireIndexMatchesHead()
 		f.requireFilterDidNotRun("the publication")
 	})
 
@@ -369,6 +397,54 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		if !f.filterRan() {
 			t.Fatal("control: a plain git fetch did not run the upload-pack of the nested repository")
 		}
+	})
+
+	t.Run("publication while the session records a nested repository", func(t *testing.T) {
+		f := newNestedRepositoryFixture(t)
+		f.git(f.workspace, "add", ".gitmodules")
+		f.git(f.workspace, "commit", "-q", "-m", "gitmodules")
+		f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
+		f.signCommits()
+		f.arm()
+		// The session writes the Git index of the workspace after publish-pr
+		// listed its nested repositories. A git add that reads that index
+		// enters the nested repository.
+		nestedHead := f.git(f.nested, "rev-parse", "HEAD")
+		beforeStaging = func() {
+			out, err := exec.Command("git", "-C", f.workspace, "update-index", "--add", "--cacheinfo", "160000,"+nestedHead+",nested").CombinedOutput()
+			if err != nil {
+				t.Errorf("record the nested repository: %v\n%s", err, out)
+			}
+		}
+		t.Cleanup(func() { beforeStaging = nil })
+		_, stderr, err := f.publish(false)
+		if err == nil || !strings.Contains(stderr, "refs/heads/main") {
+			t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
+		}
+		f.requireFilterDidNotRun("the publication")
+	})
+
+	t.Run("a nested repository that the excludes miss", func(t *testing.T) {
+		f := newNestedRepositoryFixture(t)
+		f.record()
+		f.arm()
+		// On macOS git can change the bytes of an exclude, and then it misses
+		// the path. A stage command with no exclude misses it the same way.
+		env := &PublishEnv{Path: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", Home: os.Getenv("HOME")}
+		gitBin, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		publishGitCmd := []string{gitBin, "-c", "core.hooksPath=/dev/null", "-C", f.workspace}
+		missed := [][]string{slices.Concat(publishGitCmd, []string{"add", "-A"})}
+		var exitErr *cliexit.ExitCodeError
+		if err := requireNestedRepositoriesExcluded(f.workspace, env, missed); !errors.As(err, &exitErr) || exitErr.Code != 2 || !strings.Contains(exitErr.Message, "nested") {
+			t.Fatalf("stage commands that miss the nested repository: err = %v, want the refusal", err)
+		}
+		if err := requireNestedRepositoriesExcluded(f.workspace, env, stageWorktreeCommands(publishGitCmd, []string{"nested"})); err != nil {
+			t.Fatalf("stage commands that exclude the nested repository: %v", err)
+		}
+		f.requireFilterDidNotRun("the check of the excludes")
 	})
 
 	t.Run("publication of a branch that exists", func(t *testing.T) {

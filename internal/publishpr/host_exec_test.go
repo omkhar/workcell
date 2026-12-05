@@ -182,3 +182,29 @@ func TestParseBashContextFlagsConsumesPrefix(t *testing.T) {
 		t.Errorf("rest mismatch: %v", rest)
 	}
 }
+
+// TestBashQuoteKeepsEachByte reads each quoted word back with bash: the dry-run
+// plan holds paths from the workspace, and a path need not be UTF-8.
+func TestBashQuoteKeepsEachByte(t *testing.T) {
+	t.Parallel()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	for _, in := range []string{
+		":(exclude,literal)\xff\xfe",
+		"a\nb\xffc",
+		"caf\xc3\xa9",
+		"caf\xc3\xa9\n",
+		"e\xcc\x81 x",
+		"\xc3",
+	} {
+		out, err := exec.Command(bash, "-c", "printf %s "+bashQuote(in)).Output()
+		if err != nil {
+			t.Fatalf("bash reading bashQuote(%q) = %q: %v", in, bashQuote(in), err)
+		}
+		if string(out) != in {
+			t.Errorf("bash read bashQuote(%q) = %q as %q", in, bashQuote(in), out)
+		}
+	}
+}

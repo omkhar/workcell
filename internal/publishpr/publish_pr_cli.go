@@ -457,7 +457,7 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		if opts.Snapshot == "worktree" {
 			return hasWorktreeChanges(ctx, resolvedWorkspace)
 		}
-		return hasStagedChanges(ctx, resolvedWorkspace)
+		return hasStagedChanges(ctx, resolvedWorkspace, "")
 	}
 	if !hasChanges() {
 		if current == opts.Branch {
@@ -494,16 +494,43 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	} else {
 		branchCmd = clone("switch", "--quiet", "--no-recurse-submodules", "--no-guess", "-c", opts.Branch)
 	}
-	// stageCmds reads the Git index when it is called, so publication calls it
-	// after git switch.
+	env := &PublishEnv{Path: ctx.TrustedHostPath, Home: ctx.RealHome}
+	// A worktree snapshot stages and commits on a copy of the Git index that
+	// the session cannot write: see snapshotGitIndex. indexFile is that copy,
+	// and gitIndex is the index of the workspace. Publication makes the copy
+	// after git switch, and a dry run makes it here.
+	indexFile, gitIndex := "", ""
+	commitGitCmd := publishGitCmd
+	var removeIndexCopy func()
+	defer func() {
+		if removeIndexCopy != nil {
+			removeIndexCopy()
+		}
+	}()
+	useIndexSnapshot := func() error {
+		file, index, cleanupIndex, err := snapshotGitIndex(ctx, resolvedWorkspace)
+		if err != nil {
+			return err
+		}
+		removeIndexCopy = cleanupIndex
+		indexFile, gitIndex = file, index
+		commitGitCmd = slices.Concat([]string{"env", "GIT_INDEX_FILE=" + indexFile}, publishGitCmd)
+		return nil
+	}
 	stageCmds := func() ([][]string, error) {
-		nested, err := recordedNestedRepositories(ctx, resolvedWorkspace)
+		nested, err := recordedNestedRepositories(ctx, resolvedWorkspace, indexFile)
 		if err != nil {
 			return nil, &cliexit.ExitCodeError{Code: 1, Message: fmt.Sprintf("publish-pr could not list the nested repositories in the Git index of %s.", resolvedWorkspace)}
 		}
-		return stageWorktreeCommands(publishGitCmd, nested), nil
+		stage := stageWorktreeCommands(commitGitCmd, nested)
+		if err := requireNestedRepositoriesExcluded(resolvedWorkspace, env, stage); err != nil {
+			return nil, err
+		}
+		return stage, nil
 	}
-	commitCmd := clone("commit", "--no-verify", "-S", "-F", resolvedCommitMessageFile)
+	commitCmd := func() []string {
+		return slices.Concat(commitGitCmd, []string{"commit", "--no-verify", "-S", "-F", resolvedCommitMessageFile})
+	}
 	shapeBaseRef := "refs/remotes/origin/" + opts.Base
 	fetchBaseCmd := clone("fetch", "--no-recurse-submodules", "--no-tags", "--prune", "origin", "+refs/heads/"+opts.Base+":"+shapeBaseRef)
 	signatureCmd := []string{
@@ -563,6 +590,9 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		repoViewCmd, prListCmd, prCmd := buildGitHubCommands(dryRunRepositorySelector)
 		var dryRunStageCmds [][]string
 		if opts.Snapshot == "worktree" && publishExistingCommits == 0 {
+			if err := useIndexSnapshot(); err != nil {
+				return err
+			}
 			if dryRunStageCmds, err = stageCmds(); err != nil {
 				return err
 			}
@@ -575,7 +605,7 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 			EmitCommand(stdout, stageCmd)
 		}
 		if publishExistingCommits == 0 {
-			EmitCommand(stdout, commitCmd)
+			EmitCommand(stdout, commitCmd())
 		}
 		EmitCommand(stdout, fetchBaseCmd)
 		EmitCommand(stdout, signatureCmd)
@@ -587,7 +617,6 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		return nil
 	}
 
-	env := &PublishEnv{Path: ctx.TrustedHostPath, Home: ctx.RealHome}
 	run := func(args []string, out io.Writer) error {
 		if out == nil {
 			out = stdout
@@ -608,9 +637,15 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		}
 	} else {
 		if opts.Snapshot == "worktree" {
+			if err := useIndexSnapshot(); err != nil {
+				return err
+			}
 			stage, err := stageCmds()
 			if err != nil {
 				return err
+			}
+			if beforeStaging != nil {
+				beforeStaging()
 			}
 			for _, stageCmd := range stage {
 				if err := run(stageCmd, nil); err != nil {
@@ -618,11 +653,16 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 				}
 			}
 		}
-		if !hasStagedChanges(ctx, resolvedWorkspace) {
+		if !hasStagedChanges(ctx, resolvedWorkspace, indexFile) {
 			return &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr found no staged changes to commit in %s.", resolvedWorkspace)}
 		}
-		if err := run(commitCmd, nil); err != nil {
+		if err := run(commitCmd(), nil); err != nil {
 			return err
+		}
+		if indexFile != "" {
+			if err := installGitIndex(indexFile, gitIndex); err != nil {
+				fmt.Fprintf(stderr, "publish-pr committed, but could not update the Git index of %s, so git status there still shows the published changes: %v\n", resolvedWorkspace, err)
+			}
 		}
 	}
 	for _, step := range [][]string{fetchBaseCmd, signatureCmd} {

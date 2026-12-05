@@ -8,13 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/omkhar/workcell/internal/cliexit"
+	"golang.org/x/sys/unix"
 )
 
 // BashContext carries the scripts/workcell publish_pr_main globals
@@ -224,7 +227,15 @@ func bashQuote(s string) string {
 	if hasUnprintable(s) {
 		var b strings.Builder
 		b.WriteString("$'")
-		for _, r := range s {
+		for i := 0; i < len(s); {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 {
+				// A byte that is not UTF-8 keeps its value, as in printf %q.
+				fmt.Fprintf(&b, `\%03o`, s[i])
+				i++
+				continue
+			}
+			i += size
 			switch r {
 			case '\n':
 				b.WriteString(`\n`)
@@ -284,6 +295,9 @@ func isShellSafeRune(r rune) bool {
 }
 
 func hasUnprintable(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f {
 			return true
@@ -424,8 +438,17 @@ func resolveExistingFileOrDie(ctx *BashContext, rawPath, label string) (string, 
 // so any change here MUST mirror the bash block to keep the invariant
 // scan green.
 func runCleanGit(ctx *BashContext, dir string, args []string) (string, error) {
-	full := append([]string{
-		"env",
+	return runCleanGitWithIndex(ctx, dir, "", args)
+}
+
+// runCleanGitWithIndex is runCleanGit on the Git index indexFile. An empty
+// indexFile is the index of the workspace.
+func runCleanGitWithIndex(ctx *BashContext, dir, indexFile string, args []string) (string, error) {
+	env := []string{"env"}
+	if indexFile != "" {
+		env = append(env, "GIT_INDEX_FILE="+indexFile)
+	}
+	full := append(append(env,
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_CONFIG_GLOBAL=/dev/null",
@@ -434,7 +457,7 @@ func runCleanGit(ctx *BashContext, dir string, args []string) (string, error) {
 		"-c", "core.fsmonitor=false",
 		"-c", "diff.external=",
 		"-c", "color.ui=false",
-	}, args...)
+	), args...)
 	var stdout, stderr bytes.Buffer
 	err := RunPublishHostCommandInDir(dir, &PublishEnv{Path: ctx.TrustedHostPath, Home: ctx.RealHome}, full, nil, &stdout, &stderr)
 	return strings.TrimRight(stdout.String(), "\n"), err
@@ -523,17 +546,29 @@ func hasWorktreeChanges(ctx *BashContext, workspace string) bool {
 //     diff.ignoreSubmodules, so the option must be on the command line.
 //   - stageWorktreeCommands keeps the recorded paths out of git add and
 //     stages them with git update-index, which reads the commit of a nested
-//     repository in its own process.
+//     repository in its own process. These commands use a copy of the Git
+//     index that the session cannot write (snapshotGitIndex), so a nested
+//     repository that the session records after the list is not in the copy.
+//     requireNestedRepositoriesExcluded then asks git add's own pathspec
+//     parsing whether the copy still holds a nested repository: on macOS git
+//     can change the bytes of a path argument, and then an exclude does not
+//     match.
 //   - git switch passes --quiet. Without it git switch reports the local
 //     changes, and for that report it enters a nested repository.
 //   - git switch, git fetch and git push turn off submodule recursion. A
 //     .gitmodules file can ask git fetch to recurse, and the Git config can
 //     ask all three.
-func recordedNestedRepositories(ctx *BashContext, workspace string) ([]string, error) {
-	out, err := runCleanGit(ctx, workspace, []string{"ls-files", "--stage", "-z", "--", ":(top)"})
+func recordedNestedRepositories(ctx *BashContext, workspace, indexFile string) ([]string, error) {
+	out, err := runCleanGitWithIndex(ctx, workspace, indexFile, []string{"ls-files", "--stage", "-z", "--", ":(top)"})
 	if err != nil {
 		return nil, err
 	}
+	return nestedRepositoryPaths(out), nil
+}
+
+// nestedRepositoryPaths returns the paths of mode 160000 in the output of git
+// ls-files --stage -z.
+func nestedRepositoryPaths(out string) []string {
 	var paths []string
 	for _, entry := range strings.Split(out, "\x00") {
 		// An entry is "<mode> <object> <stage>\t<path>".
@@ -546,7 +581,7 @@ func recordedNestedRepositories(ctx *BashContext, workspace string) ([]string, e
 			paths = append(paths, path)
 		}
 	}
-	return paths, nil
+	return paths
 }
 
 // stageWorktreeCommands returns the publication commands that stage the work
@@ -568,9 +603,120 @@ func stageWorktreeCommands(publishGitCmd, nested []string) [][]string {
 	return [][]string{addCmd, updateCmd}
 }
 
-func hasStagedChanges(ctx *BashContext, workspace string) bool {
-	_, err := runCleanGit(ctx, workspace, []string{"diff", "--cached", "--quiet", "--exit-code"})
+// requireNestedRepositoriesExcluded fails unless git add, with the Git config
+// and the path arguments that stageCommands gives it, would leave every nested
+// repository out. It runs git ls-files with the same pathspec as the git add of
+// stageCommands, so git parses each exclude as git add does.
+func requireNestedRepositoriesExcluded(dir string, env *PublishEnv, stageCommands [][]string) error {
+	if len(stageCommands) == 0 {
+		return nil
+	}
+	addCmd := stageCommands[0]
+	verb := slices.Index(addCmd, "add")
+	if verb < 0 || verb+1 >= len(addCmd) || addCmd[verb+1] != "-A" {
+		return fmt.Errorf("publish-pr: unexpected stage command %q", addCmd)
+	}
+	listCmd := slices.Concat(addCmd[:verb], []string{"ls-files", "--stage", "-z"}, addCmd[verb+2:])
+	if !slices.Contains(listCmd, "--") {
+		listCmd = append(listCmd, "--", ":(top)")
+	}
+	var stdout, stderr bytes.Buffer
+	if err := RunPublishHostCommandInDir(dir, env, listCmd, nil, &stdout, &stderr); err != nil {
+		return &cliexit.ExitCodeError{Code: 1, Message: fmt.Sprintf("publish-pr could not check the nested repositories in the Git index of %s.", dir)}
+	}
+	if left := nestedRepositoryPaths(stdout.String()); len(left) > 0 {
+		return &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr cannot keep git add out of the nested repository %s in %s. Rename it to a plain ASCII path and retry.", bashQuote(left[0]), dir)}
+	}
+	return nil
+}
+
+func hasStagedChanges(ctx *BashContext, workspace, indexFile string) bool {
+	_, err := runCleanGitWithIndex(ctx, workspace, indexFile, []string{"diff", "--cached", "--quiet", "--exit-code"})
 	return err != nil
+}
+
+// beforeStaging, when a test sets it, runs at publication between the list of
+// nested repositories and git add. A test uses it to change the Git index of
+// the workspace there, as a session can.
+var beforeStaging func()
+
+// snapshotGitIndex reads the Git index of workspace once and writes it to a
+// new file that only the operator can read. The session can write the Git
+// index while publish-pr runs, so publication stages and commits on the copy;
+// see recordedNestedRepositories. With no Git index there is no copy, and git
+// starts from an empty index, as it does in the workspace. cleanup removes the
+// copy. gitIndex is the Git index of the workspace, for installGitIndex.
+func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex string, cleanup func(), err error) {
+	gitDir, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--absolute-git-dir"})
+	if err != nil || !filepath.IsAbs(gitDir) {
+		return "", "", nil, &cliexit.ExitCodeError{Code: 1, Message: fmt.Sprintf("publish-pr could not find the Git directory of %s.", workspace)}
+	}
+	gitIndex = filepath.Join(gitDir, "index")
+	dir, err := os.MkdirTemp("", "workcell-publish-index.")
+	if err != nil {
+		return "", "", nil, err
+	}
+	cleanup = func() { _ = os.RemoveAll(dir) }
+	indexFile = filepath.Join(dir, "index")
+	content, err := readRegularFileNoFollow(gitIndex)
+	if errors.Is(err, fs.ErrNotExist) {
+		return indexFile, gitIndex, cleanup, nil
+	}
+	if err == nil {
+		err = os.WriteFile(indexFile, content, 0o600)
+	}
+	if err != nil {
+		cleanup()
+		return "", "", nil, &cliexit.ExitCodeError{Code: 1, Message: fmt.Sprintf("publish-pr could not copy the Git index of %s: %v", workspace, err)}
+	}
+	return indexFile, gitIndex, cleanup, nil
+}
+
+// readRegularFileNoFollow reads path, which must be a regular file and not a
+// symbolic link. O_NONBLOCK keeps a FIFO in its place from blocking the read.
+func readRegularFileNoFollow(path string) ([]byte, error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return io.ReadAll(file)
+}
+
+// installGitIndex makes the copy indexFile the Git index gitIndex of the
+// workspace, as git does: it writes the lock file next to it and renames the
+// lock file over it. A lock file that exists means that a git in the workspace
+// is busy, so installGitIndex leaves the index as it is.
+func installGitIndex(indexFile, gitIndex string) error {
+	content, err := os.ReadFile(indexFile)
+	if err != nil {
+		return err
+	}
+	lock := gitIndex + ".lock"
+	fd, err := unix.Open(lock, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+	if err != nil {
+		return &fs.PathError{Op: "create", Path: lock, Err: err}
+	}
+	file := os.NewFile(uintptr(fd), lock)
+	_, err = file.Write(content)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(lock, gitIndex)
+	}
+	if err != nil {
+		_ = os.Remove(lock)
+	}
+	return err
 }
 
 func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
