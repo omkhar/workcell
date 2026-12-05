@@ -5,7 +5,9 @@ package publishpr
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/omkhar/workcell/internal/cliexit"
+	"golang.org/x/sys/unix"
 )
 
 // nestedRepositoryFixture is a workspace with a nested repository. arm makes
@@ -152,6 +155,10 @@ func planGitCommand(t *testing.T, stdout, command string) []string {
 	matches := 0
 	for _, line := range strings.Split(stdout, "\n") {
 		fields := strings.Fields(line)
+		// A command on the copy of the Git index starts with env.
+		if len(fields) > 2 && fields[0] == "env" && strings.HasPrefix(fields[1], "GIT_INDEX_FILE=") {
+			fields = fields[2:]
+		}
 		for i := 0; i+1 < len(fields); i++ {
 			if fields[i] == "-C" && i+2 < len(fields) && fields[i+2] == command && filepath.Base(fields[0]) == "git" {
 				found = fields[i+3:]
@@ -327,6 +334,32 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 				t.Errorf("dry run plan does not hold %q:\n%s", want, stdout)
 			}
 		}
+		// The stage commands and the commit use the copy of the Git index, and
+		// the commit never reports the status of the work tree.
+		for _, command := range []string{"add", "update-index", "commit"} {
+			line := ""
+			for _, l := range strings.Split(stdout, "\n") {
+				if strings.Contains(l, " "+command+" ") {
+					line = l
+				}
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 5 || fields[0] != "env" || !strings.HasPrefix(fields[1], "GIT_INDEX_FILE=") || fields[3] != "-c" || fields[4] != "core.splitIndex=false" {
+				t.Errorf("git %s of the plan does not use the copy of the Git index: %q", command, line)
+			}
+		}
+		allowEmpty := 0
+		for _, arg := range planGitCommand(t, stdout, "commit") {
+			if strings.Contains(arg, "allow-empty") {
+				allowEmpty++
+				if arg != "--allow-empty" {
+					allowEmpty = 2
+				}
+			}
+		}
+		if allowEmpty != 1 {
+			t.Errorf("git commit of the plan does not hold --allow-empty once:\n%s", stdout)
+		}
 		f.requireFilterDidNotRun("the dry run")
 	})
 
@@ -410,13 +443,93 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		// listed its nested repositories. A git add that reads that index
 		// enters the nested repository.
 		nestedHead := f.git(f.nested, "rev-parse", "HEAD")
-		beforeStaging = func() {
+		publicationStep = func(step string) {
+			if step != "stage" {
+				return
+			}
 			out, err := exec.Command("git", "-C", f.workspace, "update-index", "--add", "--cacheinfo", "160000,"+nestedHead+",nested").CombinedOutput()
 			if err != nil {
 				t.Errorf("record the nested repository: %v\n%s", err, out)
 			}
 		}
-		t.Cleanup(func() { beforeStaging = nil })
+		t.Cleanup(func() { publicationStep = nil })
+		_, stderr, err := f.publish(false)
+		if err == nil || !strings.Contains(stderr, "refs/heads/main") {
+			t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
+		}
+		f.requireFilterDidNotRun("the publication")
+	})
+
+	t.Run("publication while the session swaps the shared index", func(t *testing.T) {
+		f := newNestedRepositoryFixture(t)
+		f.git(f.workspace, "add", ".gitmodules")
+		f.git(f.workspace, "commit", "-q", "-m", "gitmodules")
+		f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
+		gitDir := filepath.Join(f.workspace, ".git")
+		// A split index whose shared index records the nested repository.
+		f.git(f.workspace, "update-index", "--add", "--cacheinfo", "160000,"+f.git(f.nested, "rev-parse", "HEAD")+",nested")
+		f.git(f.workspace, "update-index", "--split-index")
+		recorded, err := os.ReadFile(filepath.Join(gitDir, "sharedindex."+sharedIndexHash(t, filepath.Join(gitDir, "index"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The split index that publish-pr reads does not record it.
+		f.git(f.workspace, "update-index", "--force-remove", "nested")
+		f.git(f.workspace, "update-index", "--no-split-index")
+		f.git(f.workspace, "update-index", "--split-index")
+		hash := sharedIndexHash(t, filepath.Join(gitDir, "index"))
+		sum, err := hex.DecodeString(hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Git does not check the checksum of a shared index that it reads.
+		swapped := append(append([]byte{}, recorded[:len(recorded)-len(sum)]...), sum...)
+		f.signCommits()
+		f.arm()
+		publicationStep = func(step string) {
+			if step != "stage" {
+				return
+			}
+			shared := filepath.Join(gitDir, "sharedindex."+hash)
+			if err := os.WriteFile(shared+".new", swapped, 0o644); err != nil {
+				t.Error(err)
+			}
+			if err := os.Rename(shared+".new", shared); err != nil {
+				t.Error(err)
+			}
+		}
+		t.Cleanup(func() { publicationStep = nil })
+		_, stderr, err := f.publish(false)
+		if err == nil || !strings.Contains(stderr, "refs/heads/main") {
+			t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
+		}
+		f.requireFilterDidNotRun("the publication")
+	})
+
+	t.Run("publication while the session empties the commit", func(t *testing.T) {
+		f := newNestedRepositoryFixture(t)
+		f.record()
+		f.git(f.workspace, "commit", "-q", "-m", "record the nested repository")
+		f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
+		// A commit on the new branch with the tree that publication stages.
+		f.git(f.workspace, "add", "README.md")
+		tree := f.git(f.workspace, "write-tree")
+		staged := f.git(f.workspace, "commit-tree", tree, "-p", "HEAD", "-m", "same tree")
+		f.git(f.workspace, "reset", "-q", "HEAD")
+		f.signCommits()
+		f.arm()
+		// The session moves the branch to that commit before git commit, so
+		// git commit finds nothing to commit.
+		publicationStep = func(step string) {
+			if step != "commit" {
+				return
+			}
+			out, err := exec.Command("git", "-C", f.workspace, "update-ref", "refs/heads/feature/publish", staged).CombinedOutput()
+			if err != nil {
+				t.Errorf("move the branch: %v\n%s", err, out)
+			}
+		}
+		t.Cleanup(func() { publicationStep = nil })
 		_, stderr, err := f.publish(false)
 		if err == nil || !strings.Contains(stderr, "refs/heads/main") {
 			t.Fatalf("publication did not stop at git fetch: err = %v\nstderr: %s", err, stderr)
@@ -461,4 +574,114 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		}
 		f.requireFilterDidNotRun("the publication")
 	})
+}
+
+// sharedIndexHash returns the hash of the shared index that the split Git
+// index index names in its link extension.
+func sharedIndexHash(t *testing.T, index string) string {
+	t.Helper()
+	content, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An extension is a four-byte signature, a four-byte size and its data.
+	// The data of link starts with the 20-byte hash of the shared index.
+	at := bytes.Index(content, []byte("link"))
+	if at < 0 || at+28 > len(content) {
+		t.Fatalf("%s has no link extension", index)
+	}
+	return hex.EncodeToString(content[at+8 : at+28])
+}
+
+func TestCopyRegularFileNoFollow(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "index")
+	if err := os.WriteFile(src, []byte("0123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(src, old, old); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "copy")
+	modTime, err := copyRegularFileNoFollow(src, dst, 10)
+	if err != nil || !modTime.Equal(old) {
+		t.Fatalf("copy of a regular file: time %v, err %v; want %v", modTime, err, old)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "0123456789" {
+		t.Fatalf("copy holds %q, %v", got, err)
+	}
+	if info, err := os.Stat(dst); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("copy mode: %v, %v; want 0600", info, err)
+	}
+	if _, err := copyRegularFileNoFollow(src, filepath.Join(dir, "small"), 9); err == nil {
+		t.Fatal("copy of a file over the limit passed")
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(src, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := copyRegularFileNoFollow(link, filepath.Join(dir, "from-link"), 10); err == nil {
+		t.Fatal("copy through a symbolic link passed")
+	}
+	fifo := filepath.Join(dir, "fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := copyRegularFileNoFollow(fifo, filepath.Join(dir, "from-fifo"), 10)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("copy of a FIFO passed")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("copy of a FIFO blocked")
+	}
+	if _, err := copyRegularFileNoFollow(filepath.Join(dir, "missing"), filepath.Join(dir, "from-missing"), 10); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("copy of a missing file: %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestInstallGitIndexLeavesALockedIndex(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	copyFile := filepath.Join(dir, "copy")
+	gitIndex := filepath.Join(dir, "index")
+	victim := filepath.Join(dir, "victim")
+	for path, content := range map[string]string{copyFile: "new", gitIndex: "old", victim: "victim"} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A lock that the session made, as a link to another file.
+	if err := os.Symlink(victim, gitIndex+".lock"); err != nil {
+		t.Fatal(err)
+	}
+	if err := installGitIndex(copyFile, gitIndex); err == nil {
+		t.Fatal("install over an existing lock passed")
+	}
+	for path, want := range map[string]string{gitIndex: "old", victim: "victim"} {
+		if got, _ := os.ReadFile(path); string(got) != want {
+			t.Fatalf("%s holds %q after the install, want %q", path, got, want)
+		}
+	}
+	if err := os.Remove(gitIndex + ".lock"); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Date(2002, time.February, 2, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(copyFile, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := installGitIndex(copyFile, gitIndex); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(gitIndex)
+	if got, _ := os.ReadFile(gitIndex); err != nil || string(got) != "new" || !info.ModTime().Equal(stamp) {
+		t.Fatalf("installed index holds %q at %v, want %q at %v", got, info.ModTime(), "new", stamp)
+	}
 }

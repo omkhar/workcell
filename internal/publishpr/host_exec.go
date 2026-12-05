@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/omkhar/workcell/internal/cliexit"
@@ -635,17 +636,26 @@ func hasStagedChanges(ctx *BashContext, workspace, indexFile string) bool {
 	return err != nil
 }
 
-// beforeStaging, when a test sets it, runs at publication between the list of
-// nested repositories and git add. A test uses it to change the Git index of
-// the workspace there, as a session can.
-var beforeStaging func()
+// publicationStep, when a test sets it, runs at two steps of publication:
+// "stage", between the list of nested repositories and git add, and "commit",
+// before git commit. A test uses it to change the Git directory of the
+// workspace there, as a session can.
+var publicationStep func(step string)
+
+// maxGitIndexBytes bounds the copy of snapshotGitIndex. The session can make
+// the Git index of the workspace as large as the disk holds.
+const maxGitIndexBytes = 1 << 30
 
 // snapshotGitIndex reads the Git index of workspace once and writes it to a
 // new file that only the operator can read. The session can write the Git
 // index while publish-pr runs, so publication stages and commits on the copy;
-// see recordedNestedRepositories. With no Git index there is no copy, and git
-// starts from an empty index, as it does in the workspace. cleanup removes the
-// copy. gitIndex is the Git index of the workspace, for installGitIndex.
+// see recordedNestedRepositories. A split index keeps its entries in a shared
+// index file in the Git directory, which the session can also write, so
+// snapshotGitIndex makes the copy hold its own entries. The copy keeps the
+// time of the Git index, because git trusts the stat data of a file only when
+// the file is older than the index. With no Git index there is no copy, and
+// git starts from an empty index, as it does in the workspace. cleanup removes
+// the copy. gitIndex is the Git index of the workspace, for installGitIndex.
 func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex string, cleanup func(), err error) {
 	gitDir, err := runCleanGit(ctx, workspace, []string{"rev-parse", "--absolute-git-dir"})
 	if err != nil || !filepath.IsAbs(gitDir) {
@@ -658,12 +668,15 @@ func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex s
 	}
 	cleanup = func() { _ = os.RemoveAll(dir) }
 	indexFile = filepath.Join(dir, "index")
-	content, err := readRegularFileNoFollow(gitIndex)
+	modTime, err := copyRegularFileNoFollow(gitIndex, indexFile, maxGitIndexBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return indexFile, gitIndex, cleanup, nil
 	}
 	if err == nil {
-		err = os.WriteFile(indexFile, content, 0o600)
+		_, err = runCleanGitWithIndex(ctx, workspace, indexFile, []string{"-c", "core.splitIndex=false", "update-index", "--no-split-index"})
+	}
+	if err == nil {
+		err = os.Chtimes(indexFile, modTime, modTime)
 	}
 	if err != nil {
 		cleanup()
@@ -672,31 +685,49 @@ func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex s
 	return indexFile, gitIndex, cleanup, nil
 }
 
-// readRegularFileNoFollow reads path, which must be a regular file and not a
-// symbolic link. O_NONBLOCK keeps a FIFO in its place from blocking the read.
-func readRegularFileNoFollow(path string) ([]byte, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+// copyRegularFileNoFollow copies src to a new file dst that only the operator
+// can read, and returns the time of src. src must be a regular file of at most
+// limit bytes and not a symbolic link. O_NONBLOCK keeps a FIFO in its place
+// from blocking the open.
+func copyRegularFileNoFollow(src, dst string, limit int64) (time.Time, error) {
+	fd, err := unix.Open(src, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+		return time.Time{}, &fs.PathError{Op: "open", Path: src, Err: err}
 	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	info, err := file.Stat()
+	in := os.NewFile(uintptr(fd), src)
+	defer in.Close()
+	info, err := in.Stat()
 	if err != nil {
-		return nil, err
+		return time.Time{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
+		return time.Time{}, fmt.Errorf("%s is not a regular file", src)
 	}
-	return io.ReadAll(file)
+	if info.Size() > limit {
+		return time.Time{}, fmt.Errorf("%s is larger than %d bytes", src, limit)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return time.Time{}, err
+	}
+	// The file can grow after the size check.
+	n, err := io.Copy(out, io.LimitReader(in, limit+1))
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && n > limit {
+		err = fmt.Errorf("%s is larger than %d bytes", src, limit)
+	}
+	return info.ModTime(), err
 }
 
 // installGitIndex makes the copy indexFile the Git index gitIndex of the
 // workspace, as git does: it writes the lock file next to it and renames the
-// lock file over it. A lock file that exists means that a git in the workspace
-// is busy, so installGitIndex leaves the index as it is.
+// lock file over it. The index keeps the time that git gave the copy. A lock
+// file that exists means that a git in the workspace is busy, so
+// installGitIndex leaves the index as it is.
 func installGitIndex(indexFile, gitIndex string) error {
-	content, err := os.ReadFile(indexFile)
+	info, err := os.Stat(indexFile)
 	if err != nil {
 		return err
 	}
@@ -705,10 +736,17 @@ func installGitIndex(indexFile, gitIndex string) error {
 	if err != nil {
 		return &fs.PathError{Op: "create", Path: lock, Err: err}
 	}
-	file := os.NewFile(uintptr(fd), lock)
-	_, err = file.Write(content)
-	if closeErr := file.Close(); err == nil {
+	out := os.NewFile(uintptr(fd), lock)
+	in, err := os.Open(indexFile)
+	if err == nil {
+		_, err = io.Copy(out, in)
+		in.Close()
+	}
+	if closeErr := out.Close(); err == nil {
 		err = closeErr
+	}
+	if err == nil {
+		err = os.Chtimes(lock, info.ModTime(), info.ModTime())
 	}
 	if err == nil {
 		err = os.Rename(lock, gitIndex)

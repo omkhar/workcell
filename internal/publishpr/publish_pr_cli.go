@@ -514,7 +514,8 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		}
 		removeIndexCopy = cleanupIndex
 		indexFile, gitIndex = file, index
-		commitGitCmd = slices.Concat([]string{"env", "GIT_INDEX_FILE=" + indexFile}, publishGitCmd)
+		// The Git config can ask git to split the copy again.
+		commitGitCmd = slices.Concat([]string{"env", "GIT_INDEX_FILE=" + indexFile, publishGitCmd[0], "-c", "core.splitIndex=false"}, publishGitCmd[1:])
 		return nil
 	}
 	stageCmds := func() ([][]string, error) {
@@ -529,7 +530,10 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		return stage, nil
 	}
 	commitCmd := func() []string {
-		return slices.Concat(commitGitCmd, []string{"commit", "--no-verify", "-S", "-F", resolvedCommitMessageFile})
+		// --allow-empty: when git commit finds nothing to commit, it reports
+		// the status of the work tree, and that report enters a nested
+		// repository. The session can move the branch to make the commit empty.
+		return slices.Concat(commitGitCmd, []string{"commit", "--no-verify", "--allow-empty", "-S", "-F", resolvedCommitMessageFile})
 	}
 	shapeBaseRef := "refs/remotes/origin/" + opts.Base
 	fetchBaseCmd := clone("fetch", "--no-recurse-submodules", "--no-tags", "--prune", "origin", "+refs/heads/"+opts.Base+":"+shapeBaseRef)
@@ -644,8 +648,8 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 			if err != nil {
 				return err
 			}
-			if beforeStaging != nil {
-				beforeStaging()
+			if publicationStep != nil {
+				publicationStep("stage")
 			}
 			for _, stageCmd := range stage {
 				if err := run(stageCmd, nil); err != nil {
@@ -656,12 +660,15 @@ func PublishPRMain(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 		if !hasStagedChanges(ctx, resolvedWorkspace, indexFile) {
 			return &cliexit.ExitCodeError{Code: 2, Message: fmt.Sprintf("publish-pr found no staged changes to commit in %s.", resolvedWorkspace)}
 		}
+		if publicationStep != nil {
+			publicationStep("commit")
+		}
 		if err := run(commitCmd(), nil); err != nil {
 			return err
 		}
 		if indexFile != "" {
 			if err := installGitIndex(indexFile, gitIndex); err != nil {
-				fmt.Fprintf(stderr, "publish-pr committed, but could not update the Git index of %s, so git status there still shows the published changes: %v\n", resolvedWorkspace, err)
+				fmt.Fprintf(stderr, "publish-pr committed, but could not update the Git index of %s: %v. Until you run 'git read-tree HEAD' there, the index holds the old tree, and a commit there would undo the published changes.\n", resolvedWorkspace, err)
 			}
 		}
 	}
