@@ -127,7 +127,7 @@ func TestRequireOwnGitDirectoryRefusesALinkedWorktree(t *testing.T) {
 func TestRequireOwnGitDirectoryRefusesARedirectInTheGitDirectory(t *testing.T) {
 	t.Parallel()
 	ctx := ownGitDirectoryContext(t)
-	for _, redirect := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates"} {
+	for _, redirect := range []string{"commondir", "objects/info/alternates", "objects/info/http-alternates", "info/grafts"} {
 		t.Run(redirect, func(t *testing.T) {
 			t.Parallel()
 			root := resolvedTempDir(t)

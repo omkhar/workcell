@@ -7,7 +7,8 @@ The safe path has these properties:
 - `publish-pr` runs on the host. It enforces signed ranges, the pull request
   shape gate, the `main` base, and explicit exceptions. Thus, GitHub publication
   stays outside the Tier 1 container. It refuses a workspace whose Git
-  directory is not its own `.git` directory, such as a linked worktree.
+  directory is not its own `.git` directory, such as a linked worktree
+  (`internal/publishpr/host_exec.go`).
 - Completed and aborted launches produce durable host session records.
 - `workcell session diff` compares the current workspace with the clean Git
   base at launch. It stops if the launch was dirty, had no recorded Git base,

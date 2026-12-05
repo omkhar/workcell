@@ -456,8 +456,9 @@ func currentBranch(ctx *BashContext, workspace string) string {
 // publicationGitConfig turns off the Git features that read files the
 // session chooses from outside the checks of requireOwnGitDirectory:
 // core.fsmonitor runs a program, a multi-pack-index can name packs outside
-// the Git directory, and a replace ref swaps one object for another.
-var publicationGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.multiPackIndex=false", "-c", "core.useReplaceRefs=false"}
+// the Git directory, a replace ref swaps one object for another, and a
+// commit-graph gives git parents that the commits do not have.
+var publicationGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.multiPackIndex=false", "-c", "core.useReplaceRefs=false", "-c", "core.commitGraph=false"}
 
 // runHostGit runs git in workspace with the operator's full Git configuration,
 // as publication does, unlike runCleanGit.
@@ -618,6 +619,8 @@ func findForeignWorktreeCommondir(gitDir *os.File) (string, error) {
 //   - A commondir file moves the refs, the objects, and the configuration.
 //   - An alternates file adds the objects of another repository, so a commit
 //     can push the history of that repository.
+//   - A grafts file changes the parents of commits, so the checks read
+//     another history than the one that publication pushes.
 //   - A symbolic link in the Git directory, such as objects/pack, refs, or
 //     packed-refs, does the same with the files of another repository. Git
 //     follows these links, and the session can make a link to a host path
@@ -658,6 +661,11 @@ func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
 		if _, err := rootio.LstatAtNoFollow(gitDirFile, redirect); !errors.Is(err, unix.ENOENT) {
 			return refuse(fmt.Sprintf("Remove %s from the Git directory: it sends git to the files of another repository.", redirect))
 		}
+	}
+	// A grafts file gives commits other parents, so the shape and signature
+	// checks would read another history than the one that publication pushes.
+	if _, err := rootio.LstatAtNoFollow(gitDirFile, "info/grafts"); !errors.Is(err, unix.ENOENT) {
+		return refuse("Remove info/grafts from the Git directory: it changes the parents that git reads.")
 	}
 	if bad, err := findForeignWorktreeCommondir(gitDirFile); err != nil || bad != "" {
 		if err != nil {
