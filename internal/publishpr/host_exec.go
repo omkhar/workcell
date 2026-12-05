@@ -540,10 +540,7 @@ func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
 	}
 	for _, entry := range entries {
 		rel := path.Join(prefix, entry.Name())
-		// The hooks of a Git directory: the top level, or a submodule under
-		// modules. A hooks entry anywhere else, such as refs/hooks, is a
-		// ref like any other.
-		if entry.Name() == "hooks" && (prefix == "" || path.Base(path.Dir(prefix)) == "modules") {
+		if entry.Name() == "hooks" && isGitDirectoryHooks(prefix) {
 			continue
 		}
 		if prefix == "" && entry.Name() == "workcell-sessions" {
@@ -567,6 +564,28 @@ func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// isGitDirectoryHooks reports whether a hooks entry in the directory prefix is
+// the hooks of a Git directory: the top level, or a submodule Git directory
+// under modules, whose name can hold slashes and whose Git directory can have
+// modules of its own. A hooks entry under refs, objects, logs, or info, such as
+// refs/modules/x/hooks, is not, because git reads it as a ref or an object.
+func isGitDirectoryHooks(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	parts := strings.Split(prefix, "/")
+	if parts[0] != "modules" || len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts[1:] {
+		switch part {
+		case "refs", "objects", "logs", "info", "worktrees":
+			return false
+		}
+	}
+	return true
 }
 
 // findForeignWorktreeCommondir returns the first worktrees/<name>/commondir

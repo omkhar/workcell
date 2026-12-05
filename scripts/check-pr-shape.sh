@@ -136,6 +136,7 @@ run_workspace_safe_git_command_in_dir() {
     -c core.fsmonitor=false
     -c core.multiPackIndex=false
     -c core.commitGraph=false
+    -c advice.graftFileDeprecated=false
     -c diff.external=
     -c color.ui=false
   )

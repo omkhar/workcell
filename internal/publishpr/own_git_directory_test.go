@@ -327,12 +327,12 @@ func TestRequireOwnGitDirectorySkipsHooksAndSessionClones(t *testing.T) {
 	root := resolvedTempDir(t)
 	workspace := filepath.Join(root, "workspace")
 	ownGitDirectoryRepo(t, workspace)
-	for _, dir := range []string{"workcell-sessions/clone/.git", "modules/sub/hooks"} {
+	for _, dir := range []string{"workcell-sessions/clone/.git", "modules/sub/hooks", "modules/a/b/hooks", "modules/sub/modules/inner/hooks"} {
 		if err := os.MkdirAll(filepath.Join(workspace, ".git", filepath.FromSlash(dir)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, link := range []string{"workcell-sessions/clone/.git/objects", "modules/sub/hooks/pre-commit"} {
+	for _, link := range []string{"workcell-sessions/clone/.git/objects", "modules/sub/hooks/pre-commit", "modules/a/b/hooks/pre-commit", "modules/sub/modules/inner/hooks/pre-commit"} {
 		if err := os.Symlink(root, filepath.Join(workspace, ".git", filepath.FromSlash(link))); err != nil {
 			t.Fatal(err)
 		}
@@ -372,8 +372,8 @@ func TestRequireOwnGitDirectoryChecksWorktreeCommondir(t *testing.T) {
 }
 
 // TestRequireOwnGitDirectoryChecksAHooksRef: only the hooks of a Git
-// directory are skipped. A link named hooks under refs reads another
-// repository.
+// directory are skipped. A link named hooks under refs, even under
+// refs/modules, reads another repository.
 func TestRequireOwnGitDirectoryChecksAHooksRef(t *testing.T) {
 	t.Parallel()
 	ctx := ownGitDirectoryContext(t)
@@ -386,5 +386,18 @@ func TestRequireOwnGitDirectoryChecksAHooksRef(t *testing.T) {
 	err := requireOwnGitDirectory(ctx, workspace)
 	if err == nil || !strings.Contains(err.Error(), `"refs/heads/hooks"`) {
 		t.Fatalf("requireOwnGitDirectory() = %v, want a refusal of the link", err)
+	}
+	// A path under refs that looks like a submodule Git directory is a ref too.
+	second := filepath.Join(root, "second")
+	ownGitDirectoryRepo(t, second)
+	if err := os.MkdirAll(filepath.Join(second, ".git", "refs", "modules", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "operator", ".git", "refs"), filepath.Join(second, ".git", "refs", "modules", "x", "hooks")); err != nil {
+		t.Fatal(err)
+	}
+	err = requireOwnGitDirectory(ctx, second)
+	if err == nil || !strings.Contains(err.Error(), `"refs/modules/x/hooks"`) {
+		t.Fatalf("requireOwnGitDirectory() = %v, want a refusal of refs/modules/x/hooks", err)
 	}
 }
