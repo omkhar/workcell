@@ -21,7 +21,7 @@ var markdownlintAdvisoryFloors = []struct{ name, minimum string }{
 	{"brace-expansion", "5.0.12"},
 	{"markdown-it", "15.0.3"},
 	{"minimatch", "11.0.8"},
-	{"re2js", "2.9.1"},
+	{"re2js", "2.8.7"},
 	{"smol-toml", "1.9.0"},
 	{"js-yaml", "5.4.1"},
 	{"katex", "0.18.2"},

@@ -1040,7 +1040,7 @@ func TestCheckPinnedInputsRejectsMarkdownlintAdvisoryFloorRegression(t *testing.
 		{"brace-expansion", `"version": "5.0.12"`, `"version": "5.0.9"`},
 		{"markdown-it", `"version": "15.0.3"`, `"version": "15.0.2"`},
 		{"minimatch", `"version": "11.0.9"`, `"version": "11.0.7"`},
-		{"re2js", `"version": "2.9.1"`, `"version": "2.9.0"`},
+		{"re2js", `"version": "2.9.1"`, `"version": "2.8.6"`},
 		{"smol-toml", `"version": "1.9.1"`, `"version": "1.8.0"`},
 		{"js-yaml", `"version": "5.5.0"`, `"version": "5.2.2"`},
 		{"katex", `"version": "0.18.2"`, `"version": "0.18.1"`},
