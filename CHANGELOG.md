@@ -127,6 +127,12 @@ The GitHub Releases page contains old details that are not in this file.
 
 ### Changed
 
+- The launcher's safe Git wrapper gives git its filter driver overrides as
+  `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, not as `-c` words. Git cuts a
+  `-c` argument at its first equals sign. A driver whose name held one stayed
+  live, and its clean command ran on the host at `session start` and
+  `session diff`. Such a name could also give a command to a second driver
+  (`scripts/workcell`, `scripts/check-pr-shape.sh`).
 - The provider argument policy of the runtime is now Go code
   (`internal/providerpolicy`). The entrypoint and the provider wrapper run it
   through `workcell-provider-policy` in place of the shell policy functions. A
