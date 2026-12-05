@@ -15,7 +15,7 @@ var Adapters = map[string]Adapter{
 	},
 	"claude": {
 		Tier: "certified",
-		Deny: []string{"--add-dir", "--agents", "--allow-dangerously-skip-permissions", "--allowed-tools", "--allowedTools", "--append-subagent-system-prompt", "--append-subagent-system-prompt-file", "--append-system-prompt", "--append-system-prompt-file", "--dangerously-skip-permissions", "--mcp-config", "--permission-mode", "--permission-prompt-tool", "--plugin-dir", "--plugin-url", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file", "--cloud", "--environment", "--remote", "--discard-unpushed", "--force-remove-worktree", "--trust-workspace"},
+		Deny: []string{"--add-dir", "--agents", "--allow-dangerously-skip-permissions", "--allowed-tools", "--allowedTools", "--append-subagent-system-prompt", "--append-subagent-system-prompt-file", "--append-system-prompt", "--append-system-prompt-file", "--dangerously-skip-permissions", "--mcp-config", "--permission-mode", "--permission-prompt-tool", "--plugin-dir", "--plugin-url", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file", "--cloud", "--environment", "--remote", "--discard-unpushed", "--force-remove-worktree", "--trust-workspace", "--check"},
 	},
 	"codex": {
 		Tier: "certified",

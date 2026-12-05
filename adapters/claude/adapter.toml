@@ -78,4 +78,5 @@ deny = [
   "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file",
   "--cloud", "--environment", "--remote",
   "--discard-unpushed", "--force-remove-worktree", "--trust-workspace",
+  "--check",
 ]
