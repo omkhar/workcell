@@ -37,19 +37,39 @@ func measureShellWork(run func()) shellWork {
 // work linear in the text grows about four times, quadratic work sixteen.
 const linearWorkRatio = 8
 
+// linearWorkRuns is how many times RequireLinearShellWork measures each size.
+// The heap counts are for the whole process, so an allocation of the runtime
+// or of another goroutine during a run adds to them; such noise only adds, and
+// the least of several runs drops it. One run in about a hundred took some
+// 37 KB more, which put a linear walk over linearWorkRatio.
+const linearWorkRuns = 5
+
+// minShellWork measures run linearWorkRuns times and keeps the least value of
+// each measure.
+func minShellWork(run func()) shellWork {
+	least := measureShellWork(run)
+	for range linearWorkRuns - 1 {
+		work := measureShellWork(run)
+		least.scanned = min(least.scanned, work.scanned)
+		least.allocations = min(least.allocations, work.allocations)
+		least.bytes = min(least.bytes, work.bytes)
+	}
+	return least
+}
+
 // RequireLinearShellWork measures the call prepare returns for n and for 4n,
 // after one call for n that builds whatever is built once, and fails t when
-// any measure for 4n exceeds linearWorkRatio times the measure for n. Every
-// measure is a count, so the outcome does not depend on the machine's speed
-// or load. The race detector allocates for many calls that otherwise
+// any measure for 4n exceeds linearWorkRatio times the measure for n. Each
+// measure is the least of linearWorkRuns runs. Every measure is a count, so
+// the outcome does not depend on the machine's speed or load. The race detector allocates for many calls that otherwise
 // allocate nothing, which hides much of a quadratic allocation, so under
 // -race only the bytes scanned count. Neither measure sees a loop that
 // neither scans through a counted reader nor allocates.
 func RequireLinearShellWork(t *testing.T, call string, n int, prepare func(n int) func()) {
 	t.Helper()
 	prepare(n)()
-	small := measureShellWork(prepare(n))
-	large := measureShellWork(prepare(4 * n))
+	small := minShellWork(prepare(n))
+	large := minShellWork(prepare(4 * n))
 	type measure struct {
 		name         string
 		small, large uint64
