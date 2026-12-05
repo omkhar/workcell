@@ -55,6 +55,9 @@ func newNestedRepositoryFixture(t *testing.T) *nestedRepositoryFixture {
 	// An empty HOME keeps the operator's Git config out of the fixture and of
 	// the publication commands.
 	t.Setenv("HOME", home)
+	// CI sets GIT_CONFIG_GLOBAL=/dev/null, and a test that writes the operator
+	// config needs the file in HOME, where git looks without the variable.
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	f := &nestedRepositoryFixture{
