@@ -918,3 +918,40 @@ func TestTimevalNotAfterTruncates(t *testing.T) {
 		t.Errorf("timevalNotAfter(%v) = %v, want %v", in, got, want)
 	}
 }
+
+func TestGitIndexFilesRefuseALinkedGitDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// The session moved the Git directory and left a link to a directory of
+	// the operator in its place.
+	operator := filepath.Join(dir, "operator")
+	if err := os.Mkdir(operator, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(operator, "index"), []byte("operator"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitDir := filepath.Join(dir, "workspace", ".git")
+	if err := os.MkdirAll(filepath.Dir(gitDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(operator, gitDir); err != nil {
+		t.Fatal(err)
+	}
+	copyFile := filepath.Join(dir, "copy")
+	if err := os.WriteFile(copyFile, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installGitIndex(copyFile, filepath.Join(gitDir, "index")); err == nil {
+		t.Fatal("install through a linked Git directory passed")
+	}
+	if _, err := copyRegularFileNoFollow(filepath.Join(gitDir, "index"), filepath.Join(dir, "read"), 1<<20); err == nil {
+		t.Fatal("copy through a linked Git directory passed")
+	}
+	if got, _ := os.ReadFile(filepath.Join(operator, "index")); string(got) != "operator" {
+		t.Fatalf("operator file holds %q after the install", got)
+	}
+	if _, err := os.Lstat(filepath.Join(operator, "index.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("install left a lock in the operator directory: %v", err)
+	}
+}

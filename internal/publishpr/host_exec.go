@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/omkhar/workcell/internal/cliexit"
+	"github.com/omkhar/workcell/internal/rootio"
 	"golang.org/x/sys/unix"
 )
 
@@ -693,11 +694,21 @@ func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex s
 		return "", "", nil, &cliexit.ExitCodeError{Code: 1, Message: fmt.Sprintf("publish-pr could not find the Git directory of %s.", workspace)}
 	}
 	gitIndex = filepath.Join(gitDir, "index")
-	dir, err := os.MkdirTemp("", "workcell-publish-index.")
+	dir, err := os.MkdirTemp("", "workcell-publish-index.") // hardened-fs-exempt: a new directory of the operator in the temporary directory, not in the workspace
 	if err != nil {
 		return "", "", nil, err
 	}
-	cleanup = func() { _ = os.RemoveAll(dir) }
+	// The temporary directory of the operator can be under a link, such as
+	// TMPDIR on macOS. The no-follow helpers below need the real path.
+	if real, evalErr := filepath.EvalSymlinks(dir); evalErr == nil {
+		dir = real
+	}
+	cleanup = func() {
+		if parent, cleaned, openErr := rootio.OpenParentDirectoryNoFollow(dir); openErr == nil {
+			_ = rootio.RemoveAllAtNoFollow(parent, filepath.Base(cleaned))
+			parent.Close()
+		}
+	}
 	indexFile = filepath.Join(dir, "index")
 	modTime, err := copyRegularFileNoFollow(gitIndex, indexFile, maxGitIndexBytes)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -710,7 +721,7 @@ func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex s
 		_, err = runCleanGitWithIndex(ctx, workspace, indexFile, []string{"-c", "core.splitIndex=false", "update-index", "--no-split-index", "--force-write-index"})
 	}
 	if err == nil {
-		err = os.Chtimes(indexFile, modTime, modTime)
+		err = os.Chtimes(indexFile, modTime, modTime) // hardened-fs-exempt: the copy in the directory that MkdirTemp made for the operator
 	}
 	if err != nil {
 		cleanup()
@@ -721,38 +732,51 @@ func snapshotGitIndex(ctx *BashContext, workspace string) (indexFile, gitIndex s
 
 // copyRegularFileNoFollow copies src to a new file dst that only the operator
 // can read, and returns the time of src. src must be a regular file of at most
-// limit bytes and not a symbolic link. O_NONBLOCK keeps a FIFO in its place
-// from blocking the open.
+// limit bytes, and no component of its path may be a symbolic link: the
+// session can replace a directory of the workspace with a link. O_NONBLOCK
+// keeps a FIFO in its place from blocking the open.
 func copyRegularFileNoFollow(src, dst string, limit int64) (time.Time, error) {
-	fd, err := unix.Open(src, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(src)
 	if err != nil {
 		return time.Time{}, &fs.PathError{Op: "open", Path: src, Err: err}
 	}
-	in := os.NewFile(uintptr(fd), src)
+	defer parent.Close()
+	in, err := rootio.OpenRegularFileAtNoFollow(parent, filepath.Base(cleaned), "Git index")
+	if err != nil {
+		return time.Time{}, &fs.PathError{Op: "open", Path: src, Err: err}
+	}
 	defer in.Close()
 	info, err := in.Stat()
 	if err != nil {
 		return time.Time{}, err
 	}
-	if !info.Mode().IsRegular() {
-		return time.Time{}, fmt.Errorf("%s is not a regular file", src)
-	}
 	if info.Size() > limit {
 		return time.Time{}, fmt.Errorf("%s is larger than %d bytes", src, limit)
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	dstParent, dstCleaned, err := rootio.OpenParentDirectoryNoFollow(dst)
 	if err != nil {
 		return time.Time{}, err
 	}
+	defer dstParent.Close()
 	// The file can grow after the size check.
-	n, err := io.Copy(out, io.LimitReader(in, limit+1))
-	if closeErr := out.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil && n > limit {
+	counted := &countingReader{r: io.LimitReader(in, limit+1)}
+	err = rootio.StageAndCreateReaderAt(dstParent, filepath.Base(dstCleaned), counted, 0o600, ".index-copy-")
+	if err == nil && counted.n > limit {
 		err = fmt.Errorf("%s is larger than %d bytes", src, limit)
 	}
 	return info.ModTime(), err
+}
+
+// countingReader counts the bytes that it reads.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // installGitIndex makes the copy indexFile the Git index gitIndex of the
@@ -761,12 +785,33 @@ func copyRegularFileNoFollow(src, dst string, limit int64) (time.Time, error) {
 // file that exists means that a git in the workspace is busy, so
 // installGitIndex leaves the index as it is.
 func installGitIndex(indexFile, gitIndex string) error {
-	info, err := os.Stat(indexFile)
+	copyParent, copyCleaned, err := rootio.OpenParentDirectoryNoFollow(indexFile)
 	if err != nil {
 		return err
 	}
-	lock := gitIndex + ".lock"
-	fd, err := unix.Open(lock, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	defer copyParent.Close()
+	in, err := rootio.OpenRegularFileAtNoFollow(copyParent, filepath.Base(copyCleaned), "index copy")
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	// The session can replace a directory on the path of the Git directory
+	// with a symbolic link. Each step below is relative to the Git directory
+	// that this descriptor holds, so it stays in that directory.
+	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(gitIndex)
+	if err != nil {
+		return &fs.PathError{Op: "open", Path: filepath.Dir(gitIndex), Err: err}
+	}
+	defer parent.Close()
+	dirFD := int(parent.Fd())
+	name := filepath.Base(cleaned)
+	lockName := name + ".lock"
+	lock := filepath.Join(filepath.Dir(cleaned), lockName)
+	fd, err := unix.Openat(dirFD, lockName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return &fs.PathError{Op: "create", Path: lock, Err: err}
 	}
@@ -775,15 +820,10 @@ func installGitIndex(indexFile, gitIndex string) error {
 		installStep()
 	}
 	// Git wrote the copy, so the copy has the mode that git gives an index:
-	// the umask, or core.sharedRepository of the workspace.
+	// the umask, or core.sharedRepository.
 	err = out.Chmod(info.Mode().Perm())
 	if err == nil {
-		var in *os.File
-		in, err = os.Open(indexFile)
-		if err == nil {
-			_, err = io.Copy(out, in)
-			in.Close()
-		}
+		_, err = io.Copy(out, in)
 	}
 	if err == nil {
 		// Set the time through the descriptor. The session can replace the
@@ -794,10 +834,13 @@ func installGitIndex(indexFile, gitIndex string) error {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Rename(lock, gitIndex)
+		err = unix.Renameat(dirFD, lockName, dirFD, name)
+		if err != nil {
+			err = &fs.PathError{Op: "rename", Path: lock, Err: err}
+		}
 	}
 	if err != nil {
-		_ = os.Remove(lock)
+		_ = unix.Unlinkat(dirFD, lockName, 0)
 	}
 	return err
 }
