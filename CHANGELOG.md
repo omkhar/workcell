@@ -265,6 +265,11 @@ The fixes are below.
   absolute or has a `..` component. Such a path no longer makes a mask remove
   or replace a host path outside the workspace
   (`internal/testkit/security_boundary_test.go`).
+- The host `git status`, `git add`, `git switch`, `git fetch` and `git push`
+  that `publish-pr` runs on a workspace no longer start a second git in a
+  nested repository. Thus a program that the Git config of a nested repository
+  names no longer runs on the host, also with `--dry-run`
+  (`internal/publishpr/nested_repository_test.go`).
 
 ### Added
 
