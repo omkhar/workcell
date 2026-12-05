@@ -455,9 +455,9 @@ func currentBranch(ctx *BashContext, workspace string) string {
 
 // publicationGitConfig turns off the Git features that read files the
 // session chooses from outside the checks of requireOwnGitDirectory:
-// core.fsmonitor runs a program, and a multi-pack-index can name packs outside
-// the Git directory.
-var publicationGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.multiPackIndex=false"}
+// core.fsmonitor runs a program, a multi-pack-index can name packs outside
+// the Git directory, and a replace ref swaps one object for another.
+var publicationGitConfig = []string{"-c", "core.fsmonitor=false", "-c", "core.multiPackIndex=false", "-c", "core.useReplaceRefs=false"}
 
 // runHostGit runs git in workspace with the operator's full Git configuration,
 // as publication does, unlike runCleanGit.
@@ -528,7 +528,7 @@ func workspaceIsGitWorkTree(ctx *BashContext, workspace string) bool {
 // relative to the Git directory, or "" when there is none. It reads each
 // directory through a descriptor and opens no link. An entry that is not a
 // regular file, a directory, or a link, such as a FIFO, is an error, because
-// git can block on it. It skips hooks at each level, because publication runs
+// git can block on it. It skips the hooks of each Git directory, because publication runs
 // git with no hooks, and the isolated clones of
 // workcell-sessions, which the launcher masks and which hold Git directories
 // of their own.
@@ -539,7 +539,13 @@ func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
 	}
 	for _, entry := range entries {
 		rel := path.Join(prefix, entry.Name())
-		if entry.Name() == "hooks" || (prefix == "" && entry.Name() == "workcell-sessions") {
+		// The hooks of a Git directory: the top level, or a submodule under
+		// modules. A hooks entry anywhere else, such as refs/hooks, is a
+		// ref like any other.
+		if entry.Name() == "hooks" && (prefix == "" || path.Base(path.Dir(prefix)) == "modules") {
+			continue
+		}
+		if prefix == "" && entry.Name() == "workcell-sessions" {
 			continue
 		}
 		switch {
@@ -557,6 +563,44 @@ func findGitDirectoryLink(dir *os.File, prefix string) (string, error) {
 			if err != nil || link != "" {
 				return link, err
 			}
+		}
+	}
+	return "", nil
+}
+
+// findForeignWorktreeCommondir returns the first worktrees/<name>/commondir
+// that does not name this Git directory, or "" when there is none. Git writes
+// "../.." there for a linked worktree of this repository, and reads the refs
+// of the directory that the file names, for example in git worktree list.
+func findForeignWorktreeCommondir(gitDir *os.File) (string, error) {
+	worktrees, err := rootio.OpenDirAtNoFollow(gitDir, "worktrees")
+	if errors.Is(err, unix.ENOENT) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer worktrees.Close()
+	entries, err := worktrees.ReadDir(-1)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		rel := path.Join("worktrees", entry.Name(), "commondir")
+		worktree, err := rootio.OpenDirAtNoFollow(worktrees, entry.Name())
+		if err != nil {
+			return "", err
+		}
+		data, err := rootio.ReadFileAtNoFollow(worktree, "commondir", "worktree commondir", 4096)
+		worktree.Close()
+		if errors.Is(err, unix.ENOENT) {
+			continue
+		}
+		if err != nil || strings.TrimRight(string(data), "\n") != "../.." {
+			return rel, nil
 		}
 	}
 	return "", nil
@@ -614,6 +658,12 @@ func requireOwnGitDirectory(ctx *BashContext, workspace string) error {
 		if _, err := rootio.LstatAtNoFollow(gitDirFile, redirect); !errors.Is(err, unix.ENOENT) {
 			return refuse(fmt.Sprintf("Remove %s from the Git directory: it sends git to the files of another repository.", redirect))
 		}
+	}
+	if bad, err := findForeignWorktreeCommondir(gitDirFile); err != nil || bad != "" {
+		if err != nil {
+			return refuse(fmt.Sprintf("publish-pr could not check the worktrees of the Git directory: %v", err))
+		}
+		return refuse(fmt.Sprintf("Remove %q from the Git directory: it sends git to the refs of another repository.", bad))
 	}
 	if _, err := rootio.LstatAtNoFollow(gitDirFile, "config.worktree"); !errors.Is(err, unix.ENOENT) {
 		if on, _ := runCleanGit(ctx, workspace, []string{"config", "--type=bool", "--get", "extensions.worktreeConfig"}); on != "false" && on != "" {

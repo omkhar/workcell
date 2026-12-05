@@ -341,3 +341,50 @@ func TestRequireOwnGitDirectorySkipsHooksAndSessionClones(t *testing.T) {
 		t.Fatalf("requireOwnGitDirectory() = %v, want nil", err)
 	}
 }
+
+// TestRequireOwnGitDirectoryChecksWorktreeCommondir: git reads the refs of
+// the directory that worktrees/<name>/commondir names. Git writes ../.. there
+// for a linked worktree of this repository, which publication accepts.
+func TestRequireOwnGitDirectoryChecksWorktreeCommondir(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	for _, tc := range []struct {
+		content string
+		refuse  bool
+	}{{"../..\n", false}, {"/elsewhere/.git\n", true}, {"../../../other/.git\n", true}} {
+		workspace := filepath.Join(resolvedTempDir(t), "workspace")
+		ownGitDirectoryRepo(t, workspace)
+		dir := filepath.Join(workspace, ".git", "worktrees", "linked")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "commondir"), []byte(tc.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := requireOwnGitDirectory(ctx, workspace)
+		if tc.refuse && (err == nil || !strings.Contains(err.Error(), `"worktrees/linked/commondir"`)) {
+			t.Fatalf("requireOwnGitDirectory(commondir %q) = %v, want a refusal", tc.content, err)
+		}
+		if !tc.refuse && err != nil {
+			t.Fatalf("requireOwnGitDirectory(commondir %q) = %v, want nil", tc.content, err)
+		}
+	}
+}
+
+// TestRequireOwnGitDirectoryChecksAHooksRef: only the hooks of a Git
+// directory are skipped. A link named hooks under refs reads another
+// repository.
+func TestRequireOwnGitDirectoryChecksAHooksRef(t *testing.T) {
+	t.Parallel()
+	ctx := ownGitDirectoryContext(t)
+	root := resolvedTempDir(t)
+	workspace := filepath.Join(root, "workspace")
+	ownGitDirectoryRepo(t, workspace)
+	if err := os.Symlink(filepath.Join(root, "operator", ".git", "refs", "heads"), filepath.Join(workspace, ".git", "refs", "heads", "hooks")); err != nil {
+		t.Fatal(err)
+	}
+	err := requireOwnGitDirectory(ctx, workspace)
+	if err == nil || !strings.Contains(err.Error(), `"refs/heads/hooks"`) {
+		t.Fatalf("requireOwnGitDirectory() = %v, want a refusal of the link", err)
+	}
+}

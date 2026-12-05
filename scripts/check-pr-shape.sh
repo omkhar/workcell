@@ -130,8 +130,10 @@ run_workspace_safe_git_command_in_dir() {
     GIT_CONFIG_SYSTEM=/dev/null
     GIT_CONFIG_GLOBAL=/dev/null
     "${HOST_GIT_BIN}"
+    --no-replace-objects
     -c core.hooksPath=/dev/null
     -c core.fsmonitor=false
+    -c core.multiPackIndex=false
     -c diff.external=
     -c color.ui=false
   )
