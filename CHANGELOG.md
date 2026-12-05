@@ -280,8 +280,9 @@ The fixes are below.
 - The `publish-pr --dry-run` plan keeps each byte of a path that is not UTF-8.
   It writes control and format characters, such as a bidirectional override,
   as octal escapes (`internal/publishpr/host_exec_test.go`).
-- The Git index that `publish-pr` writes keeps the mode of the old index, as
-  `core.sharedRepository` needs (`internal/publishpr/nested_repository_test.go`).
+- The Git index that `publish-pr` writes gets the mode that git gives it, from
+  the umask or `core.sharedRepository`
+  (`internal/publishpr/nested_repository_test.go`).
 
 ### Added
 

@@ -661,6 +661,10 @@ var publicationStep func(step string)
 // on macOS.
 var stageCommandEdit func(stage [][]string) [][]string
 
+// installStep, when a test sets it, runs in installGitIndex after it opens
+// the lock. A test uses it to replace the lock, as a session can.
+var installStep func()
+
 // maxGitIndexBytes bounds the copy of snapshotGitIndex. The session can make
 // the Git index of the workspace as large as the disk holds.
 const maxGitIndexBytes = 1 << 30
@@ -752,16 +756,17 @@ func installGitIndex(indexFile, gitIndex string) error {
 		return err
 	}
 	lock := gitIndex + ".lock"
-	fd, err := unix.Open(lock, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o666)
+	fd, err := unix.Open(lock, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return &fs.PathError{Op: "create", Path: lock, Err: err}
 	}
 	out := os.NewFile(uintptr(fd), lock)
-	// Keep the read and write bits of the index that this replaces, as git
-	// does under core.sharedRepository.
-	if old, statErr := os.Lstat(gitIndex); statErr == nil && old.Mode().IsRegular() {
-		err = out.Chmod(old.Mode().Perm() & 0o666)
+	if installStep != nil {
+		installStep()
 	}
+	// Git wrote the copy, so the copy has the mode that git gives an index:
+	// the umask, or core.sharedRepository of the workspace.
+	err = out.Chmod(info.Mode().Perm())
 	if err == nil {
 		var in *os.File
 		in, err = os.Open(indexFile)
@@ -770,11 +775,16 @@ func installGitIndex(indexFile, gitIndex string) error {
 			in.Close()
 		}
 	}
+	if err == nil {
+		// Set the time through the descriptor. The session can replace the
+		// lock path with a symbolic link to another file. Futimes keeps
+		// microseconds, so the index can only become older, and git then
+		// reads more files again, not fewer.
+		tv := unix.NsecToTimeval(info.ModTime().Truncate(time.Microsecond).UnixNano())
+		err = unix.Futimes(fd, []unix.Timeval{tv, tv})
+	}
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
-	}
-	if err == nil {
-		err = os.Chtimes(lock, info.ModTime(), info.ModTime())
 	}
 	if err == nil {
 		err = os.Rename(lock, gitIndex)

@@ -370,6 +370,8 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 		f.write(filepath.Join(f.workspace, "README.md"), "changed\n")
 		f.signCommits()
 		f.arm()
+		// A shared repository keeps its index writable by the group.
+		f.git(f.workspace, "config", "core.sharedRepository", "group")
 		// The commit of the nested repository is the recorded one, so git add
 		// -A would look into the nested repository.
 		_, stderr, err := f.publish(false)
@@ -380,6 +382,9 @@ func TestPublishPRDoesNotRunNestedRepositoryFilter(t *testing.T) {
 			t.Fatalf("publication committed %q, want README.md\nstderr: %s", committed, stderr)
 		}
 		f.requireIndexMatchesHead()
+		if info, err := os.Stat(filepath.Join(f.workspace, ".git", "index")); err != nil || info.Mode().Perm()&0o060 != 0o060 {
+			t.Fatalf("index of a shared repository after publication: %v, %v; want group read and write", info.Mode(), err)
+		}
 		f.requireFilterDidNotRun("the publication")
 	})
 
@@ -720,8 +725,10 @@ func TestInstallGitIndexLeavesALockedIndex(t *testing.T) {
 	}
 }
 
-func TestInstallGitIndexKeepsTheIndexMode(t *testing.T) {
+func TestInstallGitIndexTakesTheModeOfTheCopy(t *testing.T) {
 	t.Parallel()
+	// Git wrote the copy with the umask or core.sharedRepository. The
+	// session chose the mode of the old index.
 	for _, mode := range []os.FileMode{0o664, 0o600, 0o644} {
 		dir := t.TempDir()
 		copyFile := filepath.Join(dir, "copy")
@@ -729,11 +736,13 @@ func TestInstallGitIndexKeepsTheIndexMode(t *testing.T) {
 		if err := os.WriteFile(copyFile, []byte("new"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.Chmod(copyFile, mode); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(gitIndex, []byte("old"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// A shared repository keeps its index writable by the group.
-		if err := os.Chmod(gitIndex, mode|0o100); err != nil {
+		if err := os.Chmod(gitIndex, 0o200); err != nil {
 			t.Fatal(err)
 		}
 		if err := installGitIndex(copyFile, gitIndex); err != nil {
@@ -746,6 +755,46 @@ func TestInstallGitIndexKeepsTheIndexMode(t *testing.T) {
 		if got := info.Mode().Perm(); got != mode {
 			t.Errorf("installed index mode = %v, want %v", got, mode)
 		}
+	}
+}
+
+func TestInstallGitIndexSetsTheTimeOfItsOwnFile(t *testing.T) {
+	// Not parallel: the test sets installStep.
+	dir := t.TempDir()
+	copyFile := filepath.Join(dir, "copy")
+	gitIndex := filepath.Join(dir, "index")
+	victim := filepath.Join(dir, "victim")
+	for _, path := range []string{copyFile, gitIndex, victim} {
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp := time.Date(2002, time.February, 2, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(copyFile, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The session swaps the lock for a link to another file after
+	// installGitIndex opened it.
+	installStep = func() {
+		if err := os.Remove(gitIndex + ".lock"); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(victim, gitIndex+".lock"); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { installStep = nil })
+	_ = installGitIndex(copyFile, gitIndex)
+	after, err := os.Stat(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Errorf("installGitIndex set the time of %s to %v", victim, after.ModTime())
 	}
 }
 
