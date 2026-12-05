@@ -143,12 +143,29 @@ func (f *nestedRepositoryFixture) gitMayFail(dir string, args ...string) {
 // planGitCommand returns the arguments after the subcommand of the one git
 // command of the dry-run plan stdout whose subcommand is command. The fixture
 // paths hold no character that the plan quotes.
+// planWords splits one command line of the dry-run plan into the words that
+// bash reads from it. The plan quotes each word as printf %q does, and a
+// path of the test can hold spaces and other bytes that bash quotes. Only
+// command lines, which start with two spaces, are read: the KEY=VALUE header
+// is not quoted for bash.
+func planWords(t *testing.T, line string) []string {
+	t.Helper()
+	if !strings.HasPrefix(line, "  ") || strings.TrimSpace(line) == "" {
+		return nil
+	}
+	out, err := exec.Command("bash", "-c", "printf '%s\\0' "+strings.TrimSpace(line)).Output()
+	if err != nil {
+		t.Fatalf("bash could not read the plan line %q: %v", line, err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+}
+
 func planGitCommand(t *testing.T, stdout, command string) []string {
 	t.Helper()
 	var found []string
 	matches := 0
 	for _, line := range strings.Split(stdout, "\n") {
-		fields := strings.Fields(line)
+		fields := planWords(t, line)
 		for i := 0; i+1 < len(fields); i++ {
 			if fields[i] == "-C" && i+2 < len(fields) && fields[i+2] == command && filepath.Base(fields[0]) == "git" {
 				found = fields[i+3:]
