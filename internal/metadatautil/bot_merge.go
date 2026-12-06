@@ -276,7 +276,8 @@ func (b BotMerge) Merge(ctx context.Context) error {
 }
 
 // identify returns the kind of a bot PR and its allowed authors, or a hold.
-func (b BotMerge) identify(pr botMergePR) (kind string, authors []int64, hold string) {
+// ownLabel says that only the App labeled the PR needs-human-review.
+func (b BotMerge) identify(pr botMergePR, ownLabel bool) (kind string, authors []int64, hold string) {
 	switch {
 	case pr.State != "open" || pr.Draft || pr.Base.Ref != "main":
 		return "", nil, "not an open, ready PR to main"
@@ -284,7 +285,7 @@ func (b BotMerge) identify(pr botMergePR) (kind string, authors []int64, hold st
 		return "", nil, "the head branch is not in this repository"
 	case !botMergeSHARE.MatchString(pr.Head.SHA):
 		return "", nil, "the head is not a full commit name"
-	case slices.Contains(pr.Labels, botMergeLabel{botMergeHoldLabel}):
+	case slices.Contains(pr.Labels, botMergeLabel{botMergeHoldLabel}) && (!ownLabel || pr.User.ID != botMergeRefreshBotID):
 		return "", nil, "labeled " + botMergeHoldLabel
 	case pr.User.ID == botMergeDependabotID && botMergeDependabotRE.MatchString(pr.Head.Ref):
 		return "dependabot", []int64{botMergeDependabotID}, ""
@@ -294,8 +295,40 @@ func (b BotMerge) identify(pr botMergePR) (kind string, authors []int64, hold st
 	return "", nil, "the branch name does not match the bot"
 }
 
+// ownLabel reports whether every needs-human-review label event of a refresh
+// PR came from the App. publish adds that label when the scope guard of its run
+// failed, and this run checks the scope again with the guard of main. A person
+// who adds the label holds the PR. A long event list is not read as the App's.
+func (b BotMerge) ownLabel(ctx context.Context, pr botMergePR) (bool, error) {
+	if !slices.Contains(pr.Labels, botMergeLabel{botMergeHoldLabel}) || pr.User.ID != botMergeRefreshBotID {
+		return false, nil
+	}
+	var events []struct {
+		Event string
+		Actor *botMergeUser
+		Label *botMergeLabel
+	}
+	if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/events?per_page=100", b.Repo, pr.Number), nil, &events); err != nil || len(events) == 100 {
+		return false, err
+	}
+	labeled := false
+	for _, e := range events {
+		if e.Event == "labeled" && (e.Label == nil || e.Label.Name == botMergeHoldLabel) {
+			if e.Actor == nil || *e.Actor != (botMergeUser{"workcell-upstream-refresh[bot]", botMergeRefreshBotID}) {
+				return false, nil
+			}
+			labeled = true
+		}
+	}
+	return labeled, nil
+}
+
 func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (string, error) {
-	kind, authors, hold := b.identify(pr)
+	own, err := b.ownLabel(ctx, pr)
+	if err != nil {
+		return "", err
+	}
+	kind, authors, hold := b.identify(pr, own)
 	head, path, base := pr.Head.SHA, fmt.Sprintf("/repos/%s/pulls/%d", b.Repo, pr.Number), ""
 	if hold != "" {
 		return "held: " + hold, nil
@@ -345,7 +378,9 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 	var now botMergePR
 	if err := b.Read.do(ctx, http.MethodGet, path, nil, &now); err != nil {
 		return "", err
-	} else if _, _, hold := b.identify(now); hold != "" || now.Head.SHA != head {
+	} else if own, err = b.ownLabel(ctx, now); err != nil {
+		return "", err
+	} else if _, _, hold := b.identify(now, own); hold != "" || now.Head.SHA != head {
 		return "held: the PR changed during the review", nil
 	} else if hold, err := b.reviews(ctx, now); hold != "" || err != nil {
 		return "held: " + hold, err
@@ -446,8 +481,16 @@ func (b BotMerge) scope(kind, base, head string) (string, error) {
 		problems, err = checkToolchainScopeTree(toolchainScopeGit{b.Root, os.DevNull}, string(raw))
 	} else {
 		var patch []byte
+		var treeCheck bool
 		if patch, err = b.run("diff", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--end-of-options", base, head); err == nil {
-			err = checkUpstreamRefreshScopePatch(patch)
+			treeCheck, err = checkUpstreamRefreshScopePatch(patch)
+		}
+		if err == nil && treeCheck {
+			// The flag reconcile and the uncertified npm pins, read as data.
+			err = withScratchIndex("provider", func(index string) (err error) {
+				problems, err = checkProviderRefreshTree(toolchainScopeGit{b.Root, index}, base, head)
+				return err
+			})
 		}
 	}
 	if err != nil {

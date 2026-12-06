@@ -220,16 +220,14 @@ The `provider` candidate contains only these changes:
 - The Gemini CLI pin in `runtime/container/providers/package.json` and `package-lock.json`
 - The Codex command inventory in `tests/fixtures/codex-subcommands.txt`
 - The OpenCode and Amp CLI pins in `runtime/container/providers-uncertified/package.json` and `package-lock.json`.
-  The scope guard does not allow these files, so a candidate that changes them does not auto-merge.
   Amp publishes a build about every four hours, so most refresh runs move its pin.
 - The goose CLI pin in `runtime/container/Dockerfile`: the `ARG GOOSE_VERSION` line and the `GOOSE_SHA256` assignments.
-  The scope guard does not allow these lines, so a candidate that changes them does not auto-merge.
 
 The `toolchain` candidate contains the base images, the Debian snapshot, the Go and Rust toolchains, and the CI and release tools.
 Both candidates can change `runtime/container/Dockerfile`, but they do not change the same lines.
 
 The `provider` candidate can also change the CLI option inventory of each certified provider: `tests/fixtures/flags/<id>.txt`, the `[flags]` lists in `adapters/<id>/adapter.toml`, and `internal/providerpolicy/adapters_gen.go`.
-The scope guard does not allow these changes, so such a candidate does not auto-merge.
+The scope guard allows these changes only as the reconcile below makes them. See [Provider tree check](#provider-tree-check).
 When a certified provider pin moves, the `provider` step of `.github/workflows/upstream-refresh.yml` builds the runtime image and reads the CLI help in it with `--network none`.
 Then it runs `workcell-citools flag-inventory reconcile` (`internal/metadatautil/flag_reconcile.go`):
 
@@ -366,19 +364,41 @@ This command gives the refresh PR the full PR shape budget on first publication 
 
 The provider scope guard allows only these changes:
 
-- Provider version `ARG` lines and SHA-256 assignments in `runtime/container/Dockerfile`
+- Provider version `ARG` lines and SHA-256 assignments in `runtime/container/Dockerfile`, goose included
 - The pinned Gemini CLI version line in `runtime/container/providers/package.json`
 - The Gemini CLI entry in `runtime/container/providers/package-lock.json`
 - The version stamp and source tag in the header of `tests/fixtures/codex-subcommands.txt`
+- The version stamp of each `tests/fixtures/flags/<id>.txt`, and its option lines
+- The `[flags]` lists in `adapters/<id>/adapter.toml`, and `internal/providerpolicy/adapters_gen.go`
+- The pins in `runtime/container/providers-uncertified/package.json` and `package-lock.json`
 
-A lockfile change to any other package, for example a new transitive dependency, fails the guard.
+A change to any other Gemini lockfile package, for example a new transitive dependency, fails the guard.
+
+### Provider tree check
+
+The last three items need the tree check (`internal/metadatautil/upstream_refresh_provider_tree.go`).
+The guard applies the patch to the base commit in a private index, and compares the two trees:
+
+- Each adapter manifest must equal the reconcile edit of its base text.
+  That edit adds each new option to `deny`, and removes each option that left the help from `allow`.
+- The new policy must refuse each new option of a fixture in each form.
+  It must not refuse an option that it accepted before.
+  An option that the manifest lists in `allow` before the help shows it holds the PR.
+- `internal/providerpolicy/adapters_gen.go` must be the rendering of the new manifests.
+- The uncertified npm tree keeps its package list and its other fields, `hasInstallScript` included.
+  A moved entry changes only its version, its registry tarball, its `sha512` integrity, and the versions that it names.
+  Each pin moves to a newer release.
+
+A new option is thus safe by default: the provider policy refuses it until a person allows it.
 
 `publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).
 If the guard passes, it leaves the PR for `bot-merge.yml`, which runs the guard again.
 Every provider waits for `cooloff_hours = 48` in [`policy/provider-bumps.toml`](../policy/provider-bumps.toml) before a bump is eligible.
 
 The `refresh` job creates the `needs-human-review` label, because the App token cannot create labels.
-If the guard fails, `publish` adds the `needs-human-review` label (`scripts/ci/upstream-refresh-publish.sh`), and bot merge does not merge the PR.
+If the guard fails, `publish` adds the `needs-human-review` label (`scripts/ci/upstream-refresh-publish.sh`).
+Bot merge runs the guard of `main` again, so it sets aside a label that only the App added.
+A person who adds the label holds the PR.
 `publish` opens a `toolchain` PR only when its guard and its re-derivation passed, so the PR has no label.
 Its PR body and the audit comment list each pin line it changes, the old line and then the new line.
 
@@ -700,6 +720,7 @@ It writes only with the App token, and holds a PR on any doubt.
 It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refresh[bot]` (user 336560412) only when all of these hold:
 
 - The PR is open, ready, based on `main`, from a branch of this repository named for its bot, and not labeled `needs-human-review`.
+  A refresh PR can carry that label when each label event of it came from the App, because the scope check below runs again.
 - A ruleset pinned in `bot_merge_rulesets` of `policy/github-hosted-controls.toml` guards the branch, since GitHub signs writers' API commits too.
   It is active, older than the PR, and its update rule refuses fetch and merge (`internal/metadatautil/bot_merge.go`).
   The latest completed audit of `main` passed on its head since that ruleset changed (`internal/metadatautil/hostedcontrols_audit_gate.go`).
@@ -723,7 +744,10 @@ Its `package.json` may move only its exact direct pins, and only up.
 The lockfile root and pinned entries must match them.
 Each new or moved package must come as the registry tarball of that package, with a `sha512` integrity.
 It may not add an install script or go back a version.
-The provider CLI tree under `runtime/container/providers` runs as an agent, so its bumps wait for a person.
+
+Bot merge does not merge a Dependabot bump of the provider CLI tree under `runtime/container/providers`.
+That bump has no flag fixture stamp, so its checks fail.
+The `provider` refresh moves the same pin after its cool-off, and then Dependabot closes its own PR.
 
 `tools/markdownlint/package.json` is the one markdownlint pin.
 The validator image and the dev-tools installer read the version from that tree.
