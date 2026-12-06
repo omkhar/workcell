@@ -165,9 +165,88 @@ These items are operator preconditions. Workcell does not verify them yet:
   endpoints with `getent`. Without it, a hostname endpoint stops the floor
   with an error. Container-Optimized OS does not have `getent`.
 
-`StartSession` and `FinishSession` return an error. Session control is a
-later roadmap item. Workcell does not install the guest receiver, and it does
-not provision cloud resources.
+Workcell does not install the guest receiver, and it does not provision
+cloud resources.
+
+## Brokered Session Control
+
+`BrokeredTarget.StartSession` and `BrokeredTarget.FinishSession` start and
+remove the session container through the same broker and receiver port. No
+launcher path calls them. The launcher does not render the guest run argv
+yet, so a start without `RunArgv` returns an error that names that gap.
+
+A start has these steps:
+
+1. The host checks the request. The session id must match
+   `^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`, and the container name is
+   `workcell-session-<session id>`. The host reads `bootstrap.json` and the
+   workspace manifest again without a follow. The guest must have confirmed
+   both, and both must match the request. The host checks each audit record
+   and the session record before the broker starts. The tests are in
+   `internal/remotevm/brokered_session_test.go`.
+2. The host checks the run argv with the same rules as the guest (see step 4).
+3. The host takes the lock of the sessions directory. A session that already
+   has a record stops here (see `internal/remotevm/brokered_session.go`).
+   Then the host sends one header line with the session id, the image
+   reference, and the SHA-256 and size of the argv. The argv follows, with
+   each word ended by a NUL byte.
+4. The guest verifies the size and the SHA-256, and then the argv. The rules
+   are in `internal/remotevm/guest_session.go`:
+   - The argv is `run`, then options, then the bootstrapped image reference,
+     then the command. Exactly one option is `-d` or `--detach`, and exactly
+     one is `--name=workcell-session-<session id>`.
+   - An option without a value is one of `-d`, `--detach`, `-i`,
+     `--interactive`, `-t`, `--tty`, `--rm`, `--init`, `--read-only`, or
+     `--no-healthcheck`. Each other option is one `--flag=value` word. Thus
+     the first word without a leading `-` is the image, as Docker reads it.
+   - `--network` and `--net` take only `bridge` or `none`, and
+     `--security-opt` takes only `no-new-privileges`.
+   - A `--mount` is a tmpfs, a named or anonymous volume, or a bind of a path
+     under the materializations directory of the receiver. The guest also
+     resolves each bind source. A symlink that moves the source stops the
+     start.
+   - The other accepted options are `env`, `label`, `tmpfs`, `workdir`,
+     `user`, `entrypoint`, `hostname`, `add-host`, `dns`, `cap-drop`,
+     `pids-limit`, `memory`, `memory-swap`, `cpus`, `shm-size`, `ulimit`, and
+     `stop-timeout`. Any other option stops the start, for example
+     `--privileged`, `--cap-add`, `--device`, `--volume`, `--pid`,
+     `--log-driver`, `--pull`, and `--runtime`. The tests are in
+     `internal/remotevm/guest_session_test.go`.
+5. The guest checks that the bootstrap floor is still in force, for IPv4 and
+   IPv6. The first `DOCKER-USER` rule must jump to the floor chain. The floor
+   chain must end in `DROP`, with no rule that accepts all packets. After a
+   guest reboot or an `iptables` flush, each start stops until the target is
+   bootstrapped again. The check cannot tell which
+   endpoints the floor allows. The tests are in
+   `internal/remotevm/guest_session_test.go`.
+6. The guest runs `docker run --cidfile=<file> --pull=never` with the argv.
+   After a failed or timed-out run, the guest removes only the container
+   that the cidfile names. It acknowledges the container name.
+7. The host writes the session record with `container_name`. Then it appends
+   the three start audit records to the chained audit log. It uses the format
+   and the lock of the audit writer of the launcher.
+
+The guest removes what a run that it refused created. After a lost
+acknowledgment or a failed step 7 write, the host asks the guest to remove
+the container. Then it removes the record. If that removal does not succeed,
+the record stays, so `FinishSession` can remove the container later. After an
+audit write stops a start, the log can keep the start records before it. The
+tests are in `internal/remotevm/brokered_session_test.go`.
+
+`FinishSession` takes the same lock and reads the record without a follow. It
+returns a final record without a broker call. Otherwise the record must name
+its session, its container, this target, and the audit log of the request.
+The guest stops the container with a 10 s grace and removes it. It
+acknowledges `removed`, or `absent` for a container that is already gone.
+
+Then the host appends `session_finished` and writes the final record. After a
+teardown that did not succeed, the record stays running, so the finish can
+run again. A second run after a written audit record appends it again. The
+tests are in `internal/remotevm/brokered_session_test.go`.
+
+The launcher renderer must produce the `--flag=value` forms and `--mount` in
+place of `-v`. The run starts no egress proxy sidecar. The guest floor is the
+only egress control of the session container.
 
 ## Session and Audit Requirements
 
