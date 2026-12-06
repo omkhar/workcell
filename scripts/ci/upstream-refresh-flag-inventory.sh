@@ -5,9 +5,12 @@ workcell_entry_root="$(shopt -s nullglob && f="${BASH_SOURCE[0]}" r=scripts/ci/u
   exit 2
 }
 # Usage: upstream-refresh-flag-inventory.sh, after update-provider-pins.sh --apply
-# stamps the flag fixtures. If a certified stamp moved, it builds the runtime
-# image as container smoke does and runs check-flag-inventory.sh --reconcile,
-# which denies each new option (internal/metadatautil/flag_reconcile.go).
+# stamps the flag and env fixtures. If a certified stamp moved, it builds the
+# runtime image as container smoke does and runs check-flag-inventory.sh
+# --reconcile, which denies each new option (internal/metadatautil/
+# flag_reconcile.go). If the Gemini stamp moved, check-env-inventory.sh
+# --reconcile classifies each new env entry and pins each new name that it can
+# in the provider wrapper, and the manifest takes the new wrapper digest.
 set -euo pipefail
 
 ROOT_DIR="${workcell_entry_root}"
@@ -32,6 +35,7 @@ fixtures=()
 while read -r id _; do
   fixtures+=("tests/fixtures/flags/${id}.txt")
 done <<<"${plan}"
+fixtures+=(tests/fixtures/env/gemini.txt)
 # git diff exits 1 on a change and above 1 on an error; both build.
 if git diff --quiet HEAD -- "${fixtures[@]}"; then
   echo "No certified CLI pin changed; the flag inventory needs no reconcile."
@@ -54,3 +58,10 @@ WORKCELL_GO_BIN="${GO_BIN}" \
   WORKCELL_IMAGE_TAG="${IMAGE_TAG}" \
   WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT="${DOCKER_CONTEXT_NAME}" \
   "${ROOT_DIR}/scripts/check-flag-inventory.sh" --reconcile
+if ! git diff --quiet HEAD -- tests/fixtures/env/gemini.txt; then
+  WORKCELL_GO_BIN="${GO_BIN}" \
+    WORKCELL_IMAGE_TAG="${IMAGE_TAG}" \
+    WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT="${DOCKER_CONTEXT_NAME}" \
+    "${ROOT_DIR}/scripts/check-env-inventory.sh" --reconcile
+  WORKCELL_GO_BIN="${GO_BIN}" "${ROOT_DIR}/scripts/generate-control-plane-manifest.sh" "${ROOT_DIR}/runtime/container/control-plane-manifest.json"
+fi
