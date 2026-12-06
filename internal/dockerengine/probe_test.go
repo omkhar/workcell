@@ -16,10 +16,12 @@ import (
 
 const pingOK = "HTTP/1.1 200 OK\r\nApi-Version: 1.47\r\nContent-Length: 2\r\n\r\nOK"
 
-// shortTempDir keeps the socket path under the Unix socket path limit.
+// shortTempDir keeps the socket path under the 104-byte macOS sun_path limit.
+// It uses /tmp, not TMPDIR: the hostile-environment lane sets a TMPDIR too
+// long for any socket path under it.
 func shortTempDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "de")
+	dir, err := os.MkdirTemp("/tmp", "de")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}
