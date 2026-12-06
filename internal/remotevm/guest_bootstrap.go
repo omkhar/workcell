@@ -116,16 +116,25 @@ func sendBootstrap(conn io.ReadWriter, ref string, script []byte, floorDigest st
 	return nil
 }
 
-// serveGuest answers one brokered request on conn: a bootstrap, or else a
-// workspace archive.
+// serveGuest answers one brokered request on conn: a bootstrap, a session
+// start or stop, or else a workspace archive.
 func serveGuest(ctx context.Context, conn io.ReadWriter, root string, limits workspaceLimits, tools guestTools) error {
 	reader := bufio.NewReaderSize(conn, archiveLineBytes)
 	stream := struct {
 		io.Reader
 		io.Writer
 	}{reader, conn}
-	if magic, _ := reader.Peek(len(bootstrapMagic) + 1); string(magic) == bootstrapMagic+" " {
+	isRequest := func(magic string) bool {
+		peek, _ := reader.Peek(len(magic) + 1)
+		return string(peek) == magic+" "
+	}
+	switch {
+	case isRequest(bootstrapMagic):
 		return receiveBootstrap(ctx, stream, tools)
+	case isRequest(sessionStartMagic):
+		return receiveSessionStart(ctx, stream, root, tools)
+	case isRequest(sessionStopMagic):
+		return receiveSessionStop(ctx, stream, tools)
 	}
 	return receiveWorkspace(stream, root, limits)
 }
