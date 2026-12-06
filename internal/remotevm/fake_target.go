@@ -70,6 +70,12 @@ type BootstrapManifest struct {
 	AccessModel          string `json:"access_model"`
 	BootstrapID          string `json:"bootstrap_id"`
 	ImageRef             string `json:"image_ref"`
+	// EgressFloorSHA256 is the SHA-256 of the guest floor script that the
+	// guest acknowledged. A brokered target writes it only after that ack.
+	EgressFloorSHA256 string `json:"egress_floor_sha256,omitempty"`
+	// GuestBootstrap is GuestTransferUnconfirmed from the time a brokered
+	// target starts the broker until the guest acknowledges the bootstrap.
+	GuestBootstrap string `json:"guest_bootstrap,omitempty"`
 }
 
 type MaterializeRequest struct {
@@ -92,6 +98,10 @@ type BootstrapRequest struct {
 	TargetID    string
 	BootstrapID string
 	ImageRef    string
+	// GuestFloorScript is the output of
+	// `scripts/colima-egress-allowlist.sh guest-script "<host:port ...>"`. A
+	// brokered target runs it on the guest; the fake target has no guest.
+	GuestFloorScript []byte
 }
 
 type BootstrapResult struct {
@@ -262,20 +272,8 @@ func stageWorkspaceCopy(ctx context.Context, sourceWorkspace, materializationRoo
 		}
 	}()
 	// A second send of this ID waits for this lock on the parent, which
-	// endHostLock ends. The wait polls, so that it ends with ctx.
-	err = unix.Flock(int(parent.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	for wait := time.Millisecond; errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR); wait = min(2*wait, 100*time.Millisecond) {
-		select {
-		case <-ctx.Done():
-			err = ctx.Err()
-		case <-time.After(wait):
-			err = unix.Flock(int(parent.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		}
-	}
-	if err == nil {
-		err = ctx.Err()
-	}
-	if err != nil {
+	// endHostLock ends.
+	if err := lockHostDirectory(ctx, parent); err != nil {
 		return nil, nil, err
 	}
 	leftovers, err := recoverInterruptedSwap(parent, materializationRoot, workspaceDir, manifestName)
@@ -471,6 +469,24 @@ func (s *stagedHostCopy) close() error {
 	return errors.Join(rootio.RemoveAllAtNoFollow(s.parent, s.name), endHostLock(s.parent))
 }
 
+// lockHostDirectory takes the exclusive flock on dir that endHostLock ends.
+// The wait polls, so that it ends with ctx.
+func lockHostDirectory(ctx context.Context, dir *os.File) error {
+	err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	for wait := time.Millisecond; errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR); wait = min(2*wait, 100*time.Millisecond) {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(wait):
+			err = unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		}
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	return err
+}
+
 // endHostLock ends the flock on parent and then closes it. A child that a
 // fork starts for an exec shares the open file description, and with it the
 // flock, until its exec closes the copy, so a close alone can leave the lock
@@ -500,10 +516,27 @@ func mkdirTempAt(parent *os.File, prefix string) (string, error) {
 }
 
 func (f FakeTarget) BootstrapTarget(_ context.Context, req BootstrapRequest) (BootstrapResult, error) {
+	result, err := bootstrapResult(f.Contract, req)
+	if err != nil {
+		return BootstrapResult{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(result.ManifestPath), 0o755); err != nil {
+		return BootstrapResult{}, err
+	}
+	if err := writeJSON(result.ManifestPath, result.Manifest); err != nil {
+		return BootstrapResult{}, err
+	}
+	return result, nil
+}
+
+// bootstrapResult checks a bootstrap request and returns its result with the
+// bootstrap manifest unwritten. The fake target writes the manifest; a
+// brokered target also prepares the guest.
+func bootstrapResult(contract Contract, req BootstrapRequest) (BootstrapResult, error) {
 	if strings.TrimSpace(req.StateRoot) == "" {
 		return BootstrapResult{}, fmt.Errorf("state root is required")
 	}
-	targetProvider, err := statePathSegment("target provider", f.Contract.TargetProvider)
+	targetProvider, err := statePathSegment("target provider", contract.TargetProvider)
 	if err != nil {
 		return BootstrapResult{}, err
 	}
@@ -517,32 +550,27 @@ func (f FakeTarget) BootstrapTarget(_ context.Context, req BootstrapRequest) (Bo
 	if strings.TrimSpace(req.ImageRef) == "" {
 		return BootstrapResult{}, fmt.Errorf("image ref is required")
 	}
+	manifestName, err := statePathSegment("bootstrap manifest name", contract.Bootstrap.ManifestName)
+	if err != nil {
+		return BootstrapResult{}, err
+	}
 	targetRoot := targetRoot(req.StateRoot, targetProvider, targetID)
-	bootstrapRoot := filepath.Join(targetRoot, "bootstrap")
-	if err := os.MkdirAll(bootstrapRoot, 0o755); err != nil {
-		return BootstrapResult{}, err
-	}
-	manifestPath := filepath.Join(bootstrapRoot, f.Contract.Bootstrap.ManifestName)
-	manifest := BootstrapManifest{
-		Version:              1,
-		TargetKind:           f.Contract.TargetKind,
-		TargetProvider:       f.Contract.TargetProvider,
-		TargetID:             targetID,
-		TargetAssuranceClass: f.Contract.TargetAssuranceClass,
-		SupportBoundary:      f.Contract.SupportBoundary,
-		RuntimeAPI:           f.Contract.RuntimeAPI,
-		AccessModel:          f.Contract.AccessModel,
-		BootstrapID:          req.BootstrapID,
-		ImageRef:             req.ImageRef,
-	}
-	if err := writeJSON(manifestPath, manifest); err != nil {
-		return BootstrapResult{}, err
-	}
 	return BootstrapResult{
 		TargetRoot:   targetRoot,
-		ManifestPath: manifestPath,
+		ManifestPath: filepath.Join(targetRoot, "bootstrap", manifestName),
 		AuditLogPath: filepath.Join(targetRoot, "workcell.audit.log"),
-		Manifest:     manifest,
+		Manifest: BootstrapManifest{
+			Version:              1,
+			TargetKind:           contract.TargetKind,
+			TargetProvider:       contract.TargetProvider,
+			TargetID:             targetID,
+			TargetAssuranceClass: contract.TargetAssuranceClass,
+			SupportBoundary:      contract.SupportBoundary,
+			RuntimeAPI:           contract.RuntimeAPI,
+			AccessModel:          contract.AccessModel,
+			BootstrapID:          req.BootstrapID,
+			ImageRef:             req.ImageRef,
+		},
 	}, nil
 }
 

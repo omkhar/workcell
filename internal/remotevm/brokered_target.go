@@ -29,12 +29,10 @@ const (
 	brokerStopGrace = 5 * time.Second
 )
 
-var (
-	errBootstrapNotImplemented = errors.New("remote_vm bootstrap over the broker is not implemented yet (roadmap L4-2)")
-	errSessionNotImplemented   = errors.New("remote_vm session control over the broker is not implemented yet (roadmap L4-3)")
-)
+var errSessionNotImplemented = errors.New("remote_vm session control over the broker is not implemented yet (roadmap L4-3)")
 
-// BrokeredTarget materializes the workspace on a live guest. It copies the
+// BrokeredTarget materializes the workspace on a live guest and prepares the
+// guest through the same broker (see BootstrapTarget). It copies the
 // workspace into the host state root as FakeTarget does, then streams a
 // deterministic tar of that reviewed copy through the provider broker to the
 // guest receiver port. The broker CLI connects its stdin and stdout to that
@@ -169,13 +167,13 @@ func (b BrokeredTarget) sendStagedWorkspace(ctx context.Context, targetID string
 	if err := staged.commit(result.ManifestPath, result.Manifest); err != nil {
 		return "", err
 	}
-	return runBroker(ctx, argv, func(conn io.ReadWriter) (string, error) {
+	return runPinned(ctx, "broker", argv, nil, false, func(conn io.ReadWriteCloser) (string, error) {
 		return sendWorkspaceArchive(conn, result.Manifest.MaterializationID, archive, size, digest)
 	})
 }
 
 // brokerArgv returns the broker argv for targetID with its program resolved
-// to the file that runBroker starts, and an error for a zero Command, an
+// to the file that runPinned starts, and an error for a zero Command, an
 // empty argv, or a program that is missing or not executable.
 func (b BrokeredTarget) brokerArgv(targetID string) ([]string, error) {
 	var argv []string
@@ -192,13 +190,18 @@ func (b BrokeredTarget) brokerArgv(targetID string) ([]string, error) {
 	return append([]string{program}, argv[1:]...), nil
 }
 
-// runBroker runs the broker argv without a shell and gives its stdio to
-// transfer. A broker that fails reports its exit status. A timeout sends
-// SIGTERM, and SIGKILL follows after brokerStopGrace.
-func runBroker(ctx context.Context, argv []string, transfer func(io.ReadWriter) (string, error)) (string, error) {
+// runPinned runs argv without a shell and gives its stdio to transfer. Close
+// on that stdio closes the child's stdin. A child that fails reports its exit
+// status and the stderr tail under name. A timeout sends SIGTERM, and SIGKILL
+// follows after brokerStopGrace. After a good transfer, a broker (untilExit
+// false) is stopped, because its tunnel has no further use; a guest tool
+// (untilExit true) must exit 0 on its own. A nil env keeps the environment of
+// this process.
+func runPinned(ctx context.Context, name string, argv, env []string, untilExit bool, transfer func(io.ReadWriteCloser) (string, error)) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, brokerTransferTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Env = env
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = brokerStopGrace
 	// gcloud exits 0 after a failed IAP connection, so its stderr tail is the
@@ -214,33 +217,36 @@ func runBroker(ctx context.Context, argv []string, transfer func(io.ReadWriter) 
 		return "", err
 	}
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("start broker: %w", err)
+		return "", fmt.Errorf("start %s: %w", name, err)
 	}
-	// A broker child that keeps the pipes open must not hold a blocked read
-	// past the deadline.
+	// A child that keeps the pipes open must not hold a blocked read past the
+	// deadline.
 	defer context.AfterFunc(ctx, func() { stdin.Close(); stdout.Close() })()
 	result, transferErr := transfer(struct {
 		io.Reader
-		io.Writer
+		io.WriteCloser
 	}{stdout, stdin})
 	stdin.Close()
-	if transferErr == nil {
-		// The guest acked the archive; the tunnel has no further use.
-		cancel()
-	} else {
-		// Give a failed broker a moment to exit with its own status.
+	switch {
+	case transferErr != nil:
+		// Give a failed child a moment to exit with its own status.
 		time.AfterFunc(brokerStopGrace, cancel)
+	case !untilExit:
+		// The guest acked; the tunnel has no further use.
+		cancel()
 	}
 	waitErr := cmd.Wait()
 	switch {
-	case transferErr == nil:
+	case transferErr == nil && (!untilExit || waitErr == nil):
 		return result, nil
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return "", fmt.Errorf("broker transfer timed out: %w", errors.Join(transferErr, waitErr))
+		return "", fmt.Errorf("%s transfer timed out: %w", name, errors.Join(transferErr, waitErr))
+	case transferErr == nil:
+		return "", fmt.Errorf("%s failed (%w); %s stderr: %q", name, waitErr, name, stderr.b)
 	case waitErr != nil:
-		return "", fmt.Errorf("broker transfer failed (%w): %w; broker stderr: %q", waitErr, transferErr, stderr.b)
+		return "", fmt.Errorf("%s transfer failed (%w): %w; %s stderr: %q", name, waitErr, transferErr, name, stderr.b)
 	default:
-		return "", fmt.Errorf("broker transfer failed: %w; broker stderr: %q", transferErr, stderr.b)
+		return "", fmt.Errorf("%s transfer failed: %w; %s stderr: %q", name, transferErr, name, stderr.b)
 	}
 }
 
@@ -258,8 +264,77 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (b BrokeredTarget) BootstrapTarget(context.Context, BootstrapRequest) (BootstrapResult, error) {
-	return BootstrapResult{}, errBootstrapNotImplemented
+// BootstrapTarget prepares the guest through the broker. The guest receiver
+// applies GuestFloorScript (the DOCKER-USER floor), pulls ImageRef by digest,
+// and checks that the pulled image carries that digest. Before the broker
+// starts, the host writes bootstrap.json with guest_bootstrap "unconfirmed"
+// and no egress_floor_sha256. Only a matching ack replaces it with the
+// confirmed record. No error path removes it, so a session cannot start on a
+// guest whose bootstrap is unconfirmed. Two bootstraps of one target on this
+// host run one at a time.
+func (b BrokeredTarget) BootstrapTarget(ctx context.Context, req BootstrapRequest) (_ BootstrapResult, err error) {
+	if strings.HasPrefix(req.TargetID, "-") {
+		return BootstrapResult{}, fmt.Errorf("target id must not start with '-': %q", req.TargetID)
+	}
+	if err := checkGuestImageRef(req.ImageRef); err != nil {
+		return BootstrapResult{}, err
+	}
+	if len(req.GuestFloorScript) == 0 || len(req.GuestFloorScript) > maxFloorScriptBytes {
+		return BootstrapResult{}, fmt.Errorf("guest floor script must be 1 to %d bytes", maxFloorScriptBytes)
+	}
+	result, err := bootstrapResult(b.Contract, req)
+	if err != nil {
+		return BootstrapResult{}, err
+	}
+	// A broker command that cannot run sends nothing, so it must fail before
+	// the record changes.
+	argv, err := b.brokerArgv(req.TargetID)
+	if err != nil {
+		return BootstrapResult{}, err
+	}
+	bootstrapRoot := filepath.Dir(result.ManifestPath)
+	if err := mkdirAllSynced(bootstrapRoot); err != nil {
+		return BootstrapResult{}, err
+	}
+	// The parent of a name in bootstrapRoot is that root, opened without a
+	// follow. Each write below goes through this descriptor, which holds the
+	// lock, so a swapped path cannot redirect a write after the lock.
+	dir, _, err := rootio.OpenParentDirectoryNoFollow(result.ManifestPath)
+	if err != nil {
+		return BootstrapResult{}, err
+	}
+	defer func() { err = errors.Join(err, endHostLock(dir)) }()
+	if err := lockHostDirectory(ctx, dir); err != nil {
+		return BootstrapResult{}, err
+	}
+	manifestName := filepath.Base(result.ManifestPath)
+	sum := sha256.Sum256(req.GuestFloorScript)
+	floorDigest := hex.EncodeToString(sum[:])
+	result.Manifest.GuestBootstrap = GuestTransferUnconfirmed
+	if err := writeManifestIn(dir, manifestName, result.Manifest); err != nil {
+		return BootstrapResult{}, err
+	}
+	if _, err := runPinned(ctx, "broker", argv, nil, false, func(conn io.ReadWriteCloser) (string, error) {
+		return "", sendBootstrap(conn, req.ImageRef, req.GuestFloorScript, floorDigest)
+	}); err != nil {
+		return BootstrapResult{}, err
+	}
+	result.Manifest.GuestBootstrap = ""
+	result.Manifest.EgressFloorSHA256 = floorDigest
+	if err := writeManifestIn(dir, manifestName, result.Manifest); err != nil {
+		return BootstrapResult{}, err
+	}
+	return result, nil
+}
+
+// writeManifestIn writes value as the manifest name in dir through the
+// descriptor, staged, synced, and renamed into place with mode 0600.
+func writeManifestIn(dir *os.File, name string, value any) error {
+	content, err := manifestContent(value)
+	if err != nil {
+		return err
+	}
+	return writeManifestAt(dir, name, content, 0o600, ".manifest-")
 }
 
 func (b BrokeredTarget) StartSession(context.Context, StartSessionRequest) (SessionResult, error) {
