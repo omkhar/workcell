@@ -127,6 +127,19 @@ The GitHub Releases page contains old details that are not in this file.
 
 ### Changed
 
+- The launcher's safe Git wrapper gives git its filter driver overrides as
+  `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, not as `-c` words. Git cuts a
+  `-c` argument at its first equals sign. A driver whose name held one stayed
+  live, and its clean command ran on the host at `session start` and
+  `session diff`. Such a name could also give a command to a second driver
+  (`scripts/workcell`, `scripts/check-pr-shape.sh`).
+- The markdownlint tree no longer overrides `minimatch` and `re2js` to
+  versions below what `markdownlint-cli` and `markdownlint` ask for. The lock
+  now has `minimatch` 11.0.9 and `re2js` 2.9.1, which closes Dependabot alerts
+  34, 35 and 36. Pinned-input checks refuse an override that is not an exact
+  version. They also refuse an override below a range in the lock. The
+  `minimatch` advisory floor is now 11.0.8
+  (`internal/metadatautil/pinnedinputs_node.go`).
 - The provider argument policy of the runtime is now Go code
   (`internal/providerpolicy`). The entrypoint and the provider wrapper run it
   through `workcell-provider-policy` in place of the shell policy functions. A
@@ -199,6 +212,23 @@ The GitHub Releases page contains old details that are not in this file.
   tool discovery command.
 - Outside yolo mode, Gemini runs no subagent
   (`adapters/gemini/admin-policy.toml`).
+- The provider wrapper starts Gemini's Node with `--no-global-search-paths`
+  (`runtime/container/provider-wrapper.sh`). Gemini 0.72.0 loads optional
+  modules that Workcell does not install, such as `bufferutil`. Node no longer
+  looks for them in `$HOME/.node_modules` or `$HOME/.node_libraries`, where
+  the agent can put its own.
+- Each Node child and worker thread that Gemini starts loads the env guard.
+  The provider wrapper puts `--no-global-search-paths` and an `--import` of
+  the guard in Gemini's `NODE_OPTIONS` (`runtime/container/provider-wrapper.sh`).
+  `runtime/container/gemini-env-guard.mjs` keeps `NODE_OPTIONS`, `PATH` and
+  `HOME`, adds itself to each worker's `execArgv` and throws on a worker that
+  runs a string. The public `node` wrapper also passes
+  `--no-global-search-paths`. Both wrappers run `bundle/gemini.js`, and
+  neither reads the package `bin` (`runtime/container/bin/node`).
+- The env guard reads each Gemini worker option once, throws on a getter and
+  hides Node's own `Worker` class (`runtime/container/gemini-env-guard.mjs`).
+  A thread handle starts only when Node made it inside the guard's `Worker`,
+  so a handle taken from another worker cannot share the environment.
 
 ### Security hardening
 
@@ -206,6 +236,12 @@ The X1 baseline audit produced 10 items.
 The fixes are below.
 `docs/security/audit-2026-10.md` lists scope, severity, and the status of each item.
 
+- `publish-pr` (`internal/publishpr/host_exec.go`) now refuses a workspace whose Git directory is not its own `.git` directory.
+  A `.git` file, a `.git` link, or a `commondir` file from the session sent the publication to another repository on the host.
+  It also refuses an alternates file, `info/grafts`, a symbolic link, a FIFO, or a foreign `worktrees/*/commondir` in the Git directory.
+  With `extensions.worktreeConfig` on, it refuses a `config.worktree` file.
+  Publication and `scripts/check-pr-shape.sh` turn off `core.fsmonitor`, replace refs, grafts, the commit-graph, and the multi-pack index.
+  Like the launcher on the safe path, `publish-pr` refuses a linked worktree.
 - Session capture no longer follows container symbolic links on the host (#750).
 - The launcher now refuses a safe-path workspace with a Git `commondir` redirect (#744).
 - The SSH config check parses `Keyword=value` syntax and rejects SSH sources in the workspace (#743).
@@ -265,6 +301,24 @@ The fixes are below.
   absolute or has a `..` component. Such a path no longer makes a mask remove
   or replace a host path outside the workspace
   (`internal/testkit/security_boundary_test.go`).
+- The host `git status`, `git add`, `git switch`, `git fetch` and `git push`
+  that `publish-pr` runs on a workspace no longer start a second git in a
+  nested repository. Thus a program that the Git config of a nested repository
+  names no longer runs on the host, also with `--dry-run`
+  (`internal/publishpr/nested_repository_test.go`).
+- `publish-pr` reads the Git index once into a private copy, and the copy
+  holds all entries of a split index. It stages and commits on that copy. Then
+  it makes the copy the Git index of the workspace. Thus `publish-pr` ignores
+  a nested repository that a session adds to the Git index or to its shared
+  index during `publish-pr`. Changes that the session makes to the Git index
+  during `publish-pr` are lost
+  (`internal/publishpr/nested_repository_test.go`).
+- The `publish-pr --dry-run` plan keeps each byte of a path that is not UTF-8.
+  It writes control and format characters, such as a bidirectional override,
+  as octal escapes (`internal/publishpr/host_exec_test.go`).
+- The Git index that `publish-pr` writes gets the mode that git gives it, from
+  the umask or `core.sharedRepository`
+  (`internal/publishpr/nested_repository_test.go`).
 
 ### Added
 

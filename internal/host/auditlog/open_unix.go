@@ -24,6 +24,42 @@ func openRegularSingleLink(path string) (*os.File, error) {
 	}
 	defer unix.Close(parentFD)
 	fd, err := unix.Openat(parentFD, leaf, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	return checkedAuditFile(path, fd, err)
+}
+
+// OpenAppend opens the audit log at path to read and to append, with the
+// no-follow walk and the file checks of a read. It creates a missing log with
+// mode 0600 and syncs the directory of the new log.
+func OpenAppend(path string) (*os.File, error) {
+	parentFD, leaf, err := openAuditLogParent(path)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(parentFD)
+	const flags = unix.O_RDWR | unix.O_APPEND | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
+	// O_EXCL tells a new log from an existing one, so that only a new log
+	// syncs its directory. O_NOFOLLOW refuses a symlink leaf in both opens.
+	fd, err := unix.Openat(parentFD, leaf, flags|unix.O_CREAT|unix.O_EXCL, 0o600)
+	created := err == nil
+	if errors.Is(err, unix.EEXIST) {
+		fd, err = unix.Openat(parentFD, leaf, flags, 0)
+	}
+	file, err := checkedAuditFile(path, fd, err)
+	if err != nil {
+		return nil, err
+	}
+	if created {
+		if err := unix.Fsync(parentFD); err != nil {
+			_ = file.Close()
+			return nil, &os.PathError{Op: "sync", Path: filepath.Dir(path), Err: err}
+		}
+	}
+	return file, nil
+}
+
+// checkedAuditFile takes the result of an open of path and accepts only a
+// regular file with one link, owned by the current user, and owner-only.
+func checkedAuditFile(path string, fd int, err error) (*os.File, error) {
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
 			return nil, fmt.Errorf("auditlog: %s must not be a symlink: %w", path, err)

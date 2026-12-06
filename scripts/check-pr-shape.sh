@@ -87,21 +87,33 @@ workspace_is_git_worktree() {
     "${HOST_GIT_BIN}" rev-parse --is-inside-work-tree >/dev/null 2>&1
 }
 
+# workspace_git_filter_override_args prints NUL-separated env assignments
+# that cancel each filter driver command in the workspace's own Git config.
+# They give git each key whole, as GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>.
+# A -c word cannot do this: git cuts the -c argument at its first equals sign,
+# and a driver name can hold one, so `-c filter.a=b.clean=` cancels nothing.
 workspace_git_filter_override_args() {
   local workspace="$1"
   local key=""
+  local value=""
+  local count=0
 
   workspace_is_git_worktree "${workspace}" || return 0
   while IFS= read -r key; do
     [[ -n "${key}" ]] || continue
     case "${key}" in
       filter.*.clean | filter.*.smudge | filter.*.process)
-        printf -- '-c\0%s=\0' "${key}"
+        value=""
         ;;
       filter.*.required)
-        printf -- '-c\0%s=false\0' "${key}"
+        value="false"
+        ;;
+      *)
+        continue
         ;;
     esac
+    printf 'GIT_CONFIG_KEY_%d=%s\0GIT_CONFIG_VALUE_%d=%s\0' "${count}" "${key}" "${count}" "${value}"
+    count=$((count + 1))
   done < <(
     run_clean_host_command_in_dir "${workspace}" env \
       GIT_CONFIG_NOSYSTEM=1 \
@@ -110,6 +122,9 @@ workspace_git_filter_override_args() {
       "${HOST_GIT_BIN}" config --name-only --includes \
       --get-regexp '^filter\..*\.(clean|smudge|process|required)$' 2>/dev/null || true
   )
+  if [[ "${count}" -gt 0 ]]; then
+    printf 'GIT_CONFIG_COUNT=%d\0' "${count}"
+  fi
 }
 
 run_workspace_safe_git_command_in_dir() {
@@ -129,15 +144,22 @@ run_workspace_safe_git_command_in_dir() {
     GIT_CONFIG_NOSYSTEM=1
     GIT_CONFIG_SYSTEM=/dev/null
     GIT_CONFIG_GLOBAL=/dev/null
-    "${HOST_GIT_BIN}"
-    -c core.hooksPath=/dev/null
-    -c core.fsmonitor=false
-    -c diff.external=
-    -c color.ui=false
+    GIT_GRAFT_FILE=/dev/null
   )
   if [[ ${#filter_overrides[@]} -gt 0 ]]; then
     git_command+=("${filter_overrides[@]}")
   fi
+  git_command+=(
+    "${HOST_GIT_BIN}"
+    --no-replace-objects
+    -c core.hooksPath=/dev/null
+    -c core.fsmonitor=false
+    -c core.multiPackIndex=false
+    -c core.commitGraph=false
+    -c advice.graftFileDeprecated=false
+    -c diff.external=
+    -c color.ui=false
+  )
   git_command+=("$@")
 
   run_clean_host_command_in_dir "${workspace}" "${git_command[@]}"

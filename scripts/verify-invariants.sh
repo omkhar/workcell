@@ -483,6 +483,7 @@ host_provider_state_roots() {
     "${REAL_HOME}/.cache/github-copilot" \
     "${REAL_HOME}/.ssh" \
     "${REAL_HOME}/.aws" \
+    "${REAL_HOME}/.vault-token" \
     "${REAL_HOME}/.docker" \
     "${REAL_HOME}/.kube" \
     "${REAL_HOME}/.gnupg" \
@@ -5510,6 +5511,56 @@ if [[ "${#FORBIDDEN_HOST_PATHS[@]}" -eq 0 ]]; then
   exit 1
 fi
 
+# Lockstep: the conflict-free subset in AGENTS.md must name exactly the
+# entries in the policy file, in both directions.
+agents_forbidden_subset() {
+  local agents_file="$1"
+  local joined=""
+  joined="$(tr '\n' ' ' <"${agents_file}" | tr -s ' ')"
+  [[ "${joined}" == *'conflict-free subset ('* ]] || return 1
+  joined="${joined#*conflict-free subset (}"
+  joined="${joined%%)*}"
+  printf '%s\n' "${joined}" | grep -o "\`[^\`]*\`" | tr -d '`' | LC_ALL=C sort -u
+}
+
+agents_subset_matches_policy() {
+  local agents_file="$1"
+  shift
+  local documented=""
+  local expected=""
+  documented="$(agents_forbidden_subset "${agents_file}")" || return 1
+  expected="$(printf '%s\n' "$@" | LC_ALL=C sort -u)"
+  [[ "${documented}" == "${expected}" ]]
+}
+
+# Fixtures: the check must accept an exact match and reject a missing
+# entry, an extra entry, and an entry named only outside the subset.
+LOCKSTEP_FIXTURE="$(mktemp "${VERIFY_RUN_ROOT}/agents-lockstep.XXXXXX")"
+printf '%s\n' "The conflict-free subset (\`/.ssh\`," "\`/.aws\`) lives in the policy file." >"${LOCKSTEP_FIXTURE}"
+if ! agents_subset_matches_policy "${LOCKSTEP_FIXTURE}" "/.ssh" "/.aws"; then
+  echo "Expected AGENTS.md lockstep check to accept a matching subset" >&2
+  exit 1
+fi
+if agents_subset_matches_policy "${LOCKSTEP_FIXTURE}" "/.ssh" "/.aws" "/.vault-token"; then
+  echo "Expected AGENTS.md lockstep check to reject a missing entry" >&2
+  exit 1
+fi
+if agents_subset_matches_policy "${LOCKSTEP_FIXTURE}" "/.ssh"; then
+  echo "Expected AGENTS.md lockstep check to reject an extra entry" >&2
+  exit 1
+fi
+printf '%s\n' "Never mount \`/.vault-token\`." >>"${LOCKSTEP_FIXTURE}"
+if agents_subset_matches_policy "${LOCKSTEP_FIXTURE}" "/.ssh" "/.aws" "/.vault-token"; then
+  echo "Expected AGENTS.md lockstep check to reject an entry named only outside the subset" >&2
+  exit 1
+fi
+
+if ! agents_subset_matches_policy "${ROOT_DIR}/AGENTS.md" "${FORBIDDEN_HOST_PATHS[@]}"; then
+  echo "The conflict-free subset in AGENTS.md does not match ${FORBIDDEN_HOST_PATHS_FILE}" >&2
+  echo "Make the subset name exactly the policy entries" >&2
+  exit 1
+fi
+
 for forbidden in "${FORBIDDEN_HOST_PATHS[@]}"; do
   # grep -F so regex metacharacters in policy entries (e.g. the `.` in
   # `docker.sock` or `.gnupg`) match literally; otherwise a future entry
@@ -5535,6 +5586,7 @@ for case_varied_provider_state in \
   "${REAL_HOME}/Library/keychains/login.keychain-db" \
   "${REAL_HOME}/.Docker/config.json" \
   "${REAL_HOME}/.Kube/config" \
+  "${REAL_HOME}/.Vault-Token" \
   "${REAL_HOME}/.Netrc"; do
   if [[ -z "$(find_forbidden_host_mount_source "docker run -v ${case_varied_provider_state}:/state/agent-home/provider-state:ro workcell:local")" ]]; then
     echo "Expected mount-source parser to reject case-varied host provider/auth state root: ${case_varied_provider_state}" >&2
@@ -6093,10 +6145,10 @@ grep -q '^publish_base=main$' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q '^publish_base_mode=main$' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q '^publish_repo_owned_pr_checks_expected=1$' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${PUBLISH_PR_DRY_RUN}"
-grep -q -- 'switch --no-guess -c feature/publish-fixture' <<<"${PUBLISH_PR_DRY_RUN}"
+grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-fixture' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- ' add -A ' <<<"${PUBLISH_PR_DRY_RUN}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_DRY_RUN}"
-PUBLISH_PR_WORKTREE_FETCH_LINE="$(grep -n -- ' fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_DRY_RUN}"
+PUBLISH_PR_WORKTREE_FETCH_LINE="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_WORKTREE_SIGNATURE_LINE="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_WORKTREE_SHAPE_LINE="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 test -n "${PUBLISH_PR_WORKTREE_FETCH_LINE}"
@@ -6106,7 +6158,7 @@ test "${PUBLISH_PR_WORKTREE_FETCH_LINE}" -lt "${PUBLISH_PR_WORKTREE_SIGNATURE_LI
 test "${PUBLISH_PR_WORKTREE_SIGNATURE_LINE}" -lt "${PUBLISH_PR_WORKTREE_SHAPE_LINE}"
 grep -q -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_DRY_RUN}"
-grep -q -- ' push --no-verify -u origin feature/publish-fixture ' <<<"${PUBLISH_PR_DRY_RUN}"
+grep -q -- ' push --no-verify --recurse-submodules=no -u origin feature/publish-fixture ' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- 'gh pr create -R .* --base main --head feature/publish-fixture --title Verify\\ PR\\ title --draft --body-file' <<<"${PUBLISH_PR_DRY_RUN}"
 
 git -C "${PUBLISH_PR_FIXTURE}" add tracked.txt
@@ -6123,9 +6175,9 @@ if grep -q -- ' add -A ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"; then
   exit 1
 fi
 grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
-grep -q -- 'switch --no-guess -c feature/publish-index' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
-PUBLISH_PR_INDEX_FETCH_LINE="$(grep -n -- ' fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
+grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-index' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
+PUBLISH_PR_INDEX_FETCH_LINE="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_INDEX_SIGNATURE_LINE="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_INDEX_SHAPE_LINE="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 test -n "${PUBLISH_PR_INDEX_FETCH_LINE}"
@@ -6153,12 +6205,12 @@ if grep -q -- ' add -A ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
   echo "publish-pr existing branch mode should not stage the worktree" >&2
   exit 1
 fi
-if grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
+if grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
   echo "publish-pr existing branch mode should not create another commit" >&2
   exit 1
 fi
 grep -q -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
-grep -q -- ' push --no-verify -u origin feature/publish-existing-commits ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
+grep -q -- ' push --no-verify --recurse-submodules=no -u origin feature/publish-existing-commits ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
 grep -q -- 'gh pr create -R .* --base main --head feature/publish-existing-commits --title Existing\\ publish\\ branch --draft' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
 git -C "${PUBLISH_PR_FIXTURE}" switch -q "${PUBLISH_PR_FIXTURE_DEFAULT_BRANCH}"
 git -C "${PUBLISH_PR_FIXTURE}" branch -D feature/publish-existing-commits >/dev/null

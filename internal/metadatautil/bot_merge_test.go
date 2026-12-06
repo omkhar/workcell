@@ -240,9 +240,10 @@ type bmHub struct {
 	rules      []map[string]any          // the rules on the head branch
 	rulesets   map[string]map[string]any // by the call that reads them
 	pinned     map[string][]int64
-	audits     []hostedAuditRun    // of the hosted-controls audit on main
-	events     []map[string]string // of the PR
-	same       []botMergePR        // every PR of the branch
+	audits     []hostedAuditRun // of the hosted-controls audit on main
+	events     []map[string]any // of the PR
+	lateEvents []map[string]any // of the PR, from the third read on, when set
+	same       []botMergePR     // every PR of the branch
 	bodies     map[string]string
 	reads      map[string]int
 }
@@ -265,7 +266,7 @@ func (h *bmHub) serve(w http.ResponseWriter, req *http.Request) {
 	}
 	runs := map[bool][]botMergeRun{false: h.runs, true: h.late}[h.late != nil && h.reads[call] > 1]
 	audits := map[bool][]hostedAuditRun{true: h.audits}[req.URL.Query().Encode() == "branch=main&head_sha="+h.main+"&per_page=100&status=completed"]
-	routes := map[string]any{"GET " + pull: pr, "GET " + pull + "/commits": h.commits, "GET /repos/o/r/rules/branches/" + h.pr.Head.Ref: h.rules, "GET /repos/o/r/issues/7/events": h.events,
+	routes := map[string]any{"GET " + pull: pr, "GET " + pull + "/commits": h.commits, "GET /repos/o/r/rules/branches/" + h.pr.Head.Ref: h.rules, "GET /repos/o/r/issues/7/events": map[bool][]map[string]any{false: h.events, true: h.lateEvents}[h.lateEvents != nil && h.reads[call] > 2],
 		"GET /repos/o/r/git/ref/heads/main":                         map[string]any{"object": map[string]string{"sha": h.main}},
 		"GET /repos/o/r/pulls":                                      map[bool]any{false: list, true: h.same}[req.URL.Query().Get("head") == "o:"+h.pr.Head.Ref],
 		"GET /repos/o/r/commits/" + sha + "/check-runs":             map[string]any{"total_count": len(runs) + h.hidden["runs"], "check_runs": runs},
@@ -321,6 +322,28 @@ func bmNode(number int, reviews, threads string) string {
 		number, strings.Count(reviews, "{"), reviews, strings.Count(threads, "{"), threads)
 }
 
+const bmProviderRef = "codex/upstream-refresh-provider-42"
+
+var (
+	bmProviderBase = map[string]string{"README.md": "readme\n", ".github/workflows/ci.yml": bmWF, "runtime/container/Dockerfile": bmDocker + "ARG CLAUDE_VERSION=1.0.0\n"}
+	bmProviderBump = map[string]string{"runtime/container/Dockerfile": bmDocker + "ARG CLAUDE_VERSION=1.0.1\n"}
+)
+
+// bmLabelEvent is a needs-human-review label event of actor.
+func bmLabelEvent(actor botMergeUser) map[string]any {
+	return map[string]any{"event": "labeled", "actor": actor, "label": botMergeLabel{botMergeHoldLabel}}
+}
+
+// bmLabel labels the PR needs-human-review with one event of each actor.
+func bmLabel(actors ...botMergeUser) func(*bmHub) {
+	return func(h *bmHub) {
+		h.pr.Labels = []botMergeLabel{{botMergeHoldLabel}}
+		for _, actor := range actors {
+			h.events = append(h.events, bmLabelEvent(actor))
+		}
+	}
+}
+
 func bmCommit(sha string, author botMergeUser, parents ...string) botMergeCommit {
 	c := botMergeCommit{SHA: sha, Author: &author, Committer: &botMergeUser{"web-flow", botMergeWebFlowID}}
 	c.Commit.Verification.Verified, c.Commit.Verification.Reason = true, "valid"
@@ -337,46 +360,59 @@ func TestBotMergeMerge(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		ref                  string            // the PR branch
-		files                map[string]string // the Dependabot commit, a go.mod bump by default
+		start, files         map[string]string // the base, and the bot commit: a go.mod bump by default
 		behind, merged, evil bool              // main moved on; the head merged it in, with a change of its own
 		refresh              bool              // the App opened the PR
 		edit                 func(h *bmHub)
 		want, call           string
 	}{
-		"merges a clean Dependabot PR":            {want: "merged", call: merge},
-		"waits when main moved":                   {edit: func(h *bmHub) { h.main = strings.Repeat("d", 40) }, want: "not at this checkout"},
-		"holds a workflow change":                 {ref: "dependabot/github_actions/x", files: map[string]string{".github/workflows/ci.yml": strings.Replace(bmWF, "3d3c", "0000", 1)}, want: "no Workflows permission"},
-		"holds an npm lockfile":                   {files: map[string]string{"tools/markdownlint/package-lock.json": "{\"a\": 1}\n"}, want: "tools/markdownlint/package.json"},
-		"merges one PR a run":                     {edit: func(h *bmHub) { h.prs = 2 }, want: `#8 "dependabot/go_modules/x": waiting: this run merged a PR`, call: merge},
-		"merges after a merge of main":            {merged: true, want: "merged", call: merge},
-		"holds a merge with a change of its own":  {merged: true, evil: true, want: "is not a clean merge of main"},
-		"holds a merge of another branch":         {merged: true, edit: func(h *bmHub) { h.commits[1].Parents[1].SHA = h.commits[0].SHA }, want: "is not a clean merge of main"},
-		"holds a provider PR out of its scope":    {refresh: true, ref: "codex/upstream-refresh-provider-42", want: "the provider scope guard did not pass"},
-		"holds a toolchain PR out of its scope":   {refresh: true, ref: "codex/upstream-refresh-toolchain-42", want: "the toolchain scope guard did not pass"},
-		"holds the App on a Dependabot branch":    {refresh: true, want: "does not match"},
-		"holds Dependabot on a refresh branch":    {edit: func(h *bmHub) { h.pr.Head.Ref = "codex/upstream-refresh-provider-42" }, want: "does not match"},
-		"holds a refresh branch with a suffix":    {refresh: true, ref: "codex/upstream-refresh-provider-42-x", want: "does not match"},
-		"holds a draft":                           {edit: func(h *bmHub) { h.pr.Draft = true }, want: "not an open"},
-		"holds another base":                      {edit: func(h *bmHub) { h.pr.Base.Ref = "release" }, want: "not an open"},
-		"holds a fork":                            {edit: func(h *bmHub) { h.pr.Head.Repo.FullName = "fork/r" }, want: "not in this repository"},
-		"holds a deleted head repository":         {edit: func(h *bmHub) { h.pr.Head.Repo = nil }, want: "not in this repository"},
-		"holds a short head":                      {edit: func(h *bmHub) { h.pr.Head.SHA = "abc" }, want: "full commit name"},
-		"holds a labeled PR":                      {edit: func(h *bmHub) { h.pr.Labels = []botMergeLabel{{"x"}, {botMergeHoldLabel}} }, want: "held: labeled"},
-		"merges an image digest and tag bump":     {files: map[string]string{"runtime/container/Dockerfile": strings.NewReplacer("1111", "2222", ":24-", ":25-").Replace(bmDocker)}, want: "merged", call: merge},
-		"holds a new file":                        {files: map[string]string{"tools/validator/Dockerfile": bmDocker}, want: "tools/validator/Dockerfile is out"},
-		"holds a removed file":                    {files: map[string]string{"go.mod": ""}, want: "go.mod is out"},
-		"holds a replace directive":               {files: map[string]string{"go.mod": bmGoMod + "replace example.com/a => ../a\n"}, want: "replace example.com/a"},
-		"holds a new module":                      {files: map[string]string{"go.mod": bmGoMod + "require example.com/b v1.0.0\n"}, want: `"example.com/b" is added or removed`},
-		"holds a downgrade":                       {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "a v1.0.0", "a v0.9.0", 1)}, want: "not to a newer release"},
-		"holds a pseudo-version":                  {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "a v1.0.0", "a v1.1.0-0.20260101000000-abcdefabcdef", 1)}, want: "not to a newer release"},
-		"holds a RUN line":                        {files: map[string]string{"runtime/container/Dockerfile": bmDocker + "RUN curl https://example.invalid\n"}, want: "RUN curl"},
-		"holds another image":                     {files: map[string]string{"runtime/container/Dockerfile": strings.Replace(bmDocker, "node:", "evil:", 1)}, want: "added or removed"},
-		"holds a line like a hunk header":         {files: map[string]string{"go.mod": bmBumped + "@@ -1 +1 @@\n"}, want: "@@ -1 +1 @@"},
-		"skips a PR of another user":              {edit: func(h *bmHub) { h.pr.User.ID = 1 }},
-		"holds a commit of another author":        {edit: func(h *bmHub) { h.commits[0].Author = &botMergeUser{"x", 5} }, want: "is not a bot commit that GitHub made"},
-		"holds an inputs table of the App":        {edit: func(h *bmHub) { h.commits[0].Author = &bmApp }, want: "an action bump, which needs a person"},
-		"holds a branch guarded on creation only": {edit: func(h *bmHub) { h.rules = h.rules[:2] }, want: "no pinned, active ruleset older than the PR"},
-		"holds a branch guarded on update only":   {edit: func(h *bmHub) { h.rules = h.rules[2:] }, want: "no pinned, active ruleset older than the PR"},
+		"merges a clean Dependabot PR":             {want: "merged", call: merge},
+		"waits when main moved":                    {edit: func(h *bmHub) { h.main = strings.Repeat("d", 40) }, want: "not at this checkout"},
+		"holds a workflow change":                  {ref: "dependabot/github_actions/x", files: map[string]string{".github/workflows/ci.yml": strings.Replace(bmWF, "3d3c", "0000", 1)}, want: "no Workflows permission"},
+		"holds an npm lockfile":                    {files: map[string]string{"tools/markdownlint/package-lock.json": "{\"a\": 1}\n"}, want: "tools/markdownlint/package.json"},
+		"merges one PR a run":                      {edit: func(h *bmHub) { h.prs = 2 }, want: `#8 "dependabot/go_modules/x": waiting: this run merged a PR`, call: merge},
+		"merges after a merge of main":             {merged: true, want: "merged", call: merge},
+		"holds a merge with a change of its own":   {merged: true, evil: true, want: "is not a clean merge of main"},
+		"holds a merge of another branch":          {merged: true, edit: func(h *bmHub) { h.commits[1].Parents[1].SHA = h.commits[0].SHA }, want: "is not a clean merge of main"},
+		"holds a provider PR out of its scope":     {refresh: true, ref: "codex/upstream-refresh-provider-42", want: "the provider scope guard did not pass"},
+		"holds a toolchain PR out of its scope":    {refresh: true, ref: "codex/upstream-refresh-toolchain-42", want: "the toolchain scope guard did not pass"},
+		"holds the App on a Dependabot branch":     {refresh: true, want: "does not match"},
+		"holds Dependabot on a refresh branch":     {edit: func(h *bmHub) { h.pr.Head.Ref = "codex/upstream-refresh-provider-42" }, want: "does not match"},
+		"holds a refresh branch with a suffix":     {refresh: true, ref: "codex/upstream-refresh-provider-42-x", want: "does not match"},
+		"holds a draft":                            {edit: func(h *bmHub) { h.pr.Draft = true }, want: "not an open"},
+		"holds another base":                       {edit: func(h *bmHub) { h.pr.Base.Ref = "release" }, want: "not an open"},
+		"holds a fork":                             {edit: func(h *bmHub) { h.pr.Head.Repo.FullName = "fork/r" }, want: "not in this repository"},
+		"holds a deleted head repository":          {edit: func(h *bmHub) { h.pr.Head.Repo = nil }, want: "not in this repository"},
+		"holds a short head":                       {edit: func(h *bmHub) { h.pr.Head.SHA = "abc" }, want: "full commit name"},
+		"holds a labeled PR":                       {edit: func(h *bmHub) { h.pr.Labels = []botMergeLabel{{"x"}, {botMergeHoldLabel}} }, want: "held: labeled"},
+		"merges a refresh PR only the App labeled": {refresh: true, ref: bmProviderRef, start: bmProviderBase, files: bmProviderBump, edit: bmLabel(bmApp), want: "merged", call: merge},
+		"holds a refresh PR a person labeled":      {refresh: true, ref: bmProviderRef, start: bmProviderBase, files: bmProviderBump, edit: bmLabel(bmApp, botMergeUser{"omkhar", 1}), want: "held: labeled"},
+		"holds a refresh label with no event":      {refresh: true, ref: bmProviderRef, start: bmProviderBase, files: bmProviderBump, edit: bmLabel(), want: "held: labeled"},
+		"holds a Dependabot PR the App labeled":    {edit: bmLabel(bmApp), want: "held: labeled"},
+		"holds a refresh label in a long event list": {refresh: true, ref: bmProviderRef, start: bmProviderBase, files: bmProviderBump, edit: func(h *bmHub) {
+			bmLabel(bmApp)(h)
+			h.events = append(h.events, make([]map[string]any, 99)...)
+		}, want: "held: labeled"},
+		"holds a refresh label a person adds in the review": {refresh: true, ref: bmProviderRef, start: bmProviderBase, files: bmProviderBump, edit: func(h *bmHub) {
+			bmLabel(bmApp)(h)
+			h.lateEvents = append(h.events, bmLabelEvent(botMergeUser{"omkhar", 1}))
+		}, want: "changed during the review"},
+		"checks the scope of a refresh PR the App labeled": {refresh: true, ref: bmProviderRef, edit: bmLabel(bmApp), want: "the provider scope guard did not pass"},
+		"merges an image digest and tag bump":              {files: map[string]string{"runtime/container/Dockerfile": strings.NewReplacer("1111", "2222", ":24-", ":25-").Replace(bmDocker)}, want: "merged", call: merge},
+		"holds a new file":                                 {files: map[string]string{"tools/validator/Dockerfile": bmDocker}, want: "tools/validator/Dockerfile is out"},
+		"holds a removed file":                             {files: map[string]string{"go.mod": ""}, want: "go.mod is out"},
+		"holds a replace directive":                        {files: map[string]string{"go.mod": bmGoMod + "replace example.com/a => ../a\n"}, want: "replace example.com/a"},
+		"holds a new module":                               {files: map[string]string{"go.mod": bmGoMod + "require example.com/b v1.0.0\n"}, want: `"example.com/b" is added or removed`},
+		"holds a downgrade":                                {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "a v1.0.0", "a v0.9.0", 1)}, want: "not to a newer release"},
+		"holds a pseudo-version":                           {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "a v1.0.0", "a v1.1.0-0.20260101000000-abcdefabcdef", 1)}, want: "not to a newer release"},
+		"holds a RUN line":                                 {files: map[string]string{"runtime/container/Dockerfile": bmDocker + "RUN curl https://example.invalid\n"}, want: "RUN curl"},
+		"holds another image":                              {files: map[string]string{"runtime/container/Dockerfile": strings.Replace(bmDocker, "node:", "evil:", 1)}, want: "added or removed"},
+		"holds a line like a hunk header":                  {files: map[string]string{"go.mod": bmBumped + "@@ -1 +1 @@\n"}, want: "@@ -1 +1 @@"},
+		"skips a PR of another user":                       {edit: func(h *bmHub) { h.pr.User.ID = 1 }},
+		"holds a commit of another author":                 {edit: func(h *bmHub) { h.commits[0].Author = &botMergeUser{"x", 5} }, want: "is not a bot commit that GitHub made"},
+		"holds an inputs table of the App":                 {edit: func(h *bmHub) { h.commits[0].Author = &bmApp }, want: "an action bump, which needs a person"},
+		"holds a branch guarded on creation only":          {edit: func(h *bmHub) { h.rules = h.rules[:2] }, want: "no pinned, active ruleset older than the PR"},
+		"holds a branch guarded on update only":            {edit: func(h *bmHub) { h.rules = h.rules[2:] }, want: "no pinned, active ruleset older than the PR"},
 		"merges past a looser second ruleset": {edit: func(h *bmHub) {
 			h.rules, h.pinned["dependabot-writers"] = append(h.rules, map[string]any{"type": "update", "ruleset_id": 4}), []int64{3, 4}
 		}, want: "merged", call: merge},
@@ -385,10 +421,10 @@ func TestBotMergeMerge(t *testing.T) {
 		"merges an update rule that refuses fetch and merge": {edit: func(h *bmHub) { h.rules[2]["parameters"] = map[string]bool{"update_allows_fetch_and_merge": false} }, want: "merged", call: merge},
 		"merges past a hidden bypass list":                   {edit: func(h *bmHub) { delete(h.rulesets[bmSet], "bypass_actors") }, want: "merged", call: merge},
 		"holds checks that change at the end":                {edit: func(h *bmHub) { h.late = []botMergeRun{bmRun(9, "x", "queued", "", 999)} }, want: "the checks changed during the review"},
-		"holds a PR whose base changed":                      {edit: func(h *bmHub) { h.events = []map[string]string{{"event": "labeled"}, {"event": "base_ref_changed"}} }, want: "or the base changed"},
+		"holds a PR whose base changed":                      {edit: func(h *bmHub) { h.events = []map[string]any{{"event": "labeled"}, {"event": "base_ref_changed"}} }, want: "or the base changed"},
 		"holds a branch of two PRs":                          {edit: func(h *bmHub) { h.same = append(h.same, h.pr) }, want: "another PR used the branch"},
 		"holds a branch of another PR":                       {edit: func(h *bmHub) { h.same[0].Number = 9 }, want: "another PR used the branch"},
-		"holds a long event list":                            {edit: func(h *bmHub) { h.events = make([]map[string]string, 100) }, want: "or the base changed"},
+		"holds a long event list":                            {edit: func(h *bmHub) { h.events = make([]map[string]any, 100) }, want: "or the base changed"},
 		"holds a ruleset changed after the audit": {edit: func(h *bmHub) {
 			h.rules[2]["ruleset_id"], h.pinned["dependabot-writers"], h.rulesets["GET /repos/o/r/rulesets/4"] = 4, []int64{3, 4}, maps.Clone(h.rulesets[bmSet])
 			h.rulesets["GET /repos/o/r/rulesets/4"]["updated_at"] = "2031-01-01T00:00:00Z"
@@ -459,7 +495,7 @@ func TestBotMergeMerge(t *testing.T) {
 		"holds a refused merge":                     {edit: func(h *bmHub) { h.refuse = true }, want: "held: GitHub refused the merge: refused", call: merge},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r, base := newBMRepo(t, nil)
+			r, base := newBMRepo(t, tc.start)
 			if tc.ref = cmp.Or(tc.ref, "dependabot/go_modules/x"); tc.files == nil {
 				tc.files = map[string]string{"go.mod": bmBumped}
 			}

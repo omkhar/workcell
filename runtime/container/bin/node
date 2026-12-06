@@ -5,7 +5,6 @@ REAL_NODE="/usr/local/libexec/workcell/real/node"
 NODE_GUARD="/usr/local/libexec/workcell/public-node-guard.mjs"
 TRUSTED_PATH="/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
 SCRIPT_PATH=""
-GEMINI_PROVIDER_SCRIPT_PATH=""
 PROTECTED_PROVIDER_SCRIPT_PATH=""
 
 sanitize_node_env() {
@@ -39,27 +38,8 @@ canonicalize_existing_path() {
 }
 
 protected_gemini_provider_script() {
-  local package_json="/opt/workcell/providers/node_modules/@google/gemini-cli/package.json"
-  local relative_path=""
-
-  if [[ -n "${GEMINI_PROVIDER_SCRIPT_PATH}" ]]; then
-    printf '%s\n' "${GEMINI_PROVIDER_SCRIPT_PATH}"
-    return 0
-  fi
-
-  relative_path="$(jq -r '
-    .bin
-    | if type == "string" then .
-      elif type == "object" then (.gemini // (to_entries | .[0].value))
-      else empty
-      end
-  ' "${package_json}" 2>/dev/null || true)"
-  if [[ -z "${relative_path}" || "${relative_path}" == "null" ]]; then
-    return 1
-  fi
-
-  GEMINI_PROVIDER_SCRIPT_PATH="/opt/workcell/providers/node_modules/@google/gemini-cli/${relative_path}"
-  printf '%s\n' "${GEMINI_PROVIDER_SCRIPT_PATH}"
+  # The Gemini provider wrapper runs this file, whatever the package bin says.
+  printf '%s\n' "/opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js"
 }
 
 is_protected_provider_script() {
@@ -143,4 +123,6 @@ if [[ -z "${SCRIPT_PATH}" ]] && ! no_script_invocation_is_safe "$@"; then
 fi
 
 sanitize_node_env
-exec "${REAL_NODE}" --import "${NODE_GUARD}" "$@"
+# A module that a script or an agent leaves in ~/.node_modules or
+# ~/.node_libraries is not one that this node may load by a bare name.
+exec "${REAL_NODE}" --no-global-search-paths --import "${NODE_GUARD}" "$@"
