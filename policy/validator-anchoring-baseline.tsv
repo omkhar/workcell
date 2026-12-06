@@ -504,6 +504,7 @@ internal/metadatautil	workflowRefHits	67df4185,a8f1f86a,b5a33b9b	unreviewed debt
 internal/metadatautil	wrappedCommand	3e44657e,53923640,67f3396f,6a96b240,6c88352a,8949f85e,b0f0a35b,c83453df,cd42118c,ce48222a,e200d8a8	unreviewed debt: review the subject, then port or justify
 internal/testkit	TestCopilotReleaseCheckGuardsEachLocalOnlyBranch	6a60f3ff,b059be7d	pins the reviewed local-run guard on each skip and cache branch of verify-upstream-copilot-release.sh; the guard helpers' behaviour is tested by the TestGitHubRelease* tests
 internal/testkit	TestGitHubUnauthenticatedGetNamesTheSpentQuota	3288323f,b0624deb,c60f58bc	a test assertion on the refusal text or rendered output that the test itself produces
+internal/testkit	TestProviderWrapperClearsGeminiTrustEnv	336d8911	reads the unset -v lines under the reconcile marker of the real wrapper for the names that only the env guard keeps; the probe runs the real function and checks each value
 internal/testkit	TestProviderWrapperPinsGeminiAuthEnv	945ec3ae	counts definitions of one function name in a shell script; bash keeps no record of a replaced definition, so no decoder sees a second one; the probe in the same test runs the one definition and checks its behaviour
 internal/testkit	TestToolPinImageConsumersRejectOtherRepositories	55750ef1	a test assertion on the refusal text that the script under test prints
 internal/testkit	TestUninstallRefusesSymlinkedScript	d2735c1b	the search checks the output of an uninstall run through a symlink, not script text
