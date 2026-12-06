@@ -118,6 +118,10 @@ type StartSessionRequest struct {
 	StartedAt       string
 	Materialization MaterializeResult
 	Bootstrap       BootstrapResult
+	// RunArgv is the detached docker run argv after the docker binary, as the
+	// launcher renders it for the guest. A brokered target runs it on the
+	// guest; the fake target has no guest.
+	RunArgv []string
 }
 
 type FinishSessionRequest struct {
@@ -575,18 +579,9 @@ func bootstrapResult(contract Contract, req BootstrapRequest) (BootstrapResult, 
 }
 
 func (f FakeTarget) StartSession(_ context.Context, req StartSessionRequest) (SessionResult, error) {
-	sessionID, err := statePathSegment("session id", req.SessionID)
+	sessionID, err := checkStartSession(req)
 	if err != nil {
 		return SessionResult{}, err
-	}
-	if strings.TrimSpace(req.Agent) == "" {
-		return SessionResult{}, fmt.Errorf("agent is required")
-	}
-	if strings.TrimSpace(req.Mode) == "" {
-		return SessionResult{}, fmt.Errorf("mode is required")
-	}
-	if strings.TrimSpace(req.StartedAt) == "" {
-		return SessionResult{}, fmt.Errorf("started at is required")
 	}
 	if _, err := os.Stat(req.Materialization.ManifestPath); err != nil {
 		return SessionResult{}, err
@@ -594,94 +589,102 @@ func (f FakeTarget) StartSession(_ context.Context, req StartSessionRequest) (Se
 	if _, err := os.Stat(req.Bootstrap.ManifestPath); err != nil {
 		return SessionResult{}, err
 	}
-	recordPath := filepath.Join(req.Bootstrap.TargetRoot, "sessions", sessionID+".json")
-	record := sessions.SessionRecord{
-		Version:               1,
-		SessionID:             sessionID,
-		Profile:               req.Bootstrap.Manifest.TargetID,
-		TargetKind:            f.Contract.TargetKind,
-		TargetProvider:        f.Contract.TargetProvider,
-		TargetID:              req.Bootstrap.Manifest.TargetID,
-		TargetAssuranceClass:  f.Contract.TargetAssuranceClass,
-		RuntimeAPI:            f.Contract.RuntimeAPI,
-		WorkspaceTransport:    f.Contract.WorkspaceTransport,
-		Agent:                 req.Agent,
-		Mode:                  req.Mode,
-		Status:                f.Contract.Session.StartStatus,
-		Workspace:             req.Materialization.MaterializedWorkspace,
-		WorkspaceOrigin:       req.Materialization.Manifest.SourceWorkspace,
-		WorkspaceRoot:         req.Materialization.MaterializedWorkspace,
-		WorktreePath:          req.Materialization.MaterializedWorkspace,
-		AuditLogPath:          req.Bootstrap.AuditLogPath,
-		StartedAt:             req.StartedAt,
-		ObservedAt:            req.StartedAt,
-		InitialAssurance:      f.Contract.Session.Assurance,
-		CurrentAssurance:      f.Contract.Session.Assurance,
-		WorkspaceControlPlane: f.Contract.Session.WorkspaceControlPlane,
-	}
-	if err := sessions.WriteSessionRecord(recordPath, map[string]string{
-		"session_id":              record.SessionID,
-		"profile":                 record.Profile,
-		"target_kind":             record.TargetKind,
-		"target_provider":         record.TargetProvider,
-		"target_id":               record.TargetID,
-		"target_assurance_class":  record.TargetAssuranceClass,
-		"runtime_api":             record.RuntimeAPI,
-		"workspace_transport":     record.WorkspaceTransport,
-		"agent":                   record.Agent,
-		"mode":                    record.Mode,
-		"status":                  record.Status,
-		"workspace":               record.Workspace,
-		"workspace_origin":        record.WorkspaceOrigin,
-		"workspace_root":          record.WorkspaceRoot,
-		"worktree_path":           record.WorktreePath,
-		"audit_log_path":          record.AuditLogPath,
-		"started_at":              record.StartedAt,
-		"observed_at":             record.ObservedAt,
-		"initial_assurance":       record.InitialAssurance,
-		"current_assurance":       record.CurrentAssurance,
-		"workspace_control_plane": record.WorkspaceControlPlane,
-	}); err != nil {
+	recordPath := sessionRecordPath(req.Bootstrap, sessionID)
+	fields, audit := startedSession(f.Contract, req, sessionID, "")
+	if err := sessions.WriteSessionRecord(recordPath, fields); err != nil {
 		return SessionResult{}, err
 	}
-	for _, line := range []string{
-		fmt.Sprintf("ts=%s session_id=%s event=workspace_materialized target_kind=%s target_provider=%s target_id=%s workspace_transport=%s materialization_id=%s workspace_origin=%s workspace=%s", req.StartedAt, sessionID, f.Contract.TargetKind, f.Contract.TargetProvider, req.Bootstrap.Manifest.TargetID, f.Contract.WorkspaceTransport, req.Materialization.Manifest.MaterializationID, req.Materialization.Manifest.SourceWorkspace, req.Materialization.MaterializedWorkspace),
-		fmt.Sprintf("ts=%s session_id=%s event=bootstrap_ready target_kind=%s target_provider=%s target_id=%s runtime_api=%s access_model=%s bootstrap_id=%s image_ref=%s", req.StartedAt, sessionID, f.Contract.TargetKind, f.Contract.TargetProvider, req.Bootstrap.Manifest.TargetID, f.Contract.RuntimeAPI, f.Contract.AccessModel, req.Bootstrap.Manifest.BootstrapID, req.Bootstrap.Manifest.ImageRef),
-		fmt.Sprintf("ts=%s session_id=%s event=session_started target_kind=%s target_provider=%s target_id=%s status=%s workspace_control_plane=%s", req.StartedAt, sessionID, f.Contract.TargetKind, f.Contract.TargetProvider, req.Bootstrap.Manifest.TargetID, f.Contract.Session.StartStatus, f.Contract.Session.WorkspaceControlPlane),
-	} {
-		if err := appendAuditLine(req.Bootstrap.AuditLogPath, line); err != nil {
+	for _, args := range audit {
+		if err := appendAuditLine(req.Bootstrap.AuditLogPath, "ts="+req.StartedAt+" "+strings.Join(args, " ")); err != nil {
 			return SessionResult{}, err
 		}
 	}
-	record, err = sessions.ReadSessionRecord(recordPath)
+	record, err := sessions.ReadSessionRecord(recordPath)
 	if err != nil {
 		return SessionResult{}, err
 	}
 	return SessionResult{Record: record, RecordPath: recordPath, AuditLogPath: req.Bootstrap.AuditLogPath}, nil
 }
 
+// checkStartSession checks the fields of a start request and returns its
+// session id.
+func checkStartSession(req StartSessionRequest) (string, error) {
+	sessionID, err := statePathSegment("session id", req.SessionID)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(req.Agent) == "" {
+		return "", fmt.Errorf("agent is required")
+	}
+	if strings.TrimSpace(req.Mode) == "" {
+		return "", fmt.Errorf("mode is required")
+	}
+	if strings.TrimSpace(req.StartedAt) == "" {
+		return "", fmt.Errorf("started at is required")
+	}
+	return sessionID, nil
+}
+
+// sessionRecordName is the file name of a session record in the sessions
+// directory of its target.
+func sessionRecordName(sessionID string) string {
+	return sessionID + ".json"
+}
+
+func sessionRecordPath(bootstrap BootstrapResult, sessionID string) string {
+	return filepath.Join(bootstrap.TargetRoot, "sessions", sessionRecordName(sessionID))
+}
+
+// startedSession returns the fields of the running session record and the
+// args of the three start audit records. A brokered target names the guest
+// container; the fake target has none.
+func startedSession(contract Contract, req StartSessionRequest, sessionID, containerName string) (map[string]string, [][]string) {
+	targetID := req.Bootstrap.Manifest.TargetID
+	workspace := req.Materialization.MaterializedWorkspace
+	fields := map[string]string{
+		"session_id":              sessionID,
+		"profile":                 targetID,
+		"target_kind":             contract.TargetKind,
+		"target_provider":         contract.TargetProvider,
+		"target_id":               targetID,
+		"target_assurance_class":  contract.TargetAssuranceClass,
+		"runtime_api":             contract.RuntimeAPI,
+		"workspace_transport":     contract.WorkspaceTransport,
+		"agent":                   req.Agent,
+		"mode":                    req.Mode,
+		"status":                  contract.Session.StartStatus,
+		"workspace":               workspace,
+		"workspace_origin":        req.Materialization.Manifest.SourceWorkspace,
+		"workspace_root":          workspace,
+		"worktree_path":           workspace,
+		"audit_log_path":          req.Bootstrap.AuditLogPath,
+		"started_at":              req.StartedAt,
+		"observed_at":             req.StartedAt,
+		"initial_assurance":       contract.Session.Assurance,
+		"current_assurance":       contract.Session.Assurance,
+		"workspace_control_plane": contract.Session.WorkspaceControlPlane,
+	}
+	started := []string{"session_id=" + sessionID, "event=session_started", "target_kind=" + contract.TargetKind, "target_provider=" + contract.TargetProvider, "target_id=" + targetID, "status=" + contract.Session.StartStatus, "workspace_control_plane=" + contract.Session.WorkspaceControlPlane}
+	if containerName != "" {
+		fields["container_name"] = containerName
+		started = append(started, "container_name="+containerName)
+	}
+	return fields, [][]string{
+		{"session_id=" + sessionID, "event=workspace_materialized", "target_kind=" + contract.TargetKind, "target_provider=" + contract.TargetProvider, "target_id=" + targetID, "workspace_transport=" + contract.WorkspaceTransport, "materialization_id=" + req.Materialization.Manifest.MaterializationID, "workspace_origin=" + req.Materialization.Manifest.SourceWorkspace, "workspace=" + workspace},
+		{"session_id=" + sessionID, "event=bootstrap_ready", "target_kind=" + contract.TargetKind, "target_provider=" + contract.TargetProvider, "target_id=" + targetID, "runtime_api=" + contract.RuntimeAPI, "access_model=" + contract.AccessModel, "bootstrap_id=" + req.Bootstrap.Manifest.BootstrapID, "image_ref=" + req.Bootstrap.Manifest.ImageRef},
+		started,
+	}
+}
+
 func (f FakeTarget) FinishSession(_ context.Context, req FinishSessionRequest) (SessionResult, error) {
-	if strings.TrimSpace(req.FinishedAt) == "" {
-		return SessionResult{}, fmt.Errorf("finished at is required")
-	}
-	if strings.TrimSpace(req.ExitStatus) == "" {
-		return SessionResult{}, fmt.Errorf("exit status is required")
-	}
-	if req.Started.RecordPath == "" {
-		return SessionResult{}, fmt.Errorf("started session record path is required")
-	}
-	if err := sessions.WriteSessionRecord(req.Started.RecordPath, map[string]string{
-		"status":            f.Contract.Session.FinalStatus,
-		"live_status":       "stopped",
-		"observed_at":       req.FinishedAt,
-		"finished_at":       req.FinishedAt,
-		"exit_status":       req.ExitStatus,
-		"final_assurance":   f.Contract.Session.Assurance,
-		"current_assurance": f.Contract.Session.Assurance,
-	}); err != nil {
+	if err := checkFinishSession(req); err != nil {
 		return SessionResult{}, err
 	}
-	if err := appendAuditLine(req.Started.AuditLogPath, fmt.Sprintf("ts=%s session_id=%s event=session_finished target_kind=%s target_provider=%s target_id=%s status=%s exit_status=%s", req.FinishedAt, req.Started.Record.SessionID, f.Contract.TargetKind, f.Contract.TargetProvider, req.Started.Record.TargetID, f.Contract.Session.FinalStatus, req.ExitStatus)); err != nil {
+	fields, audit := finishedSession(f.Contract, req, req.Started.Record.SessionID, req.Started.Record.TargetID)
+	if err := sessions.WriteSessionRecord(req.Started.RecordPath, fields); err != nil {
+		return SessionResult{}, err
+	}
+	if err := appendAuditLine(req.Started.AuditLogPath, "ts="+req.FinishedAt+" "+strings.Join(audit, " ")); err != nil {
 		return SessionResult{}, err
 	}
 	record, err := sessions.ReadSessionRecord(req.Started.RecordPath)
@@ -689,6 +692,35 @@ func (f FakeTarget) FinishSession(_ context.Context, req FinishSessionRequest) (
 		return SessionResult{}, err
 	}
 	return SessionResult{Record: record, RecordPath: req.Started.RecordPath, AuditLogPath: req.Started.AuditLogPath}, nil
+}
+
+func checkFinishSession(req FinishSessionRequest) error {
+	if strings.TrimSpace(req.FinishedAt) == "" {
+		return fmt.Errorf("finished at is required")
+	}
+	if strings.TrimSpace(req.ExitStatus) == "" {
+		return fmt.Errorf("exit status is required")
+	}
+	if req.Started.RecordPath == "" {
+		return fmt.Errorf("started session record path is required")
+	}
+	return nil
+}
+
+// finishedSession returns the updates of the final session record and the
+// args of the session_finished audit record.
+func finishedSession(contract Contract, req FinishSessionRequest, sessionID, targetID string) (map[string]string, []string) {
+	return map[string]string{
+		"status":            contract.Session.FinalStatus,
+		"live_status":       "stopped",
+		"observed_at":       req.FinishedAt,
+		"finished_at":       req.FinishedAt,
+		"exit_status":       req.ExitStatus,
+		"final_assurance":   contract.Session.Assurance,
+		"current_assurance": contract.Session.Assurance,
+	}, []string{
+		"session_id=" + sessionID, "event=session_finished", "target_kind=" + contract.TargetKind, "target_provider=" + contract.TargetProvider, "target_id=" + targetID, "status=" + contract.Session.FinalStatus, "exit_status=" + req.ExitStatus,
+	}
 }
 
 func targetRoot(stateRoot, targetProvider, targetID string) string {
