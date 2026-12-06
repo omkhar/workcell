@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omkhar/workcell/internal/bashquote"
 	"github.com/omkhar/workcell/internal/cliexit"
 	"golang.org/x/sys/unix"
 )
@@ -238,9 +239,9 @@ func (f *nestedRepositoryFixture) arm() {
 	f.git(f.workspace, "config", "push.recurseSubmodules", "on-demand")
 	nowhere := filepath.Join(filepath.Dir(f.workspace), "nowhere.git")
 	f.git(f.nested, "config", "remote.origin.url", nowhere)
-	f.git(f.nested, "config", "remote.origin.uploadpack", "echo upload-pack >>"+bashQuote(f.marker)+"; exit 1;")
-	f.git(f.nested, "config", "remote.origin.receivepack", "echo receive-pack >>"+bashQuote(f.marker)+"; exit 1;")
-	f.git(f.nested, "config", "filter.nested.clean", "tee -a "+bashQuote(f.marker))
+	f.git(f.nested, "config", "remote.origin.uploadpack", "echo upload-pack >>"+bashquote.Quote(f.marker)+"; exit 1;")
+	f.git(f.nested, "config", "remote.origin.receivepack", "echo receive-pack >>"+bashquote.Quote(f.marker)+"; exit 1;")
+	f.git(f.nested, "config", "filter.nested.clean", "tee -a "+bashquote.Quote(f.marker))
 	// Git reads a tracked file again when its time is not the recorded one.
 	stale := time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
 	if err := os.Chtimes(filepath.Join(f.nested, "tracked.txt"), stale, stale); err != nil {
