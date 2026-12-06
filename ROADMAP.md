@@ -69,6 +69,10 @@ The current engineering baseline and measurable improvement plan live in
   blocked until promoted through the host-expansion gates below.
 - `linux/arm64`, Raspberry Pi, and Windows are not support claims. They are
   planning targets with explicit readiness and certification gates.
+- `local_compat/docker-engine/compat` (rootful Docker Engine on the Linux host
+  kernel) has `preview-only` rows on `linux/amd64` and `linux/arm64`. It gives
+  a `--dry-run` plan and a `--doctor` boundary only. Operator launch stays
+  blocked, and the rows are not a Linux support claim.
 - Phases 10 through 12 are now implemented as contract, evidence, and readiness
   gates. They do not add a managed-workstation backend, Linux support, Windows
   support, or any new launch target.
@@ -278,6 +282,11 @@ Exit gates:
   same change as any promotion
 - no `strict` Linux claim exists until a dedicated VM plus container boundary
   with equivalent guarantees is proven
+
+Status: candidate. The preview-only `--target docker-engine` (rootful Docker
+Engine) is a Phase 13 preview path. It prints a reviewed dry-run plan and a `--doctor` socket and daemon
+check on Linux `amd64` and `arm64`. Its matrix rows stay `preview-only` and
+`blocked` with `certification-only` evidence until the exit gates above pass.
 
 ### Phase 14: Linux `arm64` And Raspberry Pi Readiness
 

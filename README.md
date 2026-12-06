@@ -237,6 +237,9 @@ options.
   `--target apple-container` is a macOS 27 preview that supports only
   `--dry-run` and `--doctor`
   ([Apple container evaluation](docs/apple-container-evaluation.md)).
+  `--target docker-engine` is a Linux amd64 and arm64 compat preview that
+  supports only `--dry-run` and `--doctor`
+  ([runtime target expansion plan](docs/runtime-target-expansion-plan.md)).
 - `--prepare` and `--prepare-only` — pre-build the runtime image before, or
   instead of, launching ([safe-path expectations](docs/safe-path-expectations.md)).
 - `--doctor`, `--inspect`, and `--auth-status` — inspect host readiness, a
