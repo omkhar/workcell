@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -205,38 +204,14 @@ func CheckUpstreamRefreshToolchainScope(repoRoot, patchPath string) (ToolchainSc
 	if err != nil {
 		return zero, err
 	}
-	scratch, err := os.MkdirTemp("", "workcell-toolchain-scope-")
-	if err != nil {
-		return zero, err
-	}
-	scratchParent, cleaned, err := rootio.OpenParentDirectoryNoFollow(scratch)
-	if err != nil {
-		return zero, err
-	}
-	defer scratchParent.Close()
-	defer rootio.RemoveAllAtNoFollow(scratchParent, filepath.Base(cleaned)) //nolint:errcheck // private scratch directory
-	git := toolchainScopeGit{root: repoRoot, index: filepath.Join(cleaned, "index")}
-	base, err := git.run(nil, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
-	if err != nil {
-		return zero, err
-	}
-	base = strings.TrimSpace(base)
-	if _, err := git.run(nil, "read-tree", base); err != nil {
-		return zero, err
-	}
-	if _, err := git.run(patch, "apply", "--cached", "--binary", "-"); err != nil {
-		return zero, fmt.Errorf("the toolchain patch does not apply to %s: %w", base, err)
-	}
-	tree, err := git.run(nil, "write-tree")
-	if err != nil {
-		return zero, err
-	}
-	tree = strings.TrimSpace(tree)
-	raw, err := git.run(nil, "diff-tree", "-r", "-z", "--no-renames", "--raw", base, tree)
-	if err != nil {
-		return zero, err
-	}
-	problems, err := checkToolchainScopeTree(git, raw)
+	var problems []string
+	base, tree, err := applyScopePatch(repoRoot, patch, "toolchain", func(git toolchainScopeGit, base, tree string) error {
+		raw, err := git.run(nil, "diff-tree", "-r", "-z", "--no-renames", "--raw", base, tree)
+		if err == nil {
+			problems, err = checkToolchainScopeTree(git, raw)
+		}
+		return err
+	})
 	if err != nil {
 		return zero, err
 	}

@@ -391,7 +391,7 @@ func cmdVerifyGitHubHostedControls(args []string) error {
 }
 
 func cmdUpstreamRefreshScopeGuard(args []string) error {
-	if err := metadatautil.CheckUpstreamRefreshScope(args[0]); err != nil {
+	if err := metadatautil.CheckUpstreamRefreshScope(".", args[0]); err != nil {
 		return err
 	}
 	fmt.Println("scope-guard: patch is inside the agent-bump surface")
