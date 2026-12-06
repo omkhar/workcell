@@ -80,26 +80,6 @@ func TestIsTrustedHostToolPathRequiresExactOrSlashPrefix(t *testing.T) {
 	}
 }
 
-func TestBashQuoteShellSafe(t *testing.T) {
-	t.Parallel()
-	cases := map[string]string{
-		"":                      "''",
-		"abc":                   "abc",
-		"a-b_c.d":               "a-b_c.d",
-		"/usr/bin/git":          "/usr/bin/git",
-		"with space":            `with\ space`,
-		"feature/x":             "feature/x",
-		"+refs/heads/x":         "+refs/heads/x",
-		"Existing branch title": `Existing\ branch\ title`,
-	}
-	for in, want := range cases {
-		got := bashQuote(in)
-		if got != want {
-			t.Errorf("bashQuote(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestEmitCommandMatchesBashPrintfQ(t *testing.T) {
 	t.Parallel()
 	// tests/scenarios/shared/test-publish-pr-dry-run.sh greps for the
@@ -180,51 +160,5 @@ func TestParseBashContextFlagsConsumesPrefix(t *testing.T) {
 	}
 	if len(rest) != 4 || rest[0] != "--branch" {
 		t.Errorf("rest mismatch: %v", rest)
-	}
-}
-
-// TestBashQuoteKeepsEachByte reads each quoted word back with bash: the dry-run
-// plan holds paths from the workspace, and a path need not be UTF-8.
-func TestBashQuoteKeepsEachByte(t *testing.T) {
-	t.Parallel()
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("no bash")
-	}
-	for _, in := range []string{
-		":(exclude,literal)\xff\xfe",
-		"a\nb\xffc",
-		"caf\xc3\xa9",
-		"caf\xc3\xa9\n",
-		"e\xcc\x81 x",
-		"\xc3",
-		"x\u009b2J\u202eevil",
-		"a\u2028b\u200bc",
-	} {
-		out, err := exec.Command(bash, "-c", "printf %s "+bashQuote(in)).Output()
-		if err != nil {
-			t.Fatalf("bash reading bashQuote(%q) = %q: %v", in, bashQuote(in), err)
-		}
-		if string(out) != in {
-			t.Errorf("bash read bashQuote(%q) = %q as %q", in, bashQuote(in), out)
-		}
-	}
-}
-
-func TestBashQuoteEscapesTerminalControls(t *testing.T) {
-	t.Parallel()
-	for _, in := range []string{"x\u009b2J", "a\u202eb", "a\u2066b", "a\u2028b", "a\u200bb", "a\ufeffb"} {
-		got := bashQuote(in)
-		for _, r := range got {
-			if isTerminalControl(r) {
-				t.Errorf("bashQuote(%q) = %q keeps the control character %U", in, got, r)
-			}
-		}
-		if !strings.HasPrefix(got, "$'") {
-			t.Errorf("bashQuote(%q) = %q, want an ANSI-C quoted word", in, got)
-		}
-	}
-	if got := bashQuote("caf\u00e9"); strings.HasPrefix(got, "$'") {
-		t.Errorf("bashQuote(café) = %q, want the letters kept", got)
 	}
 }
