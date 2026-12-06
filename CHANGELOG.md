@@ -339,6 +339,12 @@ The fixes are below.
   CLI. It fails when the CLI help shows an option or a top-level command that
   the adapter manifest does not classify. The provider pin updater restamps
   the fixtures.
+- Container smoke checks the env inventory of the Gemini CLI bundle in
+  `tests/fixtures/env/gemini.txt`, and repository validation checks its classes.
+- The upstream refresh classifies each new Gemini env entry with no review.
+  It unsets each new name in the provider wrapper that bash, the loader and
+  the Workcell sources leave alone. The env guard keeps a `.env` file from
+  adding a name, so a verified Gemini release merges with no person.
 
 ### Fixed
 

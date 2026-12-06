@@ -477,3 +477,29 @@ func TestRestampEnvInventory(t *testing.T) {
 		t.Fatalf("restamped fixture = %q, want %q", restamped, RenderEnvInventory(inv))
 	}
 }
+
+// TestEnvInventoryRealRepo keeps the checked-in inventory classified, stamped
+// with the Gemini pin and in step with the provider wrapper, so validate fails
+// before container smoke.
+func TestEnvInventoryRealRepo(t *testing.T) {
+	t.Parallel()
+
+	root := filepath.Join("..", "..")
+	if err := CheckEnvInventory(root); err != nil {
+		t.Fatal(err)
+	}
+	// Node reads these itself, so only the write adds them.
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range envRuntimeNames {
+		if !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Kind == "name" && e.Key == name }) {
+			t.Errorf("the env fixture lacks the runtime name %s", name)
+		}
+	}
+	// The reconcile needs its marker in sanitize_gemini_sandbox_env.
+	if err := pinGeminiEnv(root, nil); err != nil {
+		t.Fatal(err)
+	}
+}

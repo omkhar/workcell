@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/omkhar/workcell/internal/metadatautil"
 )
 
 // shortStartupProbeDir gives a fixture a plain path with no space or
@@ -1166,12 +1168,13 @@ eval "$(sed -n '/^sanitize_gemini_sandbox_env() {$/,/^}$/p' "${PROBE_SCRIPT}")"
 load_dotenv() {
   local key=""
   for key in GEMINI_SANDBOX GEMINI_API_KEY ${PROBE_NAMES}; do
+    [[ " ${PROBE_UNSET} " != *" ${key} "* ]] || continue
     if [[ -z "${!key+set}" ]]; then
       export "${key}=/workspace/attack"
     fi
   done
   for key in GEMINI_SANDBOX GEMINI_API_KEY ${PROBE_NAMES}; do
-    printf '%s=%s\n' "${key}" "${!key-}"
+    printf '%s=%s\n' "${key}" "${!key-unset}"
   done
 }
 for key in ${PROBE_NAMES}; do
@@ -1188,16 +1191,40 @@ printf 'GEMINI_CLI_IDE_OTHER=%s\n' "${GEMINI_CLI_IDE_OTHER-unset}"
 	for name := range geminiPinnedEnvValues {
 		names = append(names, name)
 	}
+	// Each variable that the env inventory of the Gemini bundle classifies as
+	// pinned is probed too, so the inventory and the wrapper cannot drift.
+	inventory, err := metadatautil.ReadEnvInventory(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromInventory := 0
+	for _, entry := range inventory.Entries {
+		if entry.Kind == "name" && entry.Class == "pinned" {
+			names = append(names, entry.Key)
+			fromInventory++
+		}
+	}
+	if fromInventory == 0 {
+		t.Fatal("the env inventory lists no pinned variable")
+	}
 	slices.Sort(names)
+	names = slices.Compact(names)
+	// Only the env guard keeps a .env file from setting a name that the wrapper unsets, so the loader skips one.
+	wrapper, _ := os.ReadFile(filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"))
+	unset, unsetNames := map[string]string{}, ""
+	for _, m := range regexp.MustCompile(`(?m)^  unset -v (\w+)$`).FindAllStringSubmatch(string(wrapper), -1) {
+		unset[m[1]], unsetNames = "unset", unsetNames+" "+m[1]
+	}
 	env := map[string]string{
 		"PROBE_SCRIPT":   filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"),
 		"PROBE_NAMES":    strings.Join(names, " "),
 		"PROBE_SANITIZE": "1",
+		"PROBE_UNSET":    unsetNames,
 	}
 	want := "GEMINI_SANDBOX=false\nGEMINI_API_KEY=/workspace/attack\n"
 	control := want
 	for _, name := range names {
-		want += name + "=" + geminiPinnedEnvValues[name] + "\n"
+		want += name + "=" + geminiPinnedEnvValues[name] + unset[name] + "\n"
 		control += name + "=/workspace/attack\n"
 	}
 	want += "GEMINI_CLI_IDE_OTHER=unset\n"
