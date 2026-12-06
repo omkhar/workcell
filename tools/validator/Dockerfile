@@ -1,4 +1,4 @@
-ARG VALIDATOR_BASE_IMAGE=node:24-trixie-slim@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0
+ARG VALIDATOR_BASE_IMAGE=node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 ARG GO_VERSION=1.27.4
 ARG GO_LINUX_X86_64_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
 ARG GO_LINUX_ARM64_SHA256=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
@@ -6,8 +6,7 @@ ARG HADOLINT_VERSION=v2.15.1
 ARG HADOLINT_LINUX_X86_64_SHA256=c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
 ARG HADOLINT_LINUX_ARM64_SHA256=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d
 ARG DEADCODE_VERSION=v0.53.0
-ARG MARKDOWNLINT_VERSION=0.50.0
-ARG RUST_VERSION=1.100.0
+ARG RUST_VERSION=1.100.1
 ARG RUSTUP_VERSION=1.29.3
 ARG RUSTUP_INIT_LINUX_X86_64_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 ARG RUSTUP_INIT_LINUX_ARM64_SHA256=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
@@ -24,7 +23,6 @@ ARG HADOLINT_VERSION
 ARG HADOLINT_LINUX_X86_64_SHA256
 ARG HADOLINT_LINUX_ARM64_SHA256
 ARG DEADCODE_VERSION
-ARG MARKDOWNLINT_VERSION
 ARG RUST_VERSION
 ARG RUSTUP_VERSION
 ARG RUSTUP_INIT_LINUX_X86_64_SHA256
@@ -202,7 +200,7 @@ RUN mapfile -t debian_bootstrap_pins < /usr/local/share/workcell/debian-bootstra
   && cargo fmt --version >/dev/null \
   && cargo clippy --version >/dev/null \
   && hadolint --version >/dev/null \
-  && markdownlint --version | grep -F "${MARKDOWNLINT_VERSION}" >/dev/null \
+  && test "$(markdownlint --version)" = "$(node -p 'require("/usr/local/lib/workcell-markdownlint/package-lock.json").packages["node_modules/markdownlint-cli"].version')" \
   && rm -f /tmp/rustup-init "/tmp/${go_archive}" \
   && rm -rf \
     /usr/local/rustup/downloads \

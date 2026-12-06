@@ -6145,10 +6145,10 @@ grep -q '^publish_base=main$' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q '^publish_base_mode=main$' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q '^publish_repo_owned_pr_checks_expected=1$' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${PUBLISH_PR_DRY_RUN}"
-grep -q -- 'switch --no-guess -c feature/publish-fixture' <<<"${PUBLISH_PR_DRY_RUN}"
+grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-fixture' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- ' add -A ' <<<"${PUBLISH_PR_DRY_RUN}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_DRY_RUN}"
-PUBLISH_PR_WORKTREE_FETCH_LINE="$(grep -n -- ' fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_DRY_RUN}"
+PUBLISH_PR_WORKTREE_FETCH_LINE="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_WORKTREE_SIGNATURE_LINE="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_WORKTREE_SHAPE_LINE="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_DRY_RUN}" | cut -d: -f1)"
 test -n "${PUBLISH_PR_WORKTREE_FETCH_LINE}"
@@ -6158,7 +6158,7 @@ test "${PUBLISH_PR_WORKTREE_FETCH_LINE}" -lt "${PUBLISH_PR_WORKTREE_SIGNATURE_LI
 test "${PUBLISH_PR_WORKTREE_SIGNATURE_LINE}" -lt "${PUBLISH_PR_WORKTREE_SHAPE_LINE}"
 grep -q -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_DRY_RUN}"
-grep -q -- ' push --no-verify -u origin feature/publish-fixture ' <<<"${PUBLISH_PR_DRY_RUN}"
+grep -q -- ' push --no-verify --recurse-submodules=no -u origin feature/publish-fixture ' <<<"${PUBLISH_PR_DRY_RUN}"
 grep -q -- 'gh pr create -R .* --base main --head feature/publish-fixture --title Verify\\ PR\\ title --draft --body-file' <<<"${PUBLISH_PR_DRY_RUN}"
 
 git -C "${PUBLISH_PR_FIXTURE}" add tracked.txt
@@ -6175,9 +6175,9 @@ if grep -q -- ' add -A ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"; then
   exit 1
 fi
 grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
-grep -q -- 'switch --no-guess -c feature/publish-index' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
-PUBLISH_PR_INDEX_FETCH_LINE="$(grep -n -- ' fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
+grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-index' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_INDEX_DRY_RUN}"
+PUBLISH_PR_INDEX_FETCH_LINE="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_INDEX_SIGNATURE_LINE="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 PUBLISH_PR_INDEX_SHAPE_LINE="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${PUBLISH_PR_INDEX_DRY_RUN}" | cut -d: -f1)"
 test -n "${PUBLISH_PR_INDEX_FETCH_LINE}"
@@ -6205,12 +6205,12 @@ if grep -q -- ' add -A ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
   echo "publish-pr existing branch mode should not stage the worktree" >&2
   exit 1
 fi
-if grep -q -- ' commit --no-verify -S -F ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
+if grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"; then
   echo "publish-pr existing branch mode should not create another commit" >&2
   exit 1
 fi
 grep -q -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
-grep -q -- ' push --no-verify -u origin feature/publish-existing-commits ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
+grep -q -- ' push --no-verify --recurse-submodules=no -u origin feature/publish-existing-commits ' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
 grep -q -- 'gh pr create -R .* --base main --head feature/publish-existing-commits --title Existing\\ publish\\ branch --draft' <<<"${PUBLISH_PR_EXISTING_DRY_RUN}"
 git -C "${PUBLISH_PR_FIXTURE}" switch -q "${PUBLISH_PR_FIXTURE_DEFAULT_BRANCH}"
 git -C "${PUBLISH_PR_FIXTURE}" branch -D feature/publish-existing-commits >/dev/null
@@ -6550,6 +6550,40 @@ if [[ -e "${CONFLICT_SHADOW_ROOT}/dirs/.claude/settings.json" ]]; then
   exit 1
 fi
 remove_tree_safely "${CONFLICT_SHADOW_ROOT}"
+
+# Git prints a stored index path as it is, and refuses to add one that is
+# absolute or has a .. component, so only a hand-made index holds one. A mask
+# path with .. components names a host path outside the workspace. The launch
+# must stop before it stages a mask for a control directory or a nested
+# control file, and the host path must keep its content.
+INDEX_PATH_ROOT="$(cd "${BARRIER_VERIFY_ROOT}" && pwd -P)/index-path-root"
+mkdir -p "${INDEX_PATH_ROOT}/outside/.claude"
+printf 'operator data\n' >"${INDEX_PATH_ROOT}/outside/.claude/keep.txt"
+printf 'operator hints\n' >"${INDEX_PATH_ROOT}/outside/.goosehints"
+for index_path_case in .claude/x .goosehints; do
+  INDEX_PATH_WORKSPACE="${INDEX_PATH_ROOT}/workspace-${index_path_case##*/}"
+  git init -q -b master "${INDEX_PATH_WORKSPACE}"
+  INDEX_PATH_STORED="../../../../../../../../../../../../../../../..${INDEX_PATH_ROOT}/outside/${index_path_case}"
+  # A version 2 index with one entry: the header, an entry with mode 100644
+  # and no object, the two bytes of the path length, the path, and the padding
+  # with an empty trailer.
+  printf -v INDEX_PATH_LENGTH '\\0%03o\\0%03o' $((${#INDEX_PATH_STORED} / 256)) $((${#INDEX_PATH_STORED} % 256))
+  {
+    printf 'DIRC\0\0\0\2\0\0\0\1'
+    head -c 24 /dev/zero
+    printf '\0\0\201\244'
+    head -c 32 /dev/zero
+    printf '%b%s' "${INDEX_PATH_LENGTH}" "${INDEX_PATH_STORED}"
+    head -c $((8 - (62 + ${#INDEX_PATH_STORED}) % 8 + 20)) /dev/zero
+  } >"${INDEX_PATH_WORKSPACE}/.git/index"
+  if run_workcell_verify --agent codex --no-default-injection-policy --mode strict --workspace "${INDEX_PATH_WORKSPACE}" --dry-run >/tmp/workcell-index-path.out 2>&1; then
+    echo "Expected a Git index path that leaves the workspace to stop the launch: ${index_path_case}" >&2
+    exit 1
+  fi
+  grep -q 'unsafe path in git index rejected' /tmp/workcell-index-path.out
+  grep -q '^operator data$' "${INDEX_PATH_ROOT}/outside/.claude/keep.txt"
+  grep -q '^operator hints$' "${INDEX_PATH_ROOT}/outside/.goosehints"
+done
 
 mkdir -p "${MASK_VERIFY_WORKSPACE}/symlinked"
 ln -s "${REAL_HOME}/.ssh/config" "${MASK_VERIFY_WORKSPACE}/symlinked/GEMINI.md"
@@ -7350,6 +7384,34 @@ if [[ "$(id -u)" -ne 0 ]]; then
     exit 1
   fi
   grep -q 'could not inventory the Git directory for a commondir file' /tmp/workcell-commondir-walk.out
+fi
+
+# The launcher reads the workspace Git index on the host at each launch. Git
+# runs the program that core.fsmonitor names each time it reads an index, and
+# the Git config of the workspace is workspace content. A dry-run must not run
+# that program. The control reads the same index with plain git and must run it.
+INDEX_FSMONITOR_ROOT="${BARRIER_VERIFY_ROOT}/index-fsmonitor-root"
+INDEX_FSMONITOR_REPO="${INDEX_FSMONITOR_ROOT}/repo"
+INDEX_FSMONITOR_MARKER="${INDEX_FSMONITOR_ROOT}/fsmonitor.log"
+mkdir -p "${INDEX_FSMONITOR_ROOT}"
+cat >"${INDEX_FSMONITOR_ROOT}/fsmonitor.sh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'fsmonitor-invoked\n' >>"${INDEX_FSMONITOR_MARKER}"
+exit 0
+EOF
+chmod +x "${INDEX_FSMONITOR_ROOT}/fsmonitor.sh"
+git init -q -b master "${INDEX_FSMONITOR_REPO}"
+git -C "${INDEX_FSMONITOR_REPO}" config core.fsmonitor "${INDEX_FSMONITOR_ROOT}/fsmonitor.sh"
+run_workcell_verify --agent codex --no-default-injection-policy --workspace "${INDEX_FSMONITOR_REPO}" --dry-run >/tmp/workcell-index-fsmonitor.out 2>&1
+if [[ -e "${INDEX_FSMONITOR_MARKER}" ]]; then
+  echo "Expected the launcher to read the workspace Git index without running the workspace core.fsmonitor program" >&2
+  exit 1
+fi
+git -C "${INDEX_FSMONITOR_REPO}" ls-files >/tmp/workcell-index-fsmonitor-control.out 2>&1
+if [[ ! -e "${INDEX_FSMONITOR_MARKER}" ]]; then
+  echo "Expected a plain index read to run the fixture core.fsmonitor program" >&2
+  exit 1
 fi
 
 if ! grep -q 'WORKCELL_PROVIDER_E2E_RESTORE_ENV_FILE' "${ROOT_DIR}/scripts/provider-e2e.sh"; then

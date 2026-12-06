@@ -15,6 +15,17 @@ The GitHub Releases page contains old details that are not in this file.
 - `dependabot-follow-up.yml` uploads that table's patch for each Dependabot
   workflow bump with a read-only token, for the daily Dependabot check to push
   (`.github/workflows/dependabot-follow-up.yml`).
+- `dependabot-inputs.yml` commits that table to each Dependabot action bump
+  with the upstream-refresh App (`internal/metadatautil/dependabot_inputs_test.go`).
+- `bot-merge.yml` merges a bot PR that passes its guard and every check, with
+  no human review (`internal/metadatautil/bot_merge_test.go`).
+- The hosted-controls audit checks each ruleset that `bot_merge_rulesets`
+  pins for bot branches (`policy/github-hosted-controls.toml`).
+  Bot merge trusts a pin only after that audit passed on the head of `main`
+  (`internal/metadatautil/hostedcontrols_audit_gate.go`).
+- `bot_merge_rulesets` pins the `upstream-refresh-writers` and
+  `dependabot-writers` rulesets, so bot merge can merge green bot PRs
+  (`policy/github-hosted-controls.toml`).
 - `--target apple-container` selects the preview-only
   `local_vm/apple-container/per-session-vm` target. On Apple Silicon macOS 27
   or later, `--dry-run` prints a reviewed plan and `--doctor` prints
@@ -116,6 +127,19 @@ The GitHub Releases page contains old details that are not in this file.
 
 ### Changed
 
+- The launcher's safe Git wrapper gives git its filter driver overrides as
+  `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, not as `-c` words. Git cuts a
+  `-c` argument at its first equals sign. A driver whose name held one stayed
+  live, and its clean command ran on the host at `session start` and
+  `session diff`. Such a name could also give a command to a second driver
+  (`scripts/workcell`, `scripts/check-pr-shape.sh`).
+- The markdownlint tree no longer overrides `minimatch` and `re2js` to
+  versions below what `markdownlint-cli` and `markdownlint` ask for. The lock
+  now has `minimatch` 11.0.9 and `re2js` 2.9.1, which closes Dependabot alerts
+  34, 35 and 36. Pinned-input checks refuse an override that is not an exact
+  version. They also refuse an override below a range in the lock. The
+  `minimatch` advisory floor is now 11.0.8
+  (`internal/metadatautil/pinnedinputs_node.go`).
 - The provider argument policy of the runtime is now Go code
   (`internal/providerpolicy`). The entrypoint and the provider wrapper run it
   through `workcell-provider-policy` in place of the shell policy functions. A
@@ -170,6 +194,24 @@ The GitHub Releases page contains old details that are not in this file.
   It first snapshots the worktree and prints that id as
   `pre_restore_snapshot_id`. It appends a `session_restore` audit record and
   signs the audit head again.
+- Gemini now runs with `gemini-env-guard.mjs`. A `.env` file can no longer set
+  a variable that the wrapper did not set, even when Gemini reads it again.
+  Node's `process.loadEnvFile` goes through the guard, and a worker thread
+  cannot share the environment.
+  The wrapper sets each Gemini auth variable from the auth env mount, or to an
+  empty value, and never from `~/.gemini/.env`. Container smoke plants `.env` files and
+  checks that none of their variables reaches Gemini
+  (`tests/gemini/env-canary-probe.mjs`).
+- Gemini runs no MCP tool outside yolo mode
+  (`adapters/gemini/admin-policy.toml`).
+- Gemini now reads a root-owned admin policy at
+  `/etc/gemini-cli/policies/workcell.toml`. A policy file or setting that the
+  agent writes can no longer lift Gemini's own prompts or plan-mode limits
+  outside yolo mode (`scripts/container-smoke.sh`). A run with no terminal can
+  no longer enter plan mode. Gemini saves no "always allow" answer and runs no
+  tool discovery command.
+- Outside yolo mode, Gemini runs no subagent
+  (`adapters/gemini/admin-policy.toml`).
 
 ### Security hardening
 
@@ -177,6 +219,12 @@ The X1 baseline audit produced 10 items.
 The fixes are below.
 `docs/security/audit-2026-10.md` lists scope, severity, and the status of each item.
 
+- `publish-pr` (`internal/publishpr/host_exec.go`) now refuses a workspace whose Git directory is not its own `.git` directory.
+  A `.git` file, a `.git` link, or a `commondir` file from the session sent the publication to another repository on the host.
+  It also refuses an alternates file, `info/grafts`, a symbolic link, a FIFO, or a foreign `worktrees/*/commondir` in the Git directory.
+  With `extensions.worktreeConfig` on, it refuses a `config.worktree` file.
+  Publication and `scripts/check-pr-shape.sh` turn off `core.fsmonitor`, replace refs, grafts, the commit-graph, and the multi-pack index.
+  Like the launcher on the safe path, `publish-pr` refuses a linked worktree.
 - Session capture no longer follows container symbolic links on the host (#750).
 - The launcher now refuses a safe-path workspace with a Git `commondir` redirect (#744).
 - The SSH config check parses `Keyword=value` syntax and rejects SSH sources in the workspace (#743).
@@ -198,6 +246,62 @@ The fixes are below.
   existing one with a group or other permission bit to `0700`. It refuses one
   that the user does not own, one with an extended ACL, or a symlink, and never
   changes a symlink target (#945).
+- The Gemini policy now reads arguments as yargs-parser 21 does
+  (`internal/providerpolicy/providerpolicy.go`). It reads each letter of a short
+  option group, also after a value option, so `-my` and `-pyes` no longer turn
+  on `--yolo`. It reads `--y` as `-y`, `--yolo.x` as `--yolo`, and `--yolo_-`
+  as `--yolo`. A `--` right after `-r` or `-w` no longer ends the check,
+  because yargs takes it as that option's value.
+- The Gemini policy now refuses `--skip-trust`, as Claude refuses
+  `--trust-workspace` (`internal/providerpolicy/providerpolicy.go`,
+  `adapters/gemini/adapter.toml`). Workcell already trusts
+  `/workspace`, and in `breakglass` the option would skip Gemini's own
+  folder-trust flow. The policy also refuses `--no-policy` and the other
+  negated unsafe list options, which yargs reads as the path `false`
+  (`internal/providerpolicy/providerpolicy.go`).
+- The Gemini policy now refuses the options that the Gemini help hides:
+  `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
+  `--is-command` (`internal/providerpolicy/providerpolicy.go`).
+- The provider wrapper now clears `GEMINI_CLI_TRUST_WORKSPACE`, which acts as
+  `--skip-trust`, and the other Gemini variables that turn folder trust off or
+  move its files (`runtime/container/provider-wrapper.sh`).
+- The provider wrapper now sets those Gemini variables to an empty value, so a
+  `.gemini/.env` file cannot set them again
+  (`runtime/container/provider-wrapper.sh`). It does the same for
+  `GEMINI_SYSTEM_MD`, `GEMINI_CLI_EXP_AGENT` and the extension registry.
+- The provider wrapper now pins Gemini's telemetry and OpenTelemetry
+  variables, so a `.env` file cannot turn telemetry on or log prompts to a
+  file (`runtime/container/provider-wrapper.sh`). It also pins the
+  `GEMINI_PROMPT_*` section switches, the log file variables and the
+  authentication and TLS variables that Gemini reads. The OAuth callback and
+  redirect host variables, the Bazel test variables, `DEV`, the Cloud Shell
+  variables and the metadata server variables are pinned too.
+- The launcher now reads the workspace Git index through its safe Git wrapper.
+  A `core.fsmonitor` program in the workspace Git config no longer runs on the
+  host at launch or at `--dry-run`. This closes a gap that X1-09 left
+  (`internal/testkit/security_boundary_test.go`).
+- The launcher now refuses a workspace whose Git index holds a path that is
+  absolute or has a `..` component. Such a path no longer makes a mask remove
+  or replace a host path outside the workspace
+  (`internal/testkit/security_boundary_test.go`).
+- The host `git status`, `git add`, `git switch`, `git fetch` and `git push`
+  that `publish-pr` runs on a workspace no longer start a second git in a
+  nested repository. Thus a program that the Git config of a nested repository
+  names no longer runs on the host, also with `--dry-run`
+  (`internal/publishpr/nested_repository_test.go`).
+- `publish-pr` reads the Git index once into a private copy, and the copy
+  holds all entries of a split index. It stages and commits on that copy. Then
+  it makes the copy the Git index of the workspace. Thus `publish-pr` ignores
+  a nested repository that a session adds to the Git index or to its shared
+  index during `publish-pr`. Changes that the session makes to the Git index
+  during `publish-pr` are lost
+  (`internal/publishpr/nested_repository_test.go`).
+- The `publish-pr --dry-run` plan keeps each byte of a path that is not UTF-8.
+  It writes control and format characters, such as a bidirectional override,
+  as octal escapes (`internal/publishpr/host_exec_test.go`).
+- The Git index that `publish-pr` writes gets the mode that git gives it, from
+  the umask or `core.sharedRepository`
+  (`internal/publishpr/nested_repository_test.go`).
 
 ### Added
 

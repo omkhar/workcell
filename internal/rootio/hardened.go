@@ -114,6 +114,11 @@ func StageAndCreateAt(parent *os.File, name string, data []byte, mode os.FileMod
 	return stageAndPublish(parent, name, bytes.NewReader(data), mode, tempPrefix, true)
 }
 
+// StageAndCreateReaderAt is StageAndCreateAt for content read from source.
+func StageAndCreateReaderAt(parent *os.File, name string, source io.Reader, mode os.FileMode, tempPrefix string) error {
+	return stageAndPublish(parent, name, source, mode, tempPrefix, true)
+}
+
 // stageAndPublish writes a uniquely named sibling with O_EXCL, sets its mode,
 // syncs its contents, publishes it under name, and syncs the parent directory.
 //

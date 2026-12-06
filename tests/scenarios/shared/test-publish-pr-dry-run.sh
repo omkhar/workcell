@@ -173,14 +173,14 @@ if grep -q -- ' add -A ' <<<"${existing_branch_dry_run}"; then
   echo "publish-pr existing branch mode should not stage the worktree" >&2
   exit 1
 fi
-if grep -q -- ' commit --no-verify -S -F ' <<<"${existing_branch_dry_run}"; then
+if grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${existing_branch_dry_run}"; then
   echo "publish-pr existing branch mode should not create another commit" >&2
   exit 1
 fi
-grep -q -- ' fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${existing_branch_dry_run}"
+grep -q -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${existing_branch_dry_run}"
 grep -q -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${existing_branch_dry_run}"
 grep -q -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${existing_branch_dry_run}"
-grep -q -- ' push --no-verify -u origin feature/existing-signed-branch ' <<<"${existing_branch_dry_run}"
+grep -q -- ' push --no-verify --recurse-submodules=no -u origin feature/existing-signed-branch ' <<<"${existing_branch_dry_run}"
 grep -q -- "gh repo view ${ORIGIN} --json nameWithOwner" <<<"${existing_branch_dry_run}"
 grep -q -- "gh pr list -R ${ORIGIN} --base main --head feature/existing-signed-branch --state open --json baseRefName,headRefName,headRepository,isDraft,labels,url --limit 100" <<<"${existing_branch_dry_run}"
 grep -q -- "gh pr create -R ${ORIGIN} --base main --head feature/existing-signed-branch --title Existing\\\\ branch\\\\ title --draft" <<<"${existing_branch_dry_run}"
@@ -273,11 +273,11 @@ grep -q '^publish_base=main$' <<<"${worktree_dry_run}"
 grep -q '^publish_base_mode=main$' <<<"${worktree_dry_run}"
 grep -q '^publish_repo_owned_pr_checks_expected=1$' <<<"${worktree_dry_run}"
 grep -q '^publish_draft=1$' <<<"${worktree_dry_run}"
-grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${worktree_dry_run}"
-grep -q -- 'switch --no-guess -c feature/publish-scenario' <<<"${worktree_dry_run}"
+grep -q -- ' -c core.fsmonitor=false -c core.multiPackIndex=false -c core.useReplaceRefs=false -c core.commitGraph=false -c core.hooksPath=/dev/null -C ' <<<"${worktree_dry_run}"
+grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-scenario' <<<"${worktree_dry_run}"
 grep -q -- ' add -A ' <<<"${worktree_dry_run}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${worktree_dry_run}"
-worktree_fetch_line="$(grep -n -- ' fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${worktree_dry_run}" | cut -d: -f1)"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${worktree_dry_run}"
+worktree_fetch_line="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${worktree_dry_run}" | cut -d: -f1)"
 worktree_signature_line="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${worktree_dry_run}" | cut -d: -f1)"
 worktree_shape_line="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${worktree_dry_run}" | cut -d: -f1)"
 test -n "${worktree_fetch_line}"
@@ -287,7 +287,7 @@ test "${worktree_fetch_line}" -lt "${worktree_signature_line}"
 test "${worktree_signature_line}" -lt "${worktree_shape_line}"
 # Live publish looks up the PR before it picks the shape margin and pushes.
 worktree_pr_list_line="$(grep -n -- "gh pr list -R ${ORIGIN} " <<<"${worktree_dry_run}" | cut -d: -f1)"
-worktree_push_line="$(grep -n -- ' push --no-verify -u origin feature/publish-scenario ' <<<"${worktree_dry_run}" | cut -d: -f1)"
+worktree_push_line="$(grep -n -- ' push --no-verify --recurse-submodules=no -u origin feature/publish-scenario ' <<<"${worktree_dry_run}" | cut -d: -f1)"
 worktree_create_line="$(grep -n -- "gh pr create -R ${ORIGIN} " <<<"${worktree_dry_run}" | cut -d: -f1)"
 test "${worktree_signature_line}" -lt "$(grep -n -- "gh repo view ${ORIGIN} " <<<"${worktree_dry_run}" | cut -d: -f1)"
 test "${worktree_pr_list_line}" -lt "${worktree_shape_line}"
@@ -295,7 +295,7 @@ test "${worktree_shape_line}" -lt "${worktree_push_line}"
 test "${worktree_push_line}" -lt "${worktree_create_line}"
 grep -q -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${worktree_dry_run}"
 grep -q -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${worktree_dry_run}"
-grep -q -- ' push --no-verify -u origin feature/publish-scenario ' <<<"${worktree_dry_run}"
+grep -q -- ' push --no-verify --recurse-submodules=no -u origin feature/publish-scenario ' <<<"${worktree_dry_run}"
 grep -q -- "gh pr create -R ${ORIGIN} --base main --head feature/publish-scenario --title Scenario\\\\ PR\\\\ title --draft --body-file" <<<"${worktree_dry_run}"
 
 certified_adapter_dry_run="$("${ROOT_DIR}/scripts/workcell" publish-pr \
@@ -321,10 +321,10 @@ index_dry_run="$("${ROOT_DIR}/scripts/workcell" publish-pr \
 
 grep -q '^publish_snapshot=index$' <<<"${index_dry_run}"
 grep -q '^publish_branch=feature/publish-index$' <<<"${index_dry_run}"
-grep -q -- ' -c core.hooksPath=/dev/null -C ' <<<"${index_dry_run}"
-grep -q -- 'switch --no-guess -c feature/publish-index' <<<"${index_dry_run}"
-grep -q -- ' commit --no-verify -S -F ' <<<"${index_dry_run}"
-index_fetch_line="$(grep -n -- ' fetch --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${index_dry_run}" | cut -d: -f1)"
+grep -q -- ' -c core.fsmonitor=false -c core.multiPackIndex=false -c core.useReplaceRefs=false -c core.commitGraph=false -c core.hooksPath=/dev/null -C ' <<<"${index_dry_run}"
+grep -q -- 'switch --quiet --no-recurse-submodules --no-guess -c feature/publish-index' <<<"${index_dry_run}"
+grep -q -- ' commit --no-verify --allow-empty -S -F ' <<<"${index_dry_run}"
+index_fetch_line="$(grep -n -- ' fetch --no-recurse-submodules --no-tags --prune origin +refs/heads/main:refs/remotes/origin/main' <<<"${index_dry_run}" | cut -d: -f1)"
 index_signature_line="$(grep -n -- 'check-publish-commit-signatures\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD' <<<"${index_dry_run}" | cut -d: -f1)"
 index_shape_line="$(grep -n -- 'check-pr-shape\.sh --repo-root .* --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 8 --max-binaries 0' <<<"${index_dry_run}" | cut -d: -f1)"
 test -n "${index_fetch_line}"
@@ -707,10 +707,10 @@ graft_ref_output="$(XDG_CONFIG_HOME="${HOST_XDG_CONFIG_HOME}" bash "${ROOT_DIR}/
 graft_ref_rc=$?
 set -e
 test "${graft_ref_rc}" -eq 2
-grep -q 'publish-pr requires verifiable signed commits' <<<"${graft_ref_output}"
+grep -q 'Remove info/grafts from the Git directory' <<<"${graft_ref_output}"
 test ! -e "${GH_LOG}"
 if git --git-dir="${ORIGIN}" show-ref --verify --quiet refs/heads/feature/graft-ref; then
-  echo "publish-pr should ignore workspace grafts during signature checks" >&2
+  echo "publish-pr should refuse a workspace with info/grafts" >&2
   exit 1
 fi
 rm -f "${graft_file}"

@@ -609,6 +609,7 @@ func GenerateControlPlaneManifest(rootDir, outputPath string) error {
 		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/.gemini/settings.json", RuntimePath: "/opt/workcell/adapters/gemini/.gemini/settings.json"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/GEMINI.md", RuntimePath: "/opt/workcell/adapters/gemini/GEMINI.md"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/system-settings.json", RuntimePath: "/opt/workcell/adapters/gemini/system-settings.json"},
+		{Kind: "adapter-baseline", RepoPath: "adapters/gemini/admin-policy.toml", RuntimePath: "/opt/workcell/adapters/gemini/admin-policy.toml"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/opencode/README.md", RuntimePath: "/opt/workcell/adapters/opencode/README.md"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/amp/README.md", RuntimePath: "/opt/workcell/adapters/amp/README.md"},
 		{Kind: "adapter-baseline", RepoPath: "adapters/goose/README.md", RuntimePath: "/opt/workcell/adapters/goose/README.md"},
@@ -624,11 +625,13 @@ func GenerateControlPlaneManifest(rootDir, outputPath string) error {
 		{Kind: "runtime-control-plane", RepoPath: "runtime/container/home-control-plane.sh", RuntimePath: "/usr/local/libexec/workcell/home-control-plane.sh"},
 		{Kind: "runtime-control-plane", RepoPath: "runtime/container/bin/node", RuntimePath: "/usr/local/libexec/workcell/node-wrapper.sh"},
 		{Kind: "runtime-control-plane", RepoPath: "runtime/container/provider-wrapper.sh", RuntimePath: "/usr/local/libexec/workcell/provider-wrapper.sh"},
+		{Kind: "runtime-control-plane", RepoPath: "runtime/container/gemini-env-guard.mjs", RuntimePath: "/usr/local/libexec/workcell/gemini-env-guard.mjs"},
 		{Kind: "runtime-control-plane", RepoPath: "runtime/container/public-node-guard.mjs", RuntimePath: "/usr/local/libexec/workcell/public-node-guard.mjs"},
 		{Kind: "runtime-control-plane", RepoPath: "runtime/container/runtime-user.sh", RuntimePath: "/usr/local/libexec/workcell/runtime-user.sh"},
 		{Kind: "runtime-control-plane", RepoPath: "adapters/claude/managed-settings.json", RuntimePath: "/etc/claude-code/managed-settings.json"},
 		{Kind: "runtime-control-plane", RepoPath: "adapters/codex/requirements.toml", RuntimePath: "/etc/codex/requirements.toml"},
 		{Kind: "runtime-control-plane", RepoPath: "adapters/gemini/system-settings.json", RuntimePath: "/etc/gemini-cli/settings.json"},
+		{Kind: "runtime-control-plane", RepoPath: "adapters/gemini/admin-policy.toml", RuntimePath: "/etc/gemini-cli/policies/workcell.toml"},
 	}
 
 	renderedHost := make([]map[string]any, 0, len(hostArtifacts))
@@ -790,6 +793,8 @@ func ControlPlaneParityRows(manifestPath string) ([]string, error) {
 		{label: "claude-managed-settings", runtimePath: "/etc/claude-code/managed-settings.json"},
 		{label: "codex-requirements", runtimePath: "/etc/codex/requirements.toml"},
 		{label: "gemini-system-settings", runtimePath: "/etc/gemini-cli/settings.json"},
+		{label: "gemini-env-guard", runtimePath: "/usr/local/libexec/workcell/gemini-env-guard.mjs"},
+		{label: "gemini-admin-policy", runtimePath: "/etc/gemini-cli/policies/workcell.toml"},
 		{label: "development-wrapper", runtimePath: "/usr/local/libexec/workcell/development-wrapper.sh"},
 		{label: "detached-stdin-wrapper", runtimePath: "/usr/local/libexec/workcell/detached-stdin-wrapper.sh"},
 		{label: "sudo-wrapper", runtimePath: "/usr/local/libexec/workcell/sudo-wrapper.sh"},

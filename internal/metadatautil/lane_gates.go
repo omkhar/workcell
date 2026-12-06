@@ -10,11 +10,14 @@ import (
 
 // laneGating is what laneGates learns of a body's commands, as laneScan reads
 // them: each one's words as laneGateWords gives them, whether its failure
-// fails the body, and whether it runs whenever the body runs.
+// fails the body, and whether it runs whenever the body runs. index holds,
+// by laneWordsKey of each words, whether any command with them gates and
+// whether any runs whenever the body runs.
 type laneGating struct {
 	norms   [][]string
 	gates   []bool
 	certain []bool
+	index   map[string][2]bool
 }
 
 // find reports whether a command, as EveryShellCommand gives it, is one the
@@ -23,12 +26,11 @@ type laneGating struct {
 // spell as EveryShellCommand does, as one xargs or find runs, is neither.
 func (gating laneGating) find(words []string) (gated, certain bool) {
 	norm := laneGateWords(words)
-	for at, each := range gating.norms {
-		if len(norm) > 0 && slices.Equal(each, norm) {
-			gated, certain = gated || gating.gates[at], certain || gating.certain[at]
-		}
+	if len(norm) == 0 {
+		return false, false
 	}
-	return gated, certain
+	found := gating.index[laneWordsKey(norm)]
+	return found[0], found[1]
 }
 
 // laneGateWords returns a command's words past its reserved words,
@@ -92,6 +94,9 @@ func laneGates(body string, errexit, pipefail bool, libraries []laneLibrary, cut
 	on := map[string]bool{"errexit": errexit, "pipefail": pipefail}
 	for at, each := range scanned {
 		scopes, lost, words, _ := cases.read(each, &nesting)
+		if nesting.deep() { // laneReadable refuses such a body before LaneScripts reads its gates; this keeps laneGates closed on its own
+			return laneGating{norms: make([][]string, len(scanned)), gates: make([]bool, len(scanned)), certain: make([]bool, len(scanned))} // as for a scan it cannot complete
+		}
 		state := laneGateState{held: nesting.at, function: nesting.function(scopes), lost: lost || each.nested, errexit: on["errexit"], pipefail: on["pipefail"]}
 		if each.follows != "|" && each.follows != "|&" {
 			negated = false
@@ -150,6 +155,11 @@ func laneGates(body string, errexit, pipefail bool, libraries []laneLibrary, cut
 		state := read.states[at]
 		gating.gates[at] = read.gates(at)
 		gating.certain[at] = !state.lost && len(state.held) == 0 && !each.conditional && at < cut
+	}
+	gating.index = map[string][2]bool{}
+	for at, norm := range gating.norms {
+		key := laneWordsKey(norm)
+		gating.index[key] = [2]bool{gating.index[key][0] || gating.gates[at], gating.index[key][1] || gating.certain[at]}
 	}
 	return gating
 }

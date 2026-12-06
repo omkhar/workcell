@@ -934,9 +934,25 @@ func TestCheckPinnedInputsRejectsInvalidValidatorToolDigests(t *testing.T) {
 	}
 }
 
+// currentMarkdownlintVersion reads the one markdownlint pin, so these tests
+// need no edit when Dependabot moves it.
+func currentMarkdownlintVersion(tb testing.TB) string {
+	tb.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "tools", "markdownlint", "package.json"))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	var manifest struct{ Dependencies map[string]string }
+	if err := json.Unmarshal(data, &manifest); err != nil || manifest.Dependencies["markdownlint-cli"] == "" {
+		tb.Fatalf("tools/markdownlint/package.json has no markdownlint-cli pin: %v", err)
+	}
+	return manifest.Dependencies["markdownlint-cli"]
+}
+
 func TestCheckPinnedInputsRejectsMarkdownlintPinDrift(t *testing.T) {
 	t.Parallel()
 
+	version := currentMarkdownlintVersion(t)
 	for _, tc := range []struct {
 		name         string
 		relativePath string
@@ -947,14 +963,28 @@ func TestCheckPinnedInputsRejectsMarkdownlintPinDrift(t *testing.T) {
 		{
 			name:         "package-json",
 			relativePath: "tools/markdownlint/package.json",
-			old:          `"markdownlint-cli": "0.50.0"`,
+			old:          `"markdownlint-cli": "` + version + `"`,
 			new:          `"markdownlint-cli": "0.48.0"`,
 			want:         "markdownlint-cli version must match",
 		},
 		{
+			name:         "package-json-range",
+			relativePath: "tools/markdownlint/package.json",
+			old:          `"markdownlint-cli": "` + version + `"`,
+			new:          `"markdownlint-cli": "^` + version + `"`,
+			want:         "must pin markdownlint-cli to an exact release",
+		},
+		{
+			name:         "package-json-line",
+			relativePath: "tools/markdownlint/package.json",
+			old:          `    "markdownlint-cli": "` + version + `"`,
+			new:          `"markdownlint-cli": "` + version + `"`,
+			want:         "must pin markdownlint-cli on its own line",
+		},
+		{
 			name:         "package-lock-dependency",
 			relativePath: "tools/markdownlint/package-lock.json",
-			old:          `"markdownlint-cli": "0.50.0"`,
+			old:          `"markdownlint-cli": "` + version + `"`,
 			new:          `"markdownlint-cli": "0.48.0"`,
 			want:         "markdownlint-cli version must match",
 		},
@@ -962,16 +992,40 @@ func TestCheckPinnedInputsRejectsMarkdownlintPinDrift(t *testing.T) {
 			name:         "package-lock-entry",
 			relativePath: "tools/markdownlint/package-lock.json",
 			old: `"node_modules/markdownlint-cli": {
-      "version": "0.50.0"`,
+      "version": "` + version + `"`,
 			new: `"node_modules/markdownlint-cli": {
       "version": "0.48.0"`,
 			want: "locked markdownlint-cli package version",
+		},
+		{
+			name:         "dockerfile-repeats-pin",
+			relativePath: "tools/validator/Dockerfile",
+			old:          "ARG DEADCODE_VERSION=",
+			new:          "ARG MARKDOWNLINT_VERSION=" + version + "\nARG DEADCODE_VERSION=",
+			want:         "must not repeat the markdownlint version",
+		},
+		{
+			name:         "dockerfile-skips-check",
+			relativePath: "tools/validator/Dockerfile",
+			old:          `test "$(markdownlint --version)" = `,
+			new:          `test "$(markdownlint --version)" != `,
+			want:         "must check the installed markdownlint against the locked version",
+		},
+		{
+			name:         "install-script-repeats-pin",
+			relativePath: "scripts/install-dev-tools.sh",
+			old:          `MARKDOWNLINT_VERSION="$(sed -n`,
+			new:          `MARKDOWNLINT_VERSION="` + version + `"\nX="$(sed -n`,
+			want:         "must read MARKDOWNLINT_VERSION from",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			cfg := rewritePinnedInputsFixtureFile(t, tc.relativePath, func(content string) string {
+				if !strings.Contains(content, tc.old) {
+					t.Fatalf("%s has no %q", tc.relativePath, tc.old)
+				}
 				return strings.Replace(content, tc.old, tc.new, 1)
 			})
 			requirePinnedInputsErrorContains(t, cfg, tc.want)
@@ -985,8 +1039,8 @@ func TestCheckPinnedInputsRejectsMarkdownlintAdvisoryFloorRegression(t *testing.
 	for _, tc := range []struct{ name, old, new string }{
 		{"brace-expansion", `"version": "5.0.12"`, `"version": "5.0.9"`},
 		{"markdown-it", `"version": "15.0.3"`, `"version": "15.0.2"`},
-		{"minimatch", `"version": "11.0.5"`, `"version": "10.2.6"`},
-		{"re2js", `"version": "2.8.8"`, `"version": "2.8.6"`},
+		{"minimatch", `"version": "11.0.9"`, `"version": "11.0.7"`},
+		{"re2js", `"version": "2.9.1"`, `"version": "2.8.6"`},
 		{"smol-toml", `"version": "1.9.1"`, `"version": "1.8.0"`},
 		{"js-yaml", `"version": "5.5.0"`, `"version": "5.2.2"`},
 		{"katex", `"version": "0.18.2"`, `"version": "0.18.1"`},
@@ -1003,6 +1057,31 @@ func TestCheckPinnedInputsRejectsMarkdownlintAdvisoryFloorRegression(t *testing.
 				return content[:idx] + strings.Replace(content[idx:], tc.old, tc.new, 1)
 			})
 			requirePinnedInputsErrorContains(t, cfg, "must lock "+tc.name)
+		})
+	}
+}
+
+func TestCheckPinnedInputsRejectsStaleMarkdownlintOverride(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, old, new, want string }{
+		{"downgrade below the dependent range", `"katex": "0.18.2"`, `"katex": "0.18.2",
+    "minimatch": "11.0.5"`, "overrides minimatch to 11.0.5, below the \"~11.0.9\""},
+		{"downgrade below an exact dependency", `"katex": "0.18.2"`, `"katex": "0.18.2",
+    "re2js": "2.8.8"`, "overrides re2js to 2.8.8, below the \"2.9.1\""},
+		{"range instead of a version", `"katex": "0.18.2"`, `"katex": "^0.18.2"`, "must override katex with an exact MAJOR.MINOR.PATCH version"},
+		{"nested override", `"katex": "0.18.2"`, `"katex": {"commander": "8.3.0"}`, "must override katex with an exact MAJOR.MINOR.PATCH version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg := rewritePinnedInputsFixtureFile(t, "tools/markdownlint/package.json", func(content string) string {
+				if !strings.Contains(content, tc.old) {
+					t.Fatalf("package.json has no %q", tc.old)
+				}
+				return strings.Replace(content, tc.old, tc.new, 1)
+			})
+			requirePinnedInputsErrorContains(t, cfg, tc.want)
 		})
 	}
 }

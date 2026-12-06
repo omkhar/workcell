@@ -108,9 +108,12 @@ func subcommands() []subcommand {
 		{"apply-provider-bump-plan", "PLAN_PATH POLICY_PATH DOCKERFILE PROVIDERS_PACKAGE_JSON UNCERTIFIED_PROVIDERS_PACKAGE_JSON", 5, 5, cmdApplyProviderBumpPlan},
 		{"verify-goose-release", "DOCKERFILE", 1, 1, cmdVerifyGooseRelease},
 		{"prepare-codex-subcommand-fixture", "VERSION FIXTURE_PATH OUTPUT_PATH", 3, 3, cmdPrepareCodexSubcommandFixture},
-		{"flag-inventory", "plan|check|restamp ROOT | compare|write ROOT ID HELP_FILE...", 2, -1, cmdFlagInventory},
+		{"flag-inventory", "plan|check|restamp ROOT | compare|write ROOT ID HELP_FILE... | reconcile ROOT HELP_DIR", 2, -1, cmdFlagInventory},
+		{"env-inventory", "check ROOT | compare|write ROOT BUNDLE_DIR | scan BUNDLE_DIR", 2, 3, cmdEnvInventory},
 		{"refresh-action-inputs", "[--check] ROOT | --verify BASE ROOT", 1, 3, cmdRefreshActionInputs},
 		{"fixture-patch", "ROOT", 1, 1, cmdFixturePatch},
+		{"dependabot-inputs", "MAIN_ROOT", 1, 1, cmdDependabotInputs},
+		{"bot-merge", "MAIN_ROOT", 1, 1, cmdBotMerge},
 		{"resolve-debian-bootstrap", "SNAPSHOT", 1, 1, cmdResolveDebianBootstrap},
 		{"inspect-debian-bootstrap", "MANIFEST_PATH", 1, 1, cmdInspectDebianBootstrap},
 		{"apply-debian-bootstrap", "PLAN_PATH REPO_ROOT", 2, 2, cmdApplyDebianBootstrap},
@@ -647,6 +650,26 @@ func cmdFixturePatch(args []string) error {
 	return err
 }
 
+func cmdDependabotInputs(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	inputs, err := metadatautil.NewDependabotInputsFromEnv(args[0], os.Stdout)
+	if err != nil {
+		return err
+	}
+	return inputs.Run(ctx)
+}
+
+func cmdBotMerge(args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	merge, err := metadatautil.NewBotMergeFromEnv(args[0], os.Stdout)
+	if err != nil {
+		return err
+	}
+	return merge.Merge(ctx)
+}
+
 func cmdFlagInventory(args []string) error {
 	action, root := args[0], args[1]
 	switch {
@@ -664,8 +687,33 @@ func cmdFlagInventory(args []string) error {
 		return metadatautil.CompareFlagFixture(root, args[2], args[3:])
 	case action == "write" && len(args) >= 4:
 		return metadatautil.WriteFlagFixture(root, args[2], args[3:])
+	case action == "reconcile" && len(args) == 3:
+		log, err := metadatautil.ReconcileFlagInventory(root, args[2])
+		if _, werr := os.Stdout.WriteString(log); err == nil {
+			err = werr
+		}
+		return err
 	}
-	return &cliexit.ExitCodeError{Code: 2, Message: "usage: workcell-citools flag-inventory plan|check|restamp ROOT | compare|write ROOT ID HELP_FILE..."}
+	return &cliexit.ExitCodeError{Code: 2, Message: "usage: workcell-citools flag-inventory plan|check|restamp ROOT | compare|write ROOT ID HELP_FILE... | reconcile ROOT HELP_DIR"}
+}
+
+func cmdEnvInventory(args []string) error {
+	action, root := args[0], args[1]
+	switch {
+	case action == "check" && len(args) == 2:
+		return metadatautil.CheckEnvInventory(root)
+	case action == "compare" && len(args) == 3:
+		return metadatautil.CompareEnvInventory(root, args[2])
+	case action == "write" && len(args) == 3:
+		return metadatautil.WriteEnvInventory(root, args[2])
+	case action == "scan" && len(args) == 2:
+		entries, err := metadatautil.ReadBundleEnv(root)
+		for _, entry := range entries {
+			fmt.Println(strings.TrimRight(strings.TrimSuffix(fmt.Sprint(entry.Kind, "\t", metadatautil.EscapeEnvField(entry.Key), "\t", entry.Count), "\t0")+"\t"+entry.Context, "\t"))
+		}
+		return err
+	}
+	return &cliexit.ExitCodeError{Code: 2, Message: "usage: workcell-citools env-inventory check ROOT | compare|write ROOT BUNDLE_DIR | scan BUNDLE_DIR"}
 }
 
 func cmdGenerateBuildInputManifest(args []string) error {

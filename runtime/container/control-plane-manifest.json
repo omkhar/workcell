@@ -2,11 +2,11 @@
   "host_artifacts": [
     {
       "repo_path": "scripts/workcell",
-      "sha256": "2894dfdea304e08441f64acb64b57c5e2b3ba7e5653abdd5459c72fcea6a6444"
+      "sha256": "abea538c5410091797e01ff955038d35514025451e52ad5f44a481387f484f7d"
     },
     {
       "repo_path": "scripts/check-publish-commit-signatures.sh",
-      "sha256": "864c914e668d2949392f2bde0624962b52900c3caf4a4dddfb224beb4e1c4054"
+      "sha256": "1d23cf9f765077db2f3342241dd892d2399102cc7b59d45826d61c8bd1cb5a57"
     },
     {
       "repo_path": "scripts/lib/extract_direct_mounts",
@@ -186,7 +186,13 @@
       "kind": "adapter-baseline",
       "repo_path": "adapters/gemini/system-settings.json",
       "runtime_path": "/opt/workcell/adapters/gemini/system-settings.json",
-      "sha256": "6f2c4a77946eafca9cc7947652fa066104de96c88ab63e9c9421a39a102bb90f"
+      "sha256": "d92d282284b3ed52878afd568a776b39909bfb2184c5b9a55a32cf83bf50462d"
+    },
+    {
+      "kind": "adapter-baseline",
+      "repo_path": "adapters/gemini/admin-policy.toml",
+      "runtime_path": "/opt/workcell/adapters/gemini/admin-policy.toml",
+      "sha256": "07aea0708740b695e6077fef5bf08dc905b7d48fa404de5ee589b085799c317f"
     },
     {
       "kind": "adapter-baseline",
@@ -264,7 +270,7 @@
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/home-control-plane.sh",
       "runtime_path": "/usr/local/libexec/workcell/home-control-plane.sh",
-      "sha256": "b8836c828b03658ebe818f830b03c65b83d6b5c18899bd8ad132b7aa2af8fee1"
+      "sha256": "d13eecec49ee4dfe63f85bf2b0b77808150d5fa7591a1390f6bd89ac89ee46f2"
     },
     {
       "kind": "runtime-control-plane",
@@ -276,7 +282,13 @@
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/provider-wrapper.sh",
       "runtime_path": "/usr/local/libexec/workcell/provider-wrapper.sh",
-      "sha256": "5c0ac14c1c609eaf1b97a2f3b651716f141e271ffbae5eab99c2411a91c61248"
+      "sha256": "060fdd7f9277742e0c0ea0b98b5b49768c2685577bbaa0d71d7b755ff7877633"
+    },
+    {
+      "kind": "runtime-control-plane",
+      "repo_path": "runtime/container/gemini-env-guard.mjs",
+      "runtime_path": "/usr/local/libexec/workcell/gemini-env-guard.mjs",
+      "sha256": "6c489df68cfd44e2a031caf6f82c9cf0c17f47ff2b3e5d44c9d5222e81232a96"
     },
     {
       "kind": "runtime-control-plane",
@@ -306,7 +318,13 @@
       "kind": "runtime-control-plane",
       "repo_path": "adapters/gemini/system-settings.json",
       "runtime_path": "/etc/gemini-cli/settings.json",
-      "sha256": "6f2c4a77946eafca9cc7947652fa066104de96c88ab63e9c9421a39a102bb90f"
+      "sha256": "d92d282284b3ed52878afd568a776b39909bfb2184c5b9a55a32cf83bf50462d"
+    },
+    {
+      "kind": "runtime-control-plane",
+      "repo_path": "adapters/gemini/admin-policy.toml",
+      "runtime_path": "/etc/gemini-cli/policies/workcell.toml",
+      "sha256": "07aea0708740b695e6077fef5bf08dc905b7d48fa404de5ee589b085799c317f"
     }
   ],
   "schema_version": 2

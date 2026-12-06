@@ -119,3 +119,70 @@ func TestUpstreamRefreshAppID(t *testing.T) {
 		}
 	}
 }
+
+func TestHostedControlsBotMergeRulesets(t *testing.T) {
+	const pattern = "refs/heads/codex/upstream-refresh-*"
+	policy := func(include string, actors []any, ids ...any) map[string]any {
+		return map[string]any{"bot_merge_rulesets": map[string]any{"w": map[string]any{"include": include, "ids": ids, "bypass_actors": actors}}}
+	}
+	actors := []any{"RepositoryRole:5", "Integration:5150266"}
+	include := func(includes, excludes []any) func(map[string]any) {
+		return func(r map[string]any) {
+			r["conditions"] = map[string]any{"ref_name": map[string]any{"include": includes, "exclude": excludes}}
+		}
+	}
+	for name, tc := range map[string]struct {
+		edit   func(map[string]any)
+		policy map[string]any
+		ok     bool
+	}{
+		"passes a pinned ruleset":       {ok: true},
+		"passes no pin":                 {policy: policy(pattern, actors), ok: true},
+		"passes no table":               {policy: map[string]any{}, ok: true},
+		"fails a ruleset not on GitHub": {policy: policy(pattern, actors, 8)},
+		"fails a pin that is no number": {policy: policy(pattern, actors, "7")},
+		"fails an empty include": {policy: policy("", actors, 7), edit: func(r map[string]any) {
+			r["conditions"] = map[string]any{"ref_name": map[string]any{"include": []any{""}}}
+		}},
+		"fails an empty actor list":     {policy: policy(pattern, nil, 7), edit: func(r map[string]any) { r["bypass_actors"] = []any{} }},
+		"fails an actor of no string":   {policy: policy(pattern, append([]any{5}, actors...), 7)},
+		"fails a ruleset not enforced":  {edit: func(r map[string]any) { r["enforcement"] = "evaluate" }},
+		"fails a tag ruleset":           {edit: func(r map[string]any) { r["target"] = "tag" }},
+		"fails all branches":            {edit: include([]any{"refs/heads/**"}, nil)},
+		"fails a wider include":         {edit: include([]any{"refs/heads/codex/*"}, nil)},
+		"fails another casing":          {edit: include([]any{"refs/heads/Codex/upstream-refresh-*"}, nil)},
+		"fails a trailing slash":        {edit: include([]any{pattern + "/"}, nil)},
+		"fails a second include":        {edit: include([]any{pattern, "refs/heads/main"}, nil)},
+		"fails an exclude":              {edit: include([]any{pattern}, []any{pattern + "a"})},
+		"fails an empty exclude":        {edit: include([]any{pattern}, []any{""})},
+		"fails an include of no string": {edit: include([]any{5}, nil)},
+		"fails no conditions":           {edit: func(r map[string]any) { delete(r, "conditions") }},
+		"fails a missing deletion rule": {edit: func(r map[string]any) { r["rules"] = r["rules"].([]any)[:2] }},
+		"fails fetch and merge on update": {edit: func(r map[string]any) {
+			r["rules"].([]any)[1].(map[string]any)["parameters"] = map[string]any{"update_allows_fetch_and_merge": true}
+		}},
+		"fails an extra bypass actor": {edit: func(r map[string]any) {
+			r["bypass_actors"] = append(r["bypass_actors"].([]any), bypassActor("Team", "always", 9))
+		}},
+		"fails a missing bypass actor":  {edit: func(r map[string]any) { r["bypass_actors"] = r["bypass_actors"].([]any)[:1] }},
+		"fails another actor type":      {edit: func(r map[string]any) { r["bypass_actors"].([]any)[0] = bypassActor("Team", "always", 5150266) }},
+		"fails a hidden bypass list":    {edit: func(r map[string]any) { delete(r, "bypass_actors") }},
+		"fails a malformed bypass list": {edit: func(r map[string]any) { r["bypass_actors"] = "x" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ruleset := map[string]any{"id": float64(7), "enforcement": "active", "target": "branch",
+				"conditions":    map[string]any{"ref_name": map[string]any{"include": []any{pattern}, "exclude": []any{}}},
+				"rules":         []any{map[string]any{"type": "creation"}, map[string]any{"type": "update", "parameters": map[string]any{"update_allows_fetch_and_merge": false}}, map[string]any{"type": "deletion"}},
+				"bypass_actors": []any{bypassActor("Integration", "always", 5150266), bypassActor("RepositoryRole", "always", 5)}}
+			if tc.edit != nil {
+				tc.edit(ruleset)
+			}
+			if tc.policy == nil {
+				tc.policy = policy(pattern, actors, 7)
+			}
+			if err := verifyBotMergeRulesets([]any{"x", map[string]any{"id": float64(6)}, ruleset}, tc.policy, "o/r"); (err == nil) != tc.ok {
+				t.Fatalf("verifyBotMergeRulesets() = %v, want ok %v", err, tc.ok)
+			}
+		})
+	}
+}

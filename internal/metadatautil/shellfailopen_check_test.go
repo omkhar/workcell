@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/omkhar/workcell/internal/metadatautil"
 )
@@ -723,8 +722,9 @@ func TestCheckShellFailOpenReadsTheShebangInterpreter(t *testing.T) {
 
 // The pipefail reader shares one budget linear in a command's length across
 // every eval it reads, at most eight deep, so a chain of evals costs no more
-// than a fixed multiple of its text. Each shape's time for four times the text
-// may not exceed eight times its time, in three attempts in a row.
+// than a fixed multiple of its text. Each shape's work for four times the text,
+// counted rather than timed (see RequireLinearShellWork), may not exceed eight
+// times its work.
 func TestShellFailOpenFindingsWorkGrowsLinearly(t *testing.T) {
 	shapes := map[string]func(n int) string{
 		"command eval": func(n int) string { return strings.Repeat("command eval ", n) + "true\n" },
@@ -742,27 +742,10 @@ func TestShellFailOpenFindingsWorkGrowsLinearly(t *testing.T) {
 	}
 	for name, shape := range shapes {
 		t.Run(name, func(t *testing.T) {
-			measure := func(n int) time.Duration {
+			metadatautil.RequireLinearShellWork(t, "ShellFailOpenFindings()", 1024, func(n int) func() {
 				script := "#!/bin/bash\n" + shape(n)
-				best := time.Duration(1 << 62)
-				for range 3 {
-					start := time.Now()
-					_, _ = metadatautil.ShellFailOpenFindings(script)
-					best = min(best, time.Since(start))
-				}
-				return best
-			}
-			n := 64
-			for ; measure(n) < 20*time.Millisecond && len(shape(4*n)) < 1<<19; n *= 2 {
-			}
-			for range 3 {
-				small, large := measure(n), measure(4*n)
-				if large <= 8*small {
-					return
-				}
-				t.Logf("ShellFailOpenFindings() took %v at %d and %v at %d", small, n, large, 4*n)
-			}
-			t.Fatalf("ShellFailOpenFindings() took more than eight times as long for four times the text in three attempts")
+				return func() { _, _ = metadatautil.ShellFailOpenFindings(script) }
+			})
 		})
 	}
 }

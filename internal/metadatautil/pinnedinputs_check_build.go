@@ -20,7 +20,7 @@ func (check *pinnedInputsCheck) validateFoundationalPins() error {
 	}
 	return validateNodeMarkdownlintPinnedInputs(
 		check.cfg, check.validatorDockerfile, check.installDevToolsScript,
-		check.markdownlintPackageJSON, check.paths.markdownlintJSON,
+		check.markdownlintPackageJSONText, check.markdownlintPackageJSON, check.paths.markdownlintJSON,
 		check.markdownlintPackageLock, check.paths.markdownlintLock,
 		check.paths.installDevTools, check.validateRepoScript, check.paths.validateRepo,
 	)

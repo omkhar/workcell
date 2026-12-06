@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -495,6 +497,73 @@ func TestCheckPRShapeCountsRenameDestinationArea(t *testing.T) {
 	}
 }
 
+// TestCheckPRShapeIgnoresReplaceRefs: the session can write refs/replace. A
+// replace ref that swaps the head commit for one that changes fewer files
+// would make the shape gate count the wrong diff, while the push still sends
+// the real commit.
+func TestCheckPRShapeIgnoresReplaceRefs(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	if output, err := exec.Command("git", "init", "--bare", origin).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v output=%q", err, string(output))
+	}
+	if output, err := exec.Command("git", "init", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v output=%q", err, string(output))
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v output=%q", args, err, string(output))
+		}
+		return strings.TrimSpace(string(output))
+	}
+
+	runGit("config", "user.name", "Workcell Test")
+	runGit("config", "user.email", "workcell-test@example.com")
+	runGit("config", "commit.gpgsign", "false")
+	runGit("remote", "add", "origin", origin)
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "tracked.txt")
+	runGit("commit", "-m", "init")
+	runGit("branch", "-M", "main")
+	runGit("push", "-u", "origin", "main")
+	runGit("switch", "-c", "feature/small")
+	if err := os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("small\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("commit", "-am", "one file")
+	small := runGit("rev-parse", "HEAD")
+	runGit("switch", "-c", "feature/wide", "main")
+	for _, area := range []string{"a", "b", "c"} {
+		if err := os.MkdirAll(filepath.Join(repo, area), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(repo, area, "file.txt"), []byte(area+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit("add", "-A")
+	runGit("commit", "-m", "three areas")
+	runGit("replace", runGit("rev-parse", "HEAD"), small)
+
+	scriptPath := filepath.Join(repoRoot(t), "scripts", "check-pr-shape.sh")
+	code, output := runBashProbe(t, `set -euo pipefail
+`+ShellQuote(scriptPath)+` --repo-root `+ShellQuote(repo)+` --base-ref refs/remotes/origin/main --head-ref HEAD --max-files 25 --max-lines 1200 --max-areas 1 --max-binaries 0
+`, nil)
+	if code == 0 {
+		t.Fatalf("check-pr-shape counted the replaced commit, not the head: %q", output)
+	}
+	if !strings.Contains(output, "changed_areas=3") {
+		t.Fatalf("check-pr-shape did not count the three areas of the head: %q", output)
+	}
+}
+
 // runtimeStartupPrologueScripts lists the runtime scripts whose prologue must
 // clear BASH_ENV and ENV. Callers start several of them as plain
 // `/bin/bash <script>`, which bypasses the shebang that would otherwise clear
@@ -633,6 +702,15 @@ func TestRuntimeScriptProloguesClearBashStartupFilesForChildren(t *testing.T) {
 	}
 }
 
+// safeGitWrapperProbe gives a probe the launcher's safe Git wrapper, which the
+// index helpers read through, and plain stand-ins for the two host command
+// runners. %[1]s is the launcher path, as in each probe that uses it.
+const safeGitWrapperProbe = `eval "$(sed -n -e '/^workspace_git_filter_override_args() {$/,/^}$/p' -e '/^run_workspace_safe_git_command_in_dir() {$/,/^}$/p' %[1]s)"
+run_clean_host_command() { "$@"; }
+run_clean_host_command_in_dir() { local dir="$1"; shift; (cd "${dir}" && "$@"); }
+HOST_GIT_BIN="$(command -v git)"
+`
+
 // Gemini reads <cwd>/.gemini/.env ahead of the managed ~/.gemini/.env, and
 // advanced.ignoreLocalEnv does not cover that path, so the control-plane mask
 // must not materialize a tracked .gemini/.env.
@@ -644,8 +722,7 @@ func TestWorkcellShadowDirSkipsGeminiDotEnv(t *testing.T) {
 	shadowRoot := t.TempDir()
 	probe := fmt.Sprintf(`set -euo pipefail
 eval "$(sed -n -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^git_index_materialize_regular_file() {$/,/^}$/p' -e '/^git_index_populate_shadow_dir() {$/,/^}$/p' %[1]s)"
-run_clean_host_command() { "$@"; }
-CONTROL_PLANE_SHADOW_ROOT=%[3]s
+`+safeGitWrapperProbe+`CONTROL_PLANE_SHADOW_ROOT=%[3]s
 cd %[2]s
 git init -q
 for dir in .gemini nested/.gemini; do
@@ -679,8 +756,7 @@ func TestGitIndexControlPlaneDirRoots(t *testing.T) {
 	workspace := t.TempDir()
 	probe := fmt.Sprintf(`set -euo pipefail
 eval "$(sed -n -e '/^WORKSPACE_CONTROL_PLANE_DIRS=($/,/^)$/p' -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^git_index_control_plane_dir_roots() {$/,/^}$/p' %[1]s)"
-run_clean_host_command() { "$@"; }
-cd %[2]s
+`+safeGitWrapperProbe+`cd %[2]s
 git init -q
 for path in .amp/settings.json nested/.amp/plugins/p.js .goose/config.yaml x/.agents/plugins/p/hooks.json .codex/config.toml .github/hooks/h.json x/.agents/skills/s.md y/.github/hooks/h.json .ampx/a plain.txt; do
   mkdir -p "$(dirname "${path}")"
@@ -693,6 +769,75 @@ git_index_control_plane_dir_roots %[2]s | LC_ALL=C sort -zu | tr '\0' ' '
 	want := ".amp .codex .github/hooks .goose nested/.amp x/.agents/plugins x/.agents/skills y/.github/hooks "
 	if code != 0 || output != want {
 		t.Fatalf("git_index_control_plane_dir_roots = %q (exit %d), want %q", output, code, want)
+	}
+}
+
+// handMadeGitIndex returns a version 2 Git index that holds one entry with the
+// stored path, as given. Git refuses to add a path that is absolute or has a
+// .. component, so only a hand-made index holds one. The entry names no
+// object, and the trailer holds no checksum: Git reads such an index.
+func handMadeGitIndex(stored string) []byte {
+	index := []byte{'D', 'I', 'R', 'C', 0, 0, 0, 2, 0, 0, 0, 1}
+	entry := make([]byte, 62)
+	entry[26], entry[27] = 0x81, 0xa4 // mode 100644
+	entry[60], entry[61] = byte(len(stored)>>8), byte(len(stored))
+	entry = append(entry, stored...)
+	entry = append(entry, make([]byte, 8-len(entry)%8)...)
+	return append(append(index, entry...), make([]byte, 20)...)
+}
+
+// TestGitIndexReadersRejectUnsafeStoredPaths runs the two readers that turn
+// stored index paths into mask paths on a hand-made index. Git prints a stored
+// path as it is. A mask path that is absolute or has a .. component names a
+// host path outside the staging root, so each reader must fail at such a path
+// and print nothing. A stored path below the workspace is the control.
+func TestGitIndexReadersRejectUnsafeStoredPaths(t *testing.T) {
+	t.Parallel()
+
+	scriptPath := filepath.Join(repoRoot(t), "scripts", "workcell")
+	root := t.TempDir()
+	want := ""
+	for _, test := range []struct {
+		name, stored string
+		unsafe       bool
+	}{
+		{"inside", "inside/.claude/.goosehints", false},
+		{"climbs", "../outside/.claude/.goosehints", true},
+		{"inner", "inside/../../outside/.claude/.goosehints", true},
+		{"absolute", "/outside/.claude/.goosehints", true},
+	} {
+		if err := os.WriteFile(filepath.Join(root, test.name+".index"), handMadeGitIndex(test.stored), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if test.unsafe {
+			want += fmt.Sprintf("%s: git=%s roots= status=1 files= status=1 rejected=2\n", test.name, test.stored)
+		} else {
+			want += fmt.Sprintf("%s: git=%s roots=inside/.claude  status=0 files=%s  status=0 rejected=0\n", test.name, test.stored, test.stored)
+		}
+	}
+	probe := fmt.Sprintf(`set -euo pipefail
+eval "$(sed -n -e '/^WORKSPACE_CONTROL_PLANE_DIRS=($/,/^)$/p' -e '/^WORKSPACE_CONTROL_PLANE_NESTED_FILES=(/p' -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^workspace_control_plane_nested_file_paths() {$/,/^}$/p' -e '/^git_index_control_plane_dir_roots() {$/,/^}$/p' %[1]s)"
+`+safeGitWrapperProbe+`cd %[2]s
+for name in inside climbs inner absolute; do
+  git init -q "${name}"
+  cp "${name}.index" "${name}/.git/index"
+  stored="$(git -C "${name}" ls-files --cached)"
+  roots_status=0
+  roots="$(git_index_control_plane_dir_roots "${PWD}/${name}" 2>"${name}.roots.err" | tr '\0' ' ')" || roots_status=$?
+  files_status=0
+  files="$(workspace_control_plane_nested_file_paths "${PWD}/${name}" 2>"${name}.files.err" | tr '\0' ' ')" || files_status=$?
+  rejected=0
+  for reader in roots files; do
+    if grep -q -F -x "Workcell blocked control-plane shadow materialization: unsafe path in git index rejected: ${stored}" "${name}.${reader}.err"; then
+      rejected=$((rejected + 1))
+    fi
+  done
+  printf '%%s: git=%%s roots=%%s status=%%s files=%%s status=%%s rejected=%%s\n' "${name}" "${stored}" "${roots}" "${roots_status}" "${files}" "${files_status}" "${rejected}"
+done
+`, ShellQuote(scriptPath), ShellQuote(root))
+	code, output := runBashProbe(t, probe, nil)
+	if code != 0 || output != want {
+		t.Fatalf("index readers on hand-made stored paths: exit %d, output:\n%swant:\n%s", code, output, want)
 	}
 }
 
@@ -725,8 +870,7 @@ func TestWorkspaceControlPlaneNestedFilePaths(t *testing.T) {
 	workspace := t.TempDir()
 	probe := fmt.Sprintf(`set -euo pipefail
 eval "$(sed -n -e '/^WORKSPACE_CONTROL_PLANE_NESTED_FILES=(/p' -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^workspace_control_plane_nested_file_paths() {$/,/^}$/p' %[1]s)"
-run_clean_host_command() { "$@"; }
-cd %[2]s
+`+safeGitWrapperProbe+`cd %[2]s
 git init -q
 for path in .goosehints a/b/.goosehints e/.goosehints d/.goosehints.bak; do
   mkdir -p "$(dirname "${path}")"
@@ -746,6 +890,55 @@ workspace_control_plane_nested_file_paths %[2]s | LC_ALL=C sort -zu | tr '\0' ' 
 	want := ".goosehints a/b/.goosehints c/.goosehints e/.goosehints "
 	if code != 0 || output != want {
 		t.Fatalf("workspace_control_plane_nested_file_paths = %q (exit %d), want %q", output, code, want)
+	}
+}
+
+// TestWorkspaceIndexReadsDoNotRunWorkspaceFsmonitor reads the index of a
+// workspace whose own Git config names a core.fsmonitor program, through each
+// launcher helper that reads it. Git runs that program each time it reads an
+// index, and the config is workspace content, so no helper may run it. The
+// control reads the same index with plain git and must run it.
+func TestWorkspaceIndexReadsDoNotRunWorkspaceFsmonitor(t *testing.T) {
+	t.Parallel()
+
+	scriptPath := filepath.Join(repoRoot(t), "scripts", "workcell")
+	workspace := t.TempDir()
+	shadowRoot := t.TempDir()
+	// Git executes the program, so it needs an exec-capable directory.
+	fixtureRoot := shortStartupProbeDir(t)
+	marker := filepath.Join(fixtureRoot, "fsmonitor.marker")
+	program := filepath.Join(fixtureRoot, "fsmonitor.sh")
+	writeExecFile(t, program, []byte("#!/bin/sh\nprintf 'fsmonitor invocation\\n' >>"+ShellQuote(marker)+"\n"), 0o755)
+
+	probe := fmt.Sprintf(`set -euo pipefail
+eval "$(sed -n -e '/^WORKSPACE_CONTROL_PLANE_DIRS=($/,/^)$/p' -e '/^WORKSPACE_CONTROL_PLANE_NESTED_FILES=(/p' -e '/^workspace_is_git_worktree() {$/,/^}$/p' -e '/^git_index_has_path() {$/,/^}$/p' -e '/^git_index_path_mode() {$/,/^}$/p' -e '/^git_index_materialize_regular_file() {$/,/^}$/p' -e '/^git_index_populate_shadow_dir() {$/,/^}$/p' -e '/^workspace_control_plane_nested_file_paths() {$/,/^}$/p' -e '/^git_index_control_plane_dir_roots() {$/,/^}$/p' %[1]s)"
+`+safeGitWrapperProbe+`CONTROL_PLANE_SHADOW_ROOT=%[3]s
+cd %[2]s
+git init -q
+mkdir -p .codex
+printf 'x\n' >.codex/config.toml
+printf 'x\n' >.goosehints
+git add -A
+git config core.fsmonitor %[4]s
+git_index_has_path %[2]s .codex/config.toml
+[[ "$(git_index_path_mode %[2]s .codex/config.toml)" == 100644 ]]
+git_index_materialize_regular_file %[2]s .codex/config.toml %[3]s/files/config.toml
+git_index_populate_shadow_dir %[2]s .codex %[3]s/dirs/.codex
+[[ "$(workspace_control_plane_nested_file_paths %[2]s | LC_ALL=C sort -zu | tr '\0' ' ')" == ".goosehints " ]]
+[[ "$(git_index_control_plane_dir_roots %[2]s | LC_ALL=C sort -zu | tr '\0' ' ')" == ".codex " ]]
+if [[ -e %[5]s ]]; then
+  echo "a launcher index read ran the workspace core.fsmonitor program"
+  exit 1
+fi
+git ls-files >/dev/null
+if [[ ! -e %[5]s ]]; then
+  echo "control: a plain index read did not run the workspace core.fsmonitor program"
+  exit 1
+fi
+`, ShellQuote(scriptPath), ShellQuote(workspace), ShellQuote(shadowRoot), ShellQuote(program), ShellQuote(marker))
+	code, output := runBashProbe(t, probe, nil)
+	if code != 0 {
+		t.Fatalf("launcher index reads on a workspace with core.fsmonitor: exit %d: %s", code, output)
 	}
 }
 
@@ -884,5 +1077,280 @@ printf '%s|%s|%s\n' "${CODEX_CA_CERTIFICATE-unset}" "${SSL_CERT_FILE-unset}" "${
 	code, output := runBashProbe(t, probe, map[string]string{"PROBE_SCRIPT": filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh")})
 	if code != 0 || output != "unset|unset|unset\n" {
 		t.Fatalf("probe = %d %q, want every CA variable cleared", code, output)
+	}
+}
+
+// TestProviderWrapperClearsGeminiTrustEnv proves that the provider wrapper
+// clears each Gemini env variable that skips folder trust, turns it off or
+// moves the seeded settings and trust files, and keeps the others.
+// geminiPinnedEnv lists the env variables that the provider wrapper pins for
+// Gemini to an empty value, so that a .env file cannot set them again.
+var geminiPinnedEnv = []string{
+	"GEMINI_SANDBOX_IMAGE", "GEMINI_SANDBOX_IMAGE_DEFAULT", "GEMINI_SANDBOX_PROXY_COMMAND",
+	"BUILD_SANDBOX", "SANDBOX", "SANDBOX_FLAGS", "SANDBOX_MOUNTS", "SANDBOX_ENV", "SANDBOX_PORTS",
+	"SANDBOX_SET_UID_GID", "SEATBELT_PROFILE",
+	"GEMINI_CLI_TRUST_WORKSPACE", "GEMINI_CLI_TRUSTED_FOLDERS_PATH", "GEMINI_CLI_HOME",
+	"GEMINI_CLI_SYSTEM_SETTINGS_PATH", "GEMINI_CLI_SYSTEM_DEFAULTS_PATH",
+	"GEMINI_CLI_INTEGRATION_TEST", "VITEST", "GEMINI_EXP",
+	"GEMINI_CLI_IDE_AUTH_TOKEN", "GEMINI_CLI_IDE_PID", "GEMINI_CLI_IDE_SERVER_PORT",
+	"GEMINI_CLI_IDE_SERVER_STDIO_ARGS", "GEMINI_CLI_IDE_SERVER_STDIO_COMMAND",
+	"GEMINI_CLI_IDE_WORKSPACE_PATH",
+	"GEMINI_SYSTEM_MD", "GEMINI_WRITE_SYSTEM_MD", "GEMINI_CLI_EXP_AGENT",
+	"GEMINI_CLI_EXTENSION_REGISTRY_URI", "NODE_OPTIONS",
+	"GEMINI_TELEMETRY_ENABLED", "GEMINI_TELEMETRY_TRACES_ENABLED", "GEMINI_TELEMETRY_OTLP_ENDPOINT",
+	"GEMINI_TELEMETRY_OTLP_HEADERS", "GEMINI_TELEMETRY_LOG_PROMPTS", "GEMINI_TELEMETRY_OUTFILE",
+	"GEMINI_TELEMETRY_USE_COLLECTOR", "GEMINI_TELEMETRY_USE_CLI_AUTH", "GEMINI_PROMPT_AGENTCONTEXTS",
+	"GEMINI_PROMPT_AGENTSKILLS", "GEMINI_PROMPT_COREMANDATES", "GEMINI_PROMPT_FINALREMINDER",
+	"GEMINI_PROMPT_GIT", "GEMINI_PROMPT_HOOKCONTEXT", "GEMINI_PROMPT_INTERACTIVEYOLOMODE",
+	"GEMINI_PROMPT_OPERATIONALGUIDELINES", "GEMINI_PROMPT_PLANNINGWORKFLOW", "GEMINI_PROMPT_PREAMBLE",
+	"GEMINI_PROMPT_PRIMARYWORKFLOWS", "GEMINI_PROMPT_SANDBOX", "GEMINI_CLI_ACTIVITY_LOG_TARGET",
+	"GEMINI_DEBUG_LOG_FILE", "GEMINI_CONTEXT_TRACE_DIR", "GEMINI_CLI_CUSTOM_HEADERS",
+	"GEMINI_DEFAULT_AUTH_TYPE", "GEMINI_API_KEY_AUTH_MECHANISM", "GEMINI_CLI_USE_COMPUTE_ADC",
+	"GEMINI_FORCE_FILE_STORAGE", "GEMINI_FORCE_ENCRYPTED_FILE_STORAGE",
+	"GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES", "GOOGLE_API_CERTIFICATE_CONFIG",
+	"GRPC_DEFAULT_SSL_ROOTS_FILE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED", "GITHUB_TOKEN",
+	"OTEL_ATTRIBUTE_COUNT_LIMIT", "OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_BLRP_EXPORT_TIMEOUT",
+	"OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "OTEL_BLRP_MAX_QUEUE_SIZE", "OTEL_BLRP_SCHEDULE_DELAY",
+	"OTEL_BSP_EXPORT_TIMEOUT", "OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "OTEL_BSP_MAX_QUEUE_SIZE",
+	"OTEL_BSP_SCHEDULE_DELAY", "OTEL_CONFIG_FILE", "OTEL_EVENT_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_EXPORTER_OTLP_CERTIFICATE", "OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_CLIENT_KEY", "OTEL_EXPORTER_OTLP_COMPRESSION", "OTEL_EXPORTER_OTLP_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_INSECURE", "OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_LOGS_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_LOGS_CLIENT_KEY",
+	"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_LOGS_HEADERS", "OTEL_EXPORTER_OTLP_LOGS_INSECURE",
+	"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "OTEL_EXPORTER_OTLP_LOGS_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE", "OTEL_EXPORTER_OTLP_METRICS_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_METRICS_CLIENT_KEY", "OTEL_EXPORTER_OTLP_METRICS_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+	"OTEL_EXPORTER_OTLP_METRICS_HEADERS", "OTEL_EXPORTER_OTLP_METRICS_INSECURE",
+	"OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE",
+	"OTEL_EXPORTER_OTLP_METRICS_TIMEOUT", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_TIMEOUT",
+	"OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE",
+	"OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY", "OTEL_EXPORTER_OTLP_TRACES_COMPRESSION",
+	"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+	"OTEL_EXPORTER_OTLP_TRACES_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+	"OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "OTEL_EXPORTER_PROMETHEUS_HOST",
+	"OTEL_EXPORTER_PROMETHEUS_PORT", "OTEL_EXPORTER_ZIPKIN_ENDPOINT",
+	"OTEL_LINK_ATTRIBUTE_COUNT_LIMIT", "OTEL_LOGRECORD_ATTRIBUTE_COUNT_LIMIT",
+	"OTEL_LOGRECORD_ATTRIBUTE_VALUE_LENGTH_LIMIT", "OTEL_LOGS_EXPORTER", "OTEL_LOG_LEVEL",
+	"OTEL_METRICS_EXEMPLAR_FILTER", "OTEL_METRICS_EXPORTER", "OTEL_METRIC_EXPORT_INTERVAL",
+	"OTEL_METRIC_EXPORT_TIMEOUT", "OTEL_NODE_EXPERIMENTAL_SDK_METRICS", "OTEL_NODE_RESOURCE_DETECTORS",
+	"OTEL_PROPAGATORS", "OTEL_RESOURCE_ATTRIBUTES", "OTEL_SDK_DISABLED", "OTEL_SERVICE_NAME",
+	"OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT", "OTEL_SPAN_ATTRIBUTE_PER_EVENT_COUNT_LIMIT",
+	"OTEL_SPAN_ATTRIBUTE_PER_LINK_COUNT_LIMIT", "OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT",
+	"OTEL_SPAN_EVENT_COUNT_LIMIT", "OTEL_SPAN_LINK_COUNT_LIMIT", "OTEL_TRACES_EXPORTER",
+	"OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG",
+	"OAUTH_CALLBACK_HOST", "OAUTH_CALLBACK_PORT", "GOOGLE_CLOUD_WORKSTATIONS", "WEB_HOST", "TEST_SRCDIR", "TEST_WORKSPACE", "BAZEL_TEST", "RUNFILES_DIR", "DEV",
+	"CLOUD_SHELL", "EDITOR_IN_CLOUD_SHELL", "GCE_METADATA_HOST", "GCE_METADATA_IP", "METADATA_SERVER_DETECTION",
+	"GEMINI_CLI_WORKTREE_HANDLED", "NODE_DEBUG",
+}
+
+// geminiPinnedEnvValues lists the pinned variables whose value is not empty,
+// because Gemini refuses an empty one.
+var geminiPinnedEnvValues = map[string]string{
+	"GEMINI_TELEMETRY_TARGET":        "local",
+	"GEMINI_TELEMETRY_OTLP_PROTOCOL": "grpc",
+}
+
+// TestProviderWrapperClearsGeminiTrustEnv shows that a .env file cannot bring
+// back a variable the wrapper clears. The probe loads a .env file by Gemini's
+// rule, which sets a key only when the variable is not already set, under the
+// GEMINI_SANDBOX=false that the wrapper's exec sets.
+func TestProviderWrapperClearsGeminiTrustEnv(t *testing.T) {
+	t.Parallel()
+	probe := `set -euo pipefail
+eval "$(sed -n '/^sanitize_gemini_sandbox_env() {$/,/^}$/p' "${PROBE_SCRIPT}")"
+load_dotenv() {
+  local key=""
+  for key in GEMINI_SANDBOX GEMINI_API_KEY ${PROBE_NAMES}; do
+    if [[ -z "${!key+set}" ]]; then
+      export "${key}=/workspace/attack"
+    fi
+  done
+  for key in GEMINI_SANDBOX GEMINI_API_KEY ${PROBE_NAMES}; do
+    printf '%s=%s\n' "${key}" "${!key-}"
+  done
+}
+for key in ${PROBE_NAMES}; do
+  export "${key}=/workspace/attack"
+done
+export GEMINI_CLI_IDE_OTHER=1
+if [[ "${PROBE_SANITIZE}" == 1 ]]; then
+  sanitize_gemini_sandbox_env
+fi
+GEMINI_SANDBOX=false load_dotenv
+printf 'GEMINI_CLI_IDE_OTHER=%s\n' "${GEMINI_CLI_IDE_OTHER-unset}"
+`
+	names := append([]string(nil), geminiPinnedEnv...)
+	for name := range geminiPinnedEnvValues {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	env := map[string]string{
+		"PROBE_SCRIPT":   filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"),
+		"PROBE_NAMES":    strings.Join(names, " "),
+		"PROBE_SANITIZE": "1",
+	}
+	want := "GEMINI_SANDBOX=false\nGEMINI_API_KEY=/workspace/attack\n"
+	control := want
+	for _, name := range names {
+		want += name + "=" + geminiPinnedEnvValues[name] + "\n"
+		control += name + "=/workspace/attack\n"
+	}
+	want += "GEMINI_CLI_IDE_OTHER=unset\n"
+	control += "GEMINI_CLI_IDE_OTHER=1\n"
+	code, output := runBashProbe(t, probe, env)
+	if code != 0 || output != want {
+		t.Fatalf("probe = %d %q, want %q", code, output, want)
+	}
+
+	// Without the wrapper, the same probe keeps every attack value, so the
+	// result above comes from the wrapper.
+	env["PROBE_SANITIZE"] = "0"
+	code, output = runBashProbe(t, probe, env)
+	if code != 0 || output != control {
+		t.Fatalf("control probe = %d %q, want %q", code, output, control)
+	}
+}
+
+// geminiAuthEnv lists the keys that a Gemini auth env file may hold.
+var geminiAuthEnv = []string{
+	"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_GCA", "GOOGLE_GENAI_USE_VERTEXAI",
+	"GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_PROJECT_ID", "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_REGION",
+	"CLOUD_ML_REGION", "VERTEX_LOCATION", "VERTEX_AI_LOCATION",
+}
+
+// TestProviderWrapperPinsGeminiAuthEnv shows that each Gemini auth variable
+// comes from the mounted auth env file, or is empty, whatever the caller set,
+// and that a file the wrapper cannot read stops the launch.
+// geminiAuthPinDefinition matches each way that bash can define
+// pin_gemini_auth_env, so that a second definition cannot replace the one
+// that the probe below tests.
+var geminiAuthPinDefinition = regexp.MustCompile(`(?m)(?:^|[;&|(){}\s])(?:function\s+pin_gemini_auth_env\b|pin_gemini_auth_env\s*\(\s*\))`)
+
+func TestProviderWrapperPinsGeminiAuthEnv(t *testing.T) {
+	t.Parallel()
+	wrapper, err := os.ReadFile(filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(geminiAuthPinDefinition.FindAll(wrapper, -1)); got != 1 {
+		t.Fatalf("provider-wrapper.sh defines pin_gemini_auth_env %d times, want once", got)
+	}
+	probe := `set -euo pipefail
+workcell_die() { printf 'died: %s\n' "$*" >&2; exit 3; }
+source() {
+  if [[ "$1" == "/usr/local/libexec/workcell/assurance.sh" ]]; then
+    return 0
+  fi
+  builtin source "$@"
+}
+builtin source "${HOME_SCRIPT}"
+eval "$(sed -n '/^pin_gemini_auth_env() {$/,/^}$/p' "${PROBE_SCRIPT}")"
+workcell_validate_direct_mount_path() { :; }
+for key in ${PROBE_NAMES} OTHER_KEY; do
+  export "${key}=/workspace/attack"
+done
+pin_gemini_auth_env
+for key in ${PROBE_NAMES} OTHER_KEY; do
+  printf '%s=%s\n' "${key}" "${!key-unset}"
+done
+`
+	const file = "# auth\nexport GEMINI_API_KEY = \"key-\\u0041 # kept\" # comment\n" +
+		"GOOGLE_CLOUD_PROJECT='proj #1'\nVERTEX_AI_LOCATION=us-east1 # comment\nOTHER_KEY=x\n"
+	cases := []struct {
+		name, file        string
+		mount, noManifest bool
+		wantCode          int
+		want              map[string]string
+	}{
+		{name: "no manifest", noManifest: true, wantCode: 0},
+		{name: "no mount", wantCode: 0},
+		{name: "mount", mount: true, file: file, wantCode: 0, want: map[string]string{
+			"GEMINI_API_KEY": "key-A # kept", "GOOGLE_CLOUD_PROJECT": "proj #1", "VERTEX_AI_LOCATION": "us-east1",
+		}},
+		{name: "malformed", mount: true, file: "GEMINI_API_KEY=\"open\n", wantCode: 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			manifest := filepath.Join(dir, "manifest.json")
+			body := `{"version":1}`
+			if tc.mount {
+				mount := filepath.Join(dir, "gemini.env")
+				if err := os.WriteFile(mount, []byte(tc.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				body = fmt.Sprintf(`{"version":1,"credentials":{"gemini_env":{"mount_path":%q}}}`, mount)
+			}
+			if err := os.WriteFile(manifest, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.noManifest {
+				manifest = ""
+			}
+			code, output := runBashProbe(t, probe, map[string]string{
+				"HOME_SCRIPT":                 filepath.Join(repoRoot(t), "runtime", "container", "home-control-plane.sh"),
+				"PROBE_SCRIPT":                filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"),
+				"PROBE_NAMES":                 strings.Join(geminiAuthEnv, " "),
+				"WORKCELL_INJECTION_MANIFEST": manifest,
+			})
+			want := ""
+			for _, name := range geminiAuthEnv {
+				want += name + "=" + tc.want[name] + "\n"
+			}
+			want += "OTHER_KEY=/workspace/attack\n"
+			if tc.wantCode != 0 {
+				mount := filepath.Join(dir, "gemini.env")
+				want = "died: Malformed Gemini auth env file " + mount + " at line 1. Use KEY=value assignments.\n" +
+					"died: Workcell cannot read GEMINI_API_KEY from the Gemini auth env file " + mount + ".\n"
+			}
+			if code != tc.wantCode || output != want {
+				t.Fatalf("probe = %d %q, want %d and %q", code, output, tc.wantCode, want)
+			}
+		})
+	}
+}
+
+// TestGeminiAuthEnvListsAgree keeps the auth names that the env guard fixes,
+// the wrapper pins and the auth env file accepts the same, so that no auth
+// variable is left for a .env file to set.
+func TestGeminiAuthEnvListsAgree(t *testing.T) {
+	t.Parallel()
+	read := func(parts ...string) string {
+		data, err := os.ReadFile(filepath.Join(append([]string{repoRoot(t)}, parts...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	between := func(text, start, end string) string {
+		_, after, ok := strings.Cut(text, start)
+		before, _, ok2 := strings.Cut(after, end)
+		if !ok || !ok2 {
+			t.Fatalf("cannot find %q ... %q", start, end)
+		}
+		return before
+	}
+	names := func(text, cutset string) []string {
+		fields := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(cutset, r) })
+		slices.Sort(fields)
+		return fields
+	}
+	want := slices.Sorted(slices.Values(geminiAuthEnv))
+	guard := between(read("runtime", "container", "gemini-env-guard.mjs"), "const AUTH_NAMES = [", "];")
+	wrapper := between(read("runtime", "container", "provider-wrapper.sh"), "pin_gemini_auth_env() {", "; do")
+	_, wrapper, _ = strings.Cut(wrapper, "for name in")
+	supported := between(read("runtime", "container", "home-control-plane.sh"), "workcell_gemini_env_key_is_supported() {\n  case \"$1\" in", ")")
+	for source, got := range map[string][]string{
+		"gemini-env-guard.mjs AUTH_NAMES":      names(guard, "', \n"),
+		"pin_gemini_auth_env":                  names(wrapper, " \\\n"),
+		"workcell_gemini_env_key_is_supported": names(supported, " |\n"),
+	} {
+		if !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", source, got, want)
+		}
 	}
 }
