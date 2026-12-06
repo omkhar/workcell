@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 )
 
 // MaxLineBytes is the maximum physical audit-log line size, including its
@@ -29,8 +30,18 @@ func ForEachLine(path string, fn func(line string, lineNumber int) error) error 
 		return err
 	}
 	defer file.Close()
+	return forEachLine(file, path, fn)
+}
 
-	reader := bufio.NewReaderSize(file, 64<<10)
+// ForEachLineOf streams the audit log that file holds open from its first
+// byte, with the limits of ForEachLine. It reads at offsets, so it does not
+// move the file offset.
+func ForEachLineOf(file *os.File, fn func(line string, lineNumber int) error) error {
+	return forEachLine(io.NewSectionReader(file, 0, MaxLogBytes+1), file.Name(), fn)
+}
+
+func forEachLine(source io.Reader, path string, fn func(line string, lineNumber int) error) error {
+	reader := bufio.NewReaderSize(source, 64<<10)
 	var line []byte
 	var total int64
 	lineNumber := 0
