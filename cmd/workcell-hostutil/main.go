@@ -22,6 +22,7 @@ import (
 	"github.com/omkhar/workcell/internal/authresolve"
 	"github.com/omkhar/workcell/internal/cliexit"
 	"github.com/omkhar/workcell/internal/credbroker"
+	"github.com/omkhar/workcell/internal/dockerengine"
 	"github.com/omkhar/workcell/internal/egressproxy"
 	"github.com/omkhar/workcell/internal/host/hoststate"
 	"github.com/omkhar/workcell/internal/host/launcher"
@@ -358,6 +359,7 @@ func helperSubcommands() []helperSubcommand {
 		{"validate-egress-proxy-allowlist", 1, 1, cmdHelperValidateEgressProxyAllowlist},
 		{"support-matrix-eval", 8, 8, cmdHelperSupportMatrixEval},
 		{"apple-container-host-check", 3, 3, cmdHelperAppleContainerHostCheck},
+		{"docker-engine-daemon-state", 1, 1, cmdHelperDockerEngineDaemonState},
 		{"profile-path", 1, -1, cmdHelperProfilePath},
 		// PR 23.4 — injection bundle preparation moved into Go.
 		{"injection-stage-direct-mounts", 2, 2, cmdHelperInjectionStageDirectMounts},
@@ -991,6 +993,14 @@ func cmdHelperSupportMatrixEval(args []string) error {
 // the guard reason.
 func cmdHelperAppleContainerHostCheck(args []string) error {
 	return applecontainer.CheckHost(args[0], args[1], args[2])
+}
+
+// cmdHelperDockerEngineDaemonState prints reachable when the root-owned Docker
+// Engine socket at args[0] answers the Docker ping, else unreachable.  It is
+// the --doctor probe of the docker-engine preview target and launches nothing.
+func cmdHelperDockerEngineDaemonState(args []string) error {
+	fmt.Println(dockerengine.DaemonState(args[0], dockerengine.RootUID, dockerengine.ProbeTimeout))
+	return nil
 }
 
 // cmdHelperProfilePath dispatches the profile-path umbrella
