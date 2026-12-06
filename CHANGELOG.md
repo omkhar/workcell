@@ -307,6 +307,10 @@ The fixes are below.
   `internal/secretfile/open_unix.go`). The host credential denylist compares
   paths, so a second name for a file under `~/.ssh` or another denied root
   passed it.
+- The host credential denylist also compares file identity
+  (`internal/host/authstate/authstate.go`). A second path to a denied root,
+  such as a bind mount or the macOS `/System/Volumes/Data` firmlink, no longer
+  passes it.
 - The host mount-source check in `scripts/verify-invariants.sh` now covers
   `~/.claude.json`, `~/.config/claude-code` and `~/.mcp.json`. A test keeps its
   list the same as the runtime denylist
