@@ -101,9 +101,10 @@ fail_empty_egress_after_deny() {
 # per-session default-deny allowlist. Only the colima target applies the
 # iptables/ip6tables DOCKER-USER allowlist (scripts/colima-egress-allowlist.sh),
 # and only when NETWORK_POLICY=allowlist. Every other target (docker-desktop,
-# aws-ec2-ssm, gcp-vm, apple-container) relies on its own network controls, so
-# this prints 'none' to make the parity gap explicit on the launch summary.
-# apple-container prints 'proxy' once its launch wires the egress proxy.
+# aws-ec2-ssm, gcp-vm, apple-container, docker-engine) relies on its own network
+# controls, so this prints 'none' to make the parity gap explicit on the launch
+# summary. apple-container prints 'proxy' once its launch wires the egress
+# proxy. The docker-engine preview wires no proxy and no host DOCKER-USER rules.
 egress_enforcement_label() {
   if [[ "${EGRESS_PROXY}" -eq 1 ]]; then
     printf 'proxy\n'

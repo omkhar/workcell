@@ -954,6 +954,12 @@ WORKCELL_GO_BIN="${GO_BIN}" \
   WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT="${DOCKER_CONTEXT_NAME}" \
   "${ROOT_DIR}/scripts/check-flag-inventory.sh"
 
+# Fail on an env variable of the Gemini bundle that no class covers.
+WORKCELL_GO_BIN="${GO_BIN}" \
+  WORKCELL_IMAGE_TAG="${IMAGE_TAG}" \
+  WORKCELL_CONTAINER_SMOKE_DOCKER_CONTEXT="${DOCKER_CONTEXT_NAME}" \
+  "${ROOT_DIR}/scripts/check-env-inventory.sh"
+
 # Gemini copies the keys of the .env files that the agent can write into its
 # environment. The canary runs the real Gemini bundle with the production
 # flags and gemini-env-guard.mjs, and plants a name in each .env file that

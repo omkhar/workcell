@@ -1652,7 +1652,7 @@ var reviewedShellLibraries = map[string]reviewedLibrary{
 	"runtime/container/assurance.sh":             {digest: "ac22300b7b15464744ca1403203313b4290bbcd8d1f246ed37d663e144707785"},
 	"scripts/lib/launcher/generated-adapters.sh": {digest: "198150364734c740f9b41f6c2335b329038b44284e46fb11367c10ae61e6f78c"},
 	"scripts/lib/launcher/go-hostutil.sh":        {digest: "db68469acea7ae1171a740d56b361bfec9d46b45dbcafc3a7aac229eb1a5994e"},
-	"scripts/lib/launcher/host-detect.sh":        {digest: "ff2d2b6f4728e3814fd2714f04ab71d00af0a4af583c26fa3e0fb7930b52a03a"},
+	"scripts/lib/launcher/host-detect.sh":        {digest: "72619d580baf3a8f589b42cc0c279074a6dddff7b15ddb6942c3f485f45e6757"},
 	"scripts/lib/launcher/host-exec.sh":          {digest: "475bfcf95c6e3d20631ba2aacd43261fa116323191b1898a47afbf35c96fbd50"},
 	"scripts/lib/sessionctl-shim.sh":             {digest: "b3e58dacb53bf7c9b7d398993a9ec8ced8bdd5499c1d24945bb5903b9fc7988e"},
 	"scripts/lib/shellproto.sh":                  {digest: "87149270a2ff536e552c9ea093e9db827d37892bb5f07b94c5629bcf621f487a"},
