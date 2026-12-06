@@ -276,19 +276,19 @@
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/bin/node",
       "runtime_path": "/usr/local/libexec/workcell/node-wrapper.sh",
-      "sha256": "24676fb4b7d78fc5cc22ee634ef856b12e1d1fe1b6d90da3c39387d2d4d1527a"
+      "sha256": "6fcc067afa3f705aaf19589d494b6f49ab5927fe11d76c5a362a097a7ca4bdb7"
     },
     {
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/provider-wrapper.sh",
       "runtime_path": "/usr/local/libexec/workcell/provider-wrapper.sh",
-      "sha256": "060fdd7f9277742e0c0ea0b98b5b49768c2685577bbaa0d71d7b755ff7877633"
+      "sha256": "195f5006180c7e5b56eaccb2e02a78fe2e4c2e10d711f85fe312bee832a10437"
     },
     {
       "kind": "runtime-control-plane",
       "repo_path": "runtime/container/gemini-env-guard.mjs",
       "runtime_path": "/usr/local/libexec/workcell/gemini-env-guard.mjs",
-      "sha256": "6c489df68cfd44e2a031caf6f82c9cf0c17f47ff2b3e5d44c9d5222e81232a96"
+      "sha256": "f4b72ccfa774b07e9e1fd840bea6bf9cc289b673e11329c9d1653bf52e227b6d"
     },
     {
       "kind": "runtime-control-plane",
