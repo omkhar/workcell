@@ -103,6 +103,7 @@ The upstream-refresh publish job uses the `upstream-refresh` environment.
 It mints a GitHub App token with `contents: write` and `pull-requests: write`.
 It uses that token to create a signed branch commit and a bump PR for each candidate, and arms no auto-merge.
 It labels a PR whose scope guard did not pass `needs-human-review` (see `docs/github-workflows.md`).
+Bot merge checks such a PR again with the guard of `main`, and holds it while a person's label is on it.
 The App has no Workflows permission, so the job does not publish a candidate that changes `.github/workflows/`.
 
 The Dependabot inputs job uses the same App, with `contents: write` only, to commit the action inputs table to a Dependabot action bump.
