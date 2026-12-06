@@ -125,9 +125,15 @@ default.
 
 The word `candidate` is a planning label, not a matrix status. Select one
 distribution, runtime, and exact `target_provider`. Keep each Phase 13 row
-`unsupported` and `blocked`. Do not add a support claim until one change includes
-the exact matrix row, host procedures, diagnostics, and rollback. The change
-must include repository tests and live host certification.
+`blocked`, with status `unsupported` or `preview-only`. Do not add a support
+claim until one change includes the exact matrix row, host procedures,
+diagnostics, and rollback. The change must include repository tests and live
+host certification.
+
+The `docker-engine` target provider (rootful Docker Engine, `compat`) is a
+Phase 13 preview path. Its Linux amd64 and arm64 rows are `preview-only`
+and `blocked`. The CLI exposes it only as a dry-run plan and a `--doctor`
+boundary (`--target docker-engine`).
 
 ### Phase 14: Linux arm64 and Raspberry Pi readiness
 

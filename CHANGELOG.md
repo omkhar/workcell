@@ -9,6 +9,17 @@ The GitHub Releases page contains old details that are not in this file.
 
 ### Added
 
+- `--target docker-engine` selects the preview-only
+  `local_compat/docker-engine/compat` target: rootful Docker Engine on the
+  Linux host kernel, a lower-assurance path. On Linux amd64 and arm64 hosts,
+  `--dry-run` prints a reviewed plan and `--doctor` prints
+  `doctor_docker_engine_socket` and `doctor_docker_engine_daemon`. The daemon
+  probe runs no Docker CLI and reports `reachable` only for a root-owned socket
+  that answers the Docker ping within 3 seconds
+  (`internal/dockerengine/probe_test.go`). The plan reports
+  `egress_enforcement=none`. A live launch, `--prepare`, and a dry-run on macOS
+  or Windows exit with status 2, and the Linux matrix rows stay `preview-only`
+  and `blocked` (`tests/scenarios/shared/test-docker-engine-dry-run.sh`).
 - `workcell-citools refresh-action-inputs [--check] ROOT | --verify BASE ROOT`
   rewrites or checks `tests/fixtures/actions/inputs.tsv` from the pinned
   `uses:` lines (`internal/metadatautil/action_inputs_refresh.go`).
