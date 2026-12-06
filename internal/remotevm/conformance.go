@@ -25,7 +25,7 @@ type ConformanceCase struct {
 	Mode              string
 	ImageRef          string
 	GuestFloorScript  []byte
-	RunArgv           []string
+	Run               SessionRun
 	StartedAt         string
 	FinishedAt        string
 	ExitStatus        string
@@ -54,6 +54,7 @@ func DefaultConformanceCase(stateRoot, sourceWorkspace string) ConformanceCase {
 		FinishedAt:        "2026-04-21T00:15:00Z",
 		ExitStatus:        "0",
 		SourceWorkspace:   sourceWorkspace,
+		Run:               SessionRun{User: "1000:1000", Memory: "4g"},
 	}
 }
 
@@ -93,7 +94,7 @@ func RunConformance(ctx context.Context, target ConformanceTarget, contract Cont
 		StartedAt:       c.StartedAt,
 		Materialization: materialization,
 		Bootstrap:       bootstrap,
-		RunArgv:         c.RunArgv,
+		Run:             c.Run,
 	})
 	if err != nil {
 		return ConformanceResult{}, err

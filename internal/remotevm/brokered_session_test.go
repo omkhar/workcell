@@ -37,9 +37,20 @@ func sessionConformanceCase(t *testing.T, log string) ConformanceCase {
 	c := DefaultConformanceCase(t.TempDir(), filepath.Join("testdata", "source-workspace"))
 	c.ImageRef = pinnedTestImage
 	c.GuestFloorScript = []byte("true\n")
-	workspace := filepath.Join(filepath.Dir(log), "materializations", c.MaterializationID, MaterializedWorktree)
-	c.RunArgv = []string{"run", "--detach", "--name=" + sessionContainerPrefix + c.SessionID, "--cap-drop=ALL", "--security-opt=no-new-privileges", "--network=bridge", "--mount=type=bind,source=" + workspace + ",target=/workspace", pinnedTestImage, "codex"}
+	c.Run = SessionRun{User: "1000:1000", Memory: "4g", CPUs: "2", Autonomy: "prompt", Args: []string{"--model", "gpt-5"}}
 	return c
+}
+
+// sessionRunArgvOf returns the argv that StartSession renders for c on the fake
+// guest at the directory of log.
+func sessionRunArgvOf(t *testing.T, c ConformanceCase, log string) []string {
+	t.Helper()
+	workspace := filepath.Join(filepath.Dir(log), "materializations", c.MaterializationID, MaterializedWorktree)
+	argv, err := renderRunArgv(c.SessionID, c.Agent, c.Mode, c.ImageRef, workspace, c.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return argv
 }
 
 // prepareSession materializes and bootstraps the target of c, and returns the
@@ -55,7 +66,7 @@ func prepareSession(t *testing.T, target BrokeredTarget, c ConformanceCase) Star
 	if err != nil {
 		t.Fatal(err)
 	}
-	return StartSessionRequest{SessionID: c.SessionID, Agent: c.Agent, Mode: c.Mode, StartedAt: c.StartedAt, Materialization: materialization, Bootstrap: bootstrap, RunArgv: c.RunArgv}
+	return StartSessionRequest{SessionID: c.SessionID, Agent: c.Agent, Mode: c.Mode, StartedAt: c.StartedAt, Materialization: materialization, Bootstrap: bootstrap, Run: c.Run}
 }
 
 func finishRequest(c ConformanceCase, started SessionResult) FinishSessionRequest {
@@ -88,7 +99,7 @@ func TestRunConformanceWithBrokeredTargetRunsTheSession(t *testing.T) {
 		t.Fatalf("calls = %d, containers %q, record %+v", calls.Load(), containerNames(t, log), result.Started.Record)
 	}
 	docker := readLog(t, log)
-	if !strings.Contains(docker, " --pull=never "+strings.Join(c.RunArgv[1:], " ")+"\n") || !strings.Contains(docker, "container stop --time 10 "+sessionContainerPrefix+c.SessionID) {
+	if !strings.Contains(docker, " --pull=never "+strings.Join(sessionRunArgvOf(t, c, log)[1:], " ")+"\n") || !strings.Contains(docker, "container stop --time 10 "+sessionContainerPrefix+c.SessionID) {
 		t.Fatalf("docker log lacks the run or the stop:\n%s", docker)
 	}
 	// The four records continue one chain that auditseal signs and verifies.
@@ -148,14 +159,16 @@ func TestBrokeredStartSessionRefusesBeforeTheBrokerStarts(t *testing.T) {
 		workspace func(map[string]any)
 		want      string
 	}{
-		"no run argv":        {edit: func(r *StartSessionRequest) { r.RunArgv = nil }, want: errRunArgvPending.Error()},
-		"session id grammar": {edit: func(r *StartSessionRequest) { r.SessionID = "a+b" }},
-		"other image":        {edit: func(r *StartSessionRequest) { r.RunArgv = slices.Concat(r.RunArgv[:7], []string{"busybox"}) }},
-		"host network":       {edit: func(r *StartSessionRequest) { r.RunArgv = slices.Insert(r.RunArgv, 1, "--network=host") }},
-		"bind outside": {edit: func(r *StartSessionRequest) {
-			r.RunArgv = slices.Insert(r.RunArgv, 1, "--mount=type=bind,source=/,target=/host")
-		}},
-		"other session name":  {edit: func(r *StartSessionRequest) { r.SessionID = "other" }},
+		"no run":              {edit: func(r *StartSessionRequest) { r.Run = SessionRun{} }, want: "session user"},
+		"root name user":      {edit: func(r *StartSessionRequest) { r.Run.User = "root" }, want: "session user"},
+		"tmpfs option user":   {edit: func(r *StartSessionRequest) { r.Run.User = "1000:1000,exec" }, want: "session user"},
+		"memory option":       {edit: func(r *StartSessionRequest) { r.Run.Memory = "4g --privileged" }, want: "memory limit"},
+		"zero cpus":           {edit: func(r *StartSessionRequest) { r.Run.CPUs = "0.0" }, want: "CPU limit"},
+		"autonomy":            {edit: func(r *StartSessionRequest) { r.Run.Autonomy = "full" }, want: "autonomy"},
+		"nul arg":             {edit: func(r *StartSessionRequest) { r.Run.Args = []string{"a\x00b"} }, want: "NUL"},
+		"unknown agent":       {edit: func(r *StartSessionRequest) { r.Agent = "--privileged" }, want: "not a Workcell provider"},
+		"unknown mode":        {edit: func(r *StartSessionRequest) { r.Mode = "strict --network=host" }, want: "mode"},
+		"session id grammar":  {edit: func(r *StartSessionRequest) { r.SessionID = "a+b" }},
 		"bash timestamp":      {edit: func(r *StartSessionRequest) { r.StartedAt = "2026-04-21 00:00:00" }},
 		"bad utf-8 workspace": {edit: func(r *StartSessionRequest) { r.Materialization.Manifest.SourceWorkspace = "/w\xff" }},
 		"option target id":    {edit: func(r *StartSessionRequest) { r.Bootstrap.Manifest.TargetID = "-x" }},
@@ -203,7 +216,7 @@ func TestBrokeredStartSessionRefusesBeforeTheBrokerStarts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			// Each case gets its own copy of the prepared request and state.
 			req := base
-			req.RunArgv = slices.Clone(base.RunArgv)
+			req.Run.Args = slices.Clone(base.Run.Args)
 			for path, edit := range map[string]func(map[string]any){base.Bootstrap.ManifestPath: tc.bootstrap, base.Materialization.ManifestPath: tc.workspace} {
 				if edit == nil {
 					continue
@@ -250,7 +263,7 @@ func TestBrokeredStartSessionRefusesBeforeTheBrokerStarts(t *testing.T) {
 	if err := sendSessionStart(struct {
 		io.Reader
 		io.Writer
-	}{strings.NewReader(""), &sent}, c.SessionID, pinnedTestImage+"\n"+sessionStopMagic, c.RunArgv); err == nil || sent.Len() != 0 {
+	}{strings.NewReader(""), &sent}, c.SessionID, pinnedTestImage+"\n"+sessionStopMagic, sessionRunArgvOf(t, c, log)); err == nil || sent.Len() != 0 {
 		t.Fatalf("sendSessionStart() error = %v, sent %q", err, sent.String())
 	}
 }

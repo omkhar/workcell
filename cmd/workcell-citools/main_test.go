@@ -202,6 +202,7 @@ func TestHardeningProfileConformanceParsesSidecarCommand(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{
 		"policy/hardening-profile.toml",
+		"internal/remotevm/session_run.go",
 		"scripts/workcell",
 		"scripts/lib/launcher/egress-endpoints.sh",
 		"scripts/lib/launcher/generated-adapters.sh",

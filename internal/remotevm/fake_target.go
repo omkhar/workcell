@@ -118,10 +118,10 @@ type StartSessionRequest struct {
 	StartedAt       string
 	Materialization MaterializeResult
 	Bootstrap       BootstrapResult
-	// RunArgv is the detached docker run argv after the docker binary, as the
-	// launcher renders it for the guest. A brokered target runs it on the
-	// guest; the fake target has no guest.
-	RunArgv []string
+	// Run holds the launcher values of the session run. A brokered target
+	// renders the docker run argv from it and runs that on the guest; the fake
+	// target renders it only to check it.
+	Run SessionRun
 }
 
 type FinishSessionRequest struct {
@@ -587,6 +587,10 @@ func (f FakeTarget) StartSession(_ context.Context, req StartSessionRequest) (Se
 		return SessionResult{}, err
 	}
 	if _, err := os.Stat(req.Bootstrap.ManifestPath); err != nil {
+		return SessionResult{}, err
+	}
+	workspace := req.Materialization.MaterializedWorkspace
+	if _, err := checkedRunArgv(req, sessionID, req.Bootstrap.Manifest.ImageRef, filepath.Dir(filepath.Dir(workspace))); err != nil {
 		return SessionResult{}, err
 	}
 	recordPath := sessionRecordPath(req.Bootstrap, sessionID)
