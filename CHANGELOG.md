@@ -302,6 +302,10 @@ The fixes are below.
 - The Git index that `publish-pr` writes gets the mode that git gives it, from
   the umask or `core.sharedRepository`
   (`internal/publishpr/nested_repository_test.go`).
+- The host mount-source check in `scripts/verify-invariants.sh` now covers
+  `~/.claude.json`, `~/.config/claude-code` and `~/.mcp.json`. A test keeps its
+  list the same as the runtime denylist
+  (`internal/host/authstate/verifier_lockstep_test.go`).
 
 ### Added
 
