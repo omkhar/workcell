@@ -24,6 +24,7 @@ type ConformanceCase struct {
 	Agent             string
 	Mode              string
 	ImageRef          string
+	GuestFloorScript  []byte
 	StartedAt         string
 	FinishedAt        string
 	ExitStatus        string
@@ -72,10 +73,11 @@ func RunConformance(ctx context.Context, target ConformanceTarget, contract Cont
 		return ConformanceResult{}, err
 	}
 	bootstrap, err := target.BootstrapTarget(ctx, BootstrapRequest{
-		StateRoot:   c.StateRoot,
-		TargetID:    c.TargetID,
-		BootstrapID: c.BootstrapID,
-		ImageRef:    c.ImageRef,
+		StateRoot:        c.StateRoot,
+		TargetID:         c.TargetID,
+		BootstrapID:      c.BootstrapID,
+		ImageRef:         c.ImageRef,
+		GuestFloorScript: c.GuestFloorScript,
 	})
 	if err != nil {
 		return ConformanceResult{}, err
@@ -184,6 +186,9 @@ func validateBootstrap(contract Contract, bootstrap BootstrapResult, c Conforman
 	}
 	if bootstrap.Manifest.ImageRef != c.ImageRef {
 		return fmt.Errorf("bootstrap image_ref = %q, want %q", bootstrap.Manifest.ImageRef, c.ImageRef)
+	}
+	if bootstrap.Manifest.GuestBootstrap != "" {
+		return fmt.Errorf("bootstrap guest_bootstrap = %q, want a confirmed bootstrap", bootstrap.Manifest.GuestBootstrap)
 	}
 	return nil
 }
