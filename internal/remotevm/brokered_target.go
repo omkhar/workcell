@@ -29,10 +29,9 @@ const (
 	brokerStopGrace = 5 * time.Second
 )
 
-var errSessionNotImplemented = errors.New("remote_vm session control over the broker is not implemented yet (roadmap L4-3)")
-
-// BrokeredTarget materializes the workspace on a live guest and prepares the
-// guest through the same broker (see BootstrapTarget). It copies the
+// BrokeredTarget materializes the workspace on a live guest, prepares the
+// guest, and starts and removes the session container through the same
+// broker (see BootstrapTarget, StartSession and FinishSession). It copies the
 // workspace into the host state root as FakeTarget does, then streams a
 // deterministic tar of that reviewed copy through the provider broker to the
 // guest receiver port. The broker CLI connects its stdin and stdout to that
@@ -90,9 +89,8 @@ var (
 )
 
 func (b BrokeredTarget) MaterializeWorkspace(ctx context.Context, req MaterializeRequest) (_ MaterializeResult, err error) {
-	// The target id becomes a positional broker argument.
-	if strings.HasPrefix(req.TargetID, "-") {
-		return MaterializeResult{}, fmt.Errorf("target id must not start with '-': %q", req.TargetID)
+	if err := checkBrokerTargetID(req.TargetID); err != nil {
+		return MaterializeResult{}, err
 	}
 	result, staged, err := stageInStateRoot(ctx, b.Contract, req)
 	if err != nil {
@@ -173,9 +171,13 @@ func (b BrokeredTarget) sendStagedWorkspace(ctx context.Context, targetID string
 }
 
 // brokerArgv returns the broker argv for targetID with its program resolved
-// to the file that runPinned starts, and an error for a zero Command, an
-// empty argv, or a program that is missing or not executable.
+// to the file that runPinned starts, and an error for a target id that the
+// broker would read as an option, a zero Command, an empty argv, or a program
+// that is missing or not executable.
 func (b BrokeredTarget) brokerArgv(targetID string) ([]string, error) {
+	if err := checkBrokerTargetID(targetID); err != nil {
+		return nil, err
+	}
 	var argv []string
 	if b.Command != nil {
 		argv = b.Command(targetID)
@@ -273,8 +275,8 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 // guest whose bootstrap is unconfirmed. Two bootstraps of one target on this
 // host run one at a time.
 func (b BrokeredTarget) BootstrapTarget(ctx context.Context, req BootstrapRequest) (_ BootstrapResult, err error) {
-	if strings.HasPrefix(req.TargetID, "-") {
-		return BootstrapResult{}, fmt.Errorf("target id must not start with '-': %q", req.TargetID)
+	if err := checkBrokerTargetID(req.TargetID); err != nil {
+		return BootstrapResult{}, err
 	}
 	if err := checkGuestImageRef(req.ImageRef); err != nil {
 		return BootstrapResult{}, err
@@ -337,10 +339,11 @@ func writeManifestIn(dir *os.File, name string, value any) error {
 	return writeManifestAt(dir, name, content, 0o600, ".manifest-")
 }
 
-func (b BrokeredTarget) StartSession(context.Context, StartSessionRequest) (SessionResult, error) {
-	return SessionResult{}, errSessionNotImplemented
-}
-
-func (b BrokeredTarget) FinishSession(context.Context, FinishSessionRequest) (SessionResult, error) {
-	return SessionResult{}, errSessionNotImplemented
+// checkBrokerTargetID refuses a target id that the broker CLI would read as
+// an option, because it becomes a positional broker argument.
+func checkBrokerTargetID(targetID string) error {
+	if strings.HasPrefix(targetID, "-") {
+		return fmt.Errorf("target id must not start with '-': %q", targetID)
+	}
+	return nil
 }
