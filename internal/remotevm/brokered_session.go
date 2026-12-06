@@ -25,21 +25,17 @@ import (
 // failed start, which runs also after the context of the start has ended.
 const sessionCleanupTimeout = 2 * time.Minute
 
-var errRunArgvPending = errors.New("remote_vm session start needs the docker run argv that the launcher renders; the launcher renderer is pending (roadmap L4-3)")
-
-// StartSession runs the launcher-rendered detached docker run argv on the
-// guest through the broker. The host checks the request, the confirmed
-// bootstrap and workspace records on disk, and every audit record before the
-// broker starts. Only after the guest acks the container does the host write
-// the running session record and the chained start audit records. If a write
-// fails, or the ack is lost, the target removes the container again and then
-// the record. An error ack means the guest removed what the failed run
-// created. Starts and finishes of one target on this host run one
-// at a time.
+// StartSession renders the detached docker run argv of the session from the
+// request, the confirmed image, and the confirmed guest workspace, and runs it
+// on the guest through the broker. The host checks the request, the confirmed
+// bootstrap and workspace records on disk, the argv, and every audit record
+// before the broker starts. Only after the guest acks the container does the
+// host write the running session record and the chained start audit records.
+// If a write fails, or the ack is lost, the target removes the container again
+// and then the record. An error ack means the guest removed what the failed
+// run created. Starts and finishes of one target on this host run one at a
+// time.
 func (b BrokeredTarget) StartSession(ctx context.Context, req StartSessionRequest) (_ SessionResult, err error) {
-	if len(req.RunArgv) == 0 {
-		return SessionResult{}, errRunArgvPending
-	}
 	sessionID, err := checkStartSession(req)
 	if err != nil {
 		return SessionResult{}, err
@@ -56,7 +52,8 @@ func (b BrokeredTarget) StartSession(ctx context.Context, req StartSessionReques
 	if err != nil {
 		return SessionResult{}, err
 	}
-	if err := checkRunArgv(req.RunArgv, imageRef, sessionID, bindRoot); err != nil {
+	runArgv, err := checkedRunArgv(req, sessionID, imageRef, bindRoot)
+	if err != nil {
 		return SessionResult{}, err
 	}
 	fields, audit := startedSession(b.Contract, req, sessionID, containerName)
@@ -87,7 +84,7 @@ func (b BrokeredTarget) StartSession(ctx context.Context, req StartSessionReques
 		return SessionResult{}, err
 	}
 	if _, err := runPinned(ctx, "broker", argv, nil, false, func(conn io.ReadWriteCloser) (string, error) {
-		return "", sendSessionStart(conn, sessionID, imageRef, req.RunArgv)
+		return "", sendSessionStart(conn, sessionID, imageRef, runArgv)
 	}); err != nil {
 		if errors.Is(err, errGuestRefusedSession) {
 			return SessionResult{}, err

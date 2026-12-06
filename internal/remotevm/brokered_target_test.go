@@ -193,17 +193,18 @@ func TestBrokeredTargetKeepsTheSourceModesOnTheGuest(t *testing.T) {
 	}
 }
 
-func TestRunConformanceWithBrokeredTargetStopsWithoutARunArgv(t *testing.T) {
+func TestRunConformanceWithBrokeredTargetRefusesAnIncompleteRun(t *testing.T) {
 	t.Parallel()
 
 	var started bool
 	caseSpec := DefaultConformanceCase(t.TempDir(), filepath.Join("testdata", "source-workspace"))
 	caseSpec.ImageRef = pinnedTestImage
 	caseSpec.GuestFloorScript = []byte("true\n")
+	caseSpec.Run.User = ""
 	log := filepath.Join(t.TempDir(), "log")
 	_, err := RunConformance(sendContext(t), guestBootstrapTarget("ok", "ok", log, &started), DefaultGCPVMContract(), caseSpec)
-	if !errors.Is(err, errRunArgvPending) || !started {
-		t.Fatalf("RunConformance() error = %v, want the run argv gap after a valid materialization and bootstrap", err)
+	if err == nil || !strings.Contains(err.Error(), "session user") || !started {
+		t.Fatalf("RunConformance() error = %v, want the session user refused after a valid materialization and bootstrap", err)
 	}
 }
 
