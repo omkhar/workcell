@@ -166,7 +166,7 @@ func existingForbiddenRoots(home string) ([]forbiddenRoot, error) {
 	roots := []forbiddenRoot{}
 	for _, rel := range forbiddenCredentialSourceRoots {
 		root := filepath.Clean(filepath.Join(home, filepath.FromSlash(rel)))
-		info, err := os.Stat(root)
+		info, err := os.Stat(root) // hardened-fs-exempt: identity only, nothing is read; following a symlinked root finds the real auth state
 		if pathMissing(err) {
 			continue
 		}
@@ -183,7 +183,7 @@ func existingForbiddenRoots(home string) ([]forbiddenRoot, error) {
 func existingPathChain(path string) ([]pathIdentity, error) {
 	chain := []pathIdentity{}
 	for current := path; ; current = filepath.Dir(current) {
-		info, err := os.Stat(current)
+		info, err := os.Stat(current) // hardened-fs-exempt: identity only, nothing is read; following a link is how a second path to a root is found
 		switch {
 		case err == nil:
 			chain = append(chain, pathIdentity{path: current, info: info})

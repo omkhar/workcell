@@ -26,6 +26,7 @@ internal/gitconfigblocklist/gitconfigblocklist.go	os.ReadFile	6196f529,7dce33cf	
 internal/hardeningprofile/hardeningprofile.go	os.ReadFile	bef74cd3,a7e64865	CI tooling over the checked-out repository tree; no operator-controlled path
 internal/host/auditseal/sealio.go	os.OpenFile	b7e7575d	trust-boundary package; also ratcheted in policy/hardened-fs-baseline.tsv; migrate to internal/rootio there
 internal/host/auditseal/sealio.go	os.ReadFile	82ec318b	trust-boundary package; also ratcheted in policy/hardened-fs-baseline.tsv; migrate to internal/rootio there
+internal/host/authstate/authstate.go	os.Stat	87526909,21e38f37	identity comparison only, nothing is read; Stat follows a symlinked denied root or source ancestor to the real file, which Lstat would miss
 internal/host/c3certify/certify.go	os.ReadFile	d654d3ac	trust-boundary package; also ratcheted in policy/hardened-fs-baseline.tsv; migrate to internal/rootio there
 internal/host/c3certify/certify.go	os.RemoveAll	f7ef415d,5ac7e892,a25d8957,75b31139,3a577e75,54fd2296,92c7fbe8	trust-boundary package; also ratcheted in policy/hardened-fs-baseline.tsv; migrate to internal/rootio there
 internal/host/c3certify/certify.go	os.Stat	1edee956,da71d857,9359a854	trust-boundary package; also ratcheted in policy/hardened-fs-baseline.tsv; migrate to internal/rootio there
