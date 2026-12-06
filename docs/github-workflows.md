@@ -372,7 +372,7 @@ The provider scope guard allows only these changes:
 - The `[flags]` lists in `adapters/<id>/adapter.toml`, and `internal/providerpolicy/adapters_gen.go`
 - The pins in `runtime/container/providers-uncertified/package.json` and `package-lock.json`
 
-A change to any other Gemini lockfile package, for example a new transitive dependency, fails the guard.
+A change to any other Gemini lockfile package, for example a new transitive dependency, fails the guard (`internal/metadatautil/upstream_refresh_scope_guard.go`).
 
 ### Provider tree check
 
@@ -746,8 +746,9 @@ Each new or moved package must come as the registry tarball of that package, wit
 It may not add an install script or go back a version.
 
 Bot merge does not merge a Dependabot bump of the provider CLI tree under `runtime/container/providers`.
-That bump has no flag fixture stamp, so its checks fail.
-The `provider` refresh moves the same pin after its cool-off, and then Dependabot closes its own PR.
+That bump cannot restamp or reconcile the flag and env fixtures, so its checks fail.
+The `provider` refresh moves the same pin after its 48-hour cool-off, before the 7-day Dependabot cooldown ends.
+Bot merge merges that refresh, and Dependabot then closes its own PR as no longer needed, so no person takes part.
 
 `tools/markdownlint/package.json` is the one markdownlint pin.
 The validator image and the dev-tools installer read the version from that tree.
