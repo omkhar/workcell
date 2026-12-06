@@ -5532,15 +5532,15 @@ if [[ -z "$(find_forbidden_host_mount_source "docker run -v ${REAL_HOME}/.config
 fi
 for case_varied_provider_state in \
   "${REAL_HOME}/.Config/gh/hosts.yml" \
+  "${REAL_HOME}/.Claude.json" \
+  "${REAL_HOME}/.Config/Claude-Code/settings.json" \
+  "${REAL_HOME}/.MCP.json" \
   "${REAL_HOME}/.Config/gcloud/application_default_credentials.json" \
   "${REAL_HOME}/.Config/git/credentials" \
   "${REAL_HOME}/.SSH/id_ed25519" \
   "${REAL_HOME}/Library/keychains/login.keychain-db" \
   "${REAL_HOME}/.Docker/config.json" \
   "${REAL_HOME}/.Kube/config" \
-  "${REAL_HOME}/.Claude.json" \
-  "${REAL_HOME}/.Config/Claude-Code/settings.json" \
-  "${REAL_HOME}/.MCP.json" \
   "${REAL_HOME}/.Netrc"; do
   if [[ -z "$(find_forbidden_host_mount_source "docker run -v ${case_varied_provider_state}:/state/agent-home/provider-state:ro workcell:local")" ]]; then
     echo "Expected mount-source parser to reject case-varied host provider/auth state root: ${case_varied_provider_state}" >&2
