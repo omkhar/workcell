@@ -2,7 +2,7 @@
   "host_artifacts": [
     {
       "repo_path": "scripts/workcell",
-      "sha256": "4b147151cd8583782b3b6ed4c23da7fe47ea7216a9674fc663e9cca1df0a0142"
+      "sha256": "616c98527cb72b35dcebaf52abd2736568119de625a5b4d65fee545b1e55aea3"
     },
     {
       "repo_path": "scripts/check-publish-commit-signatures.sh",
@@ -14,7 +14,7 @@
     },
     {
       "repo_path": "scripts/lib/launcher/host-detect.sh",
-      "sha256": "ff2d2b6f4728e3814fd2714f04ab71d00af0a4af583c26fa3e0fb7930b52a03a"
+      "sha256": "72619d580baf3a8f589b42cc0c279074a6dddff7b15ddb6942c3f485f45e6757"
     },
     {
       "repo_path": "scripts/lib/launcher/host-exec.sh",
@@ -26,7 +26,7 @@
     },
     {
       "repo_path": "scripts/lib/launcher/egress-endpoints.sh",
-      "sha256": "42e0acc079589bc0c8bea455d74363bc137218eaf3e4186d886f6de873f283d2"
+      "sha256": "830b47f3bebcd640a8ed54bd47c5bfba88b30d77a8a44fd9a1d65f455cac2bc2"
     },
     {
       "repo_path": "scripts/lib/launcher/generated-adapters.sh",
