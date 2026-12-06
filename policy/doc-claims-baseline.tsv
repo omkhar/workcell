@@ -191,7 +191,6 @@ docs/injection-policy.md	unanchored-claim	Workcell rejects a credential source o
 docs/injection-policy.md	unanchored-claim	Workcell rejects cycles, repeated files, and paths outside the entrypoint tree.	claim predates the rule; cite the enforcing path or drop the claim
 docs/injection-policy.md	unanchored-claim	Workcell rejects destination names that collide after NFC normalization and Unicode case folding.	claim predates the rule; cite the enforcing path or drop the claim
 docs/injection-policy.md	unanchored-claim	Workcell rejects group-writable or world-writable `known_hosts` files.	claim predates the rule; cite the enforcing path or drop the claim
-docs/injection-policy.md	unanchored-claim	Workcell rejects operator-controlled symbolic links in source paths, parent paths, and copied directories.	claim predates the rule; cite the enforcing path or drop the claim
 docs/injection-policy.md	unanchored-claim	Workcell rejects the render when a selected input passes an allowance.	claim predates the rule; cite the enforcing path or drop the claim
 docs/injection-policy.md	unanchored-claim	Workcell rejects writes to reserved control-plane targets.	claim predates the rule; cite the enforcing path or drop the claim
 docs/injection-policy.md	unanchored-claim	Workcell writes no content at a destination path it rejects for invalid UTF-8 data.	claim predates the rule; cite the enforcing path or drop the claim

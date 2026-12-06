@@ -114,3 +114,30 @@ func TestOpenRejectsGroupOrWorldAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenRejectsHardLinkedFile(t *testing.T) {
+	dir := t.TempDir()
+	original := writeSecret(t, dir, "credential", 0o600)
+	link := filepath.Join(dir, "second-name")
+	if err := os.Link(original, link); err != nil {
+		t.Skipf("hard links unsupported here: %v", err)
+	}
+
+	for _, path := range []string{original, link} {
+		if file, err := Open(path, "credential file", os.Getuid()); err == nil {
+			file.Close()
+			t.Fatalf("Open(%q) accepted a file with two hard links", path)
+		} else if !strings.Contains(err.Error(), "must not have more than one hard link") {
+			t.Fatalf("Open(%q) error = %v, want hard-link rejection", path, err)
+		}
+	}
+
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Open(original, "credential file", os.Getuid())
+	if err != nil {
+		t.Fatalf("Open after removing the second link: %v", err)
+	}
+	file.Close()
+}

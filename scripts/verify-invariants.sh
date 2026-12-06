@@ -473,8 +473,10 @@ host_provider_state_roots() {
   printf '%s\n' \
     "${REAL_HOME}/.codex" \
     "${REAL_HOME}/.claude" \
+    "${REAL_HOME}/.claude.json" \
     "${REAL_HOME}/.copilot" \
     "${REAL_HOME}/.gemini" \
+    "${REAL_HOME}/.config/claude-code" \
     "${REAL_HOME}/.config/gh" \
     "${REAL_HOME}/.config/gcloud" \
     "${REAL_HOME}/.config/git" \
@@ -488,6 +490,7 @@ host_provider_state_roots() {
     "${REAL_HOME}/.kube" \
     "${REAL_HOME}/.gnupg" \
     "${REAL_HOME}/.git-credentials" \
+    "${REAL_HOME}/.mcp.json" \
     "${REAL_HOME}/.netrc" \
     "${REAL_HOME}/Library/Keychains"
 }
@@ -5580,6 +5583,9 @@ if [[ -z "$(find_forbidden_host_mount_source "docker run -v ${REAL_HOME}/.config
 fi
 for case_varied_provider_state in \
   "${REAL_HOME}/.Config/gh/hosts.yml" \
+  "${REAL_HOME}/.Claude.json" \
+  "${REAL_HOME}/.Config/Claude-Code/settings.json" \
+  "${REAL_HOME}/.MCP.json" \
   "${REAL_HOME}/.Config/gcloud/application_default_credentials.json" \
   "${REAL_HOME}/.Config/git/credentials" \
   "${REAL_HOME}/.SSH/id_ed25519" \
