@@ -206,6 +206,22 @@ the terminal UI to React DevTools. It pins `CLOUD_SHELL` and
 `EDITOR_IN_CLOUD_SHELL`, which turn on compute ADC sign-in, and the metadata
 server variables that ADC reads.
 
+Container smoke reads each environment variable of the pinned Gemini bundle,
+and those that Node reads itself, into `tests/fixtures/env/gemini.txt`. Each
+entry is pinned, set by Workcell, or passed for a reason that the fixture
+states. `internal/metadatautil/env_inventory_check.go` fails on a new, an
+unclassified or an unpinned entry.
+
+The upstream refresh classifies each new entry with no review, so a verified
+Gemini release merges with no person once its cool-off has passed. It unsets
+each new name under the marker line of `sanitize_gemini_sandbox_env`. A name
+that bash, the loader, glibc, OpenSSL or a Workcell source owns or names is
+`start-env` instead. A new family or dynamic use is `recorded`. The env
+guard keeps a `.env` file from adding any name that was not set when Gemini
+started. `internal/metadatautil/upstream_refresh_scope_guard_env.go` passes
+only those edits, and the refresh fails on a bundle file that the scan cannot
+parse.
+
 The managed policy also refuses the options that the Gemini help hides:
 `--fake-responses`, `--fake-responses-non-strict`, `--record-responses` and
 `--is-command` (`internal/providerpolicy/providerpolicy.go`).
