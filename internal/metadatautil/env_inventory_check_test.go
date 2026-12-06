@@ -23,6 +23,7 @@ pin_runtime_env() {
 
 sanitize_gemini_sandbox_env() {
   export PINNED_ONE=""
+  # New Gemini env names: env-inventory reconcile pins each one below.
   for env_name in \
     LOOP_LOGS_ENDPOINT LOOP_TRACES_ENDPOINT \
     LOOP_LOGS_HEADERS LOOP_TRACES_HEADERS; do
@@ -186,6 +187,137 @@ func TestEnvInventoryWriteKeepsClassesByContext(t *testing.T) {
 	}
 }
 
+// The reconcile denies each new name with an unset pin, classes the names
+// that the wrapper already pins or sets and the standard names, and holds
+// the rest for a review.
+func TestReconcileEnvInventory(t *testing.T) {
+	t.Parallel()
+
+	reasons := ""
+	for _, id := range []string{"agent-reach", "debug", "node-start", "runtime", "spare", "terminal"} {
+		reasons += "reason\t" + id + "\tA reason.\n"
+	}
+	// SET_ONE and LOOP_LOGS_HEADERS are new to the fixture, and the wrapper
+	// sets or pins each. An entrypoint names MENTIONED_ONE and NODE_OPTIONS.
+	root := writeEnvCheckRepo(t, strings.Replace(envInventoryFixture, "name\tSET_ONE\tset\n", "", 1)+reasons)
+	mustWriteText(t, filepath.Join(root, "runtime", "container", "entrypoint.sh"), "export MENTIONED_ONE NODE_OPTIONS=--no-global-search-paths\n")
+	bundle, wrapperPath := t.TempDir(), filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.TERM; process.env.NEW_ONE; process.env.new_two; process.env.PINNED_ONE; process.env.SET_ONE; process.env.LOOP_LOGS_HEADERS; process.env._; process.env.LANG; process.env.PAGER; process.env["A-B"]; process.env[key]; process.env.MENTIONED_ONE; process.env.LD_PRELOAD; process.env.BASH_ENV; process.env.UID;`)
+	pinned, err := ReconcileEnvInventory(root, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"GOOGLE_API_CERTIFICATE_CONFIG", "NEW_ONE", "NODE_TLS_REJECT_UNAUTHORIZED", "new_two"}; !slices.Equal(slices.Sorted(slices.Values(pinned)), want) {
+		t.Errorf("pinned = %q, want %q", pinned, want)
+	}
+	wrapper, _ := os.ReadFile(wrapperPath)
+	for _, want := range []string{envWrapperMarker + "\n  unset -v GOOGLE_API_CERTIFICATE_CONFIG\n", "\n  unset -v NEW_ONE\n", "\n  unset -v new_two\n  for env_name", "-UV_THREADPOOL_SIZE", "-unset -v _\n", "-MENTIONED_ONE", "-unset -v NODE_OPTIONS", "-LD_PRELOAD", "-BASH_ENV", "-UID", "-A-B"} {
+		if strings.HasPrefix(want, "-") == strings.Contains(string(wrapper), strings.TrimPrefix(want, "-")) {
+			t.Errorf("wrapper lacks %q, or holds the name after a -:\n%s", want, wrapper)
+		}
+	}
+	if info, err := os.Stat(wrapperPath); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("wrapper mode = %v (%v), want it kept", info.Mode(), err)
+	}
+	fixture, _ := os.ReadFile(EnvFixturePath(root))
+	for _, line := range []string{"name\tTERM\tui\n", "name\tNEW_ONE\tpinned\n", "name\tnew_two\tpinned\n", "name\tPINNED_ONE\tpinned\n", "name\tSET_ONE\tset\n", "name\tLOOP_LOGS_HEADERS\tpinned\n", "name\t_\truntime\n", "name\tLANG\tterminal\n", "name\tPAGER\tagent-reach\n", "name\tUV_THREADPOOL_SIZE\truntime\n", "name\tA-B\tstart-env\n", "name\tTMPDIR\tstart-env\n", "name\tMENTIONED_ONE\tstart-env\n", "name\tNODE_OPTIONS\tstart-env\n", "name\tLD_PRELOAD\tstart-env\n", "name\tBASH_ENV\tstart-env\n", "name\tUID\tstart-env\n", "\ndynamic\tkey\trecorded\t", "\nreason\trecorded\t" + EnvRecordedReason + "\n", "\nreason\tstart-env\t" + EnvStartEnvReason + "\n", "-\tunclassified", "-\nreason\tspare\t"} {
+		if strings.HasPrefix(line, "-") == strings.Contains(string(fixture), strings.TrimPrefix(line, "-")) {
+			t.Errorf("fixture lacks %q, or holds it after a -:\n%s", line, fixture)
+		}
+	}
+	// No entry waits for a review, so the check passes.
+	if err := CheckEnvInventory(root); err != nil {
+		t.Errorf("CheckEnvInventory() = %v, want nil", err)
+	}
+	// A second reconcile changes nothing.
+	if again, err := ReconcileEnvInventory(root, bundle); err != nil || len(again) > 0 {
+		t.Fatalf("second ReconcileEnvInventory() = %q, %v", again, err)
+	} else if got, _ := os.ReadFile(wrapperPath); string(got) != string(wrapper) {
+		t.Errorf("a second reconcile changed the wrapper:\n%s", got)
+	} else if got, _ := os.ReadFile(EnvFixturePath(root)); string(got) != string(fixture) {
+		t.Errorf("a second reconcile changed the fixture:\n%s", got)
+	}
+	// Once no Workcell source names MENTIONED_ONE, the reconcile pins it,
+	// and the check fails until it does.
+	mustWriteText(t, filepath.Join(root, "runtime", "container", "entrypoint.sh"), "export NODE_OPTIONS=--no-global-search-paths\n")
+	if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "name MENTIONED_ONE is start-env, but the wrapper can unset it") {
+		t.Errorf("CheckEnvInventory() = %v, want the start-env name that the wrapper can unset", err)
+	}
+	if again, err := ReconcileEnvInventory(root, bundle); err != nil || !slices.Equal(again, []string{"MENTIONED_ONE"}) {
+		t.Errorf("ReconcileEnvInventory() = %q, %v, want MENTIONED_ONE pinned", again, err)
+	} else if err := CheckEnvInventory(root); err != nil {
+		t.Errorf("CheckEnvInventory() = %v, want nil", err)
+	}
+	// A pin under the marker of a name that a Workcell source names, that
+	// bash owns or that the wrapper sets fails the check.
+	for _, name := range []string{"NODE_OPTIONS", "BASH_ENV", "SET_ONE"} {
+		root := writeEnvCheckRepo(t, envInventoryFixture)
+		mustWriteText(t, filepath.Join(root, "runtime", "container", "entrypoint.sh"), "export NODE_OPTIONS=--no-global-search-paths\n")
+		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", envWrapperMarker+"\n  unset -v "+name+"\n", 1))
+		if err := CheckEnvInventory(root); err == nil || !strings.Contains(err.Error(), "unsets "+name+" under its marker") {
+			t.Errorf("CheckEnvInventory() with a pin of %s = %v, want a marker problem", name, err)
+		}
+	}
+	// A file that the parser refuses stops the reconcile.
+	mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.NEWER; (")
+	if _, err := ReconcileEnvInventory(root, bundle); err == nil || !strings.Contains(err.Error(), "cannot parse") {
+		t.Errorf("ReconcileEnvInventory() of a bundle that does not parse = %v, want an error", err)
+	}
+	// Without exactly one marker in sanitize_gemini_sandbox_env, or with a
+	// fixture that does not parse or is missing, nothing is pinned.
+	mustWriteText(t, filepath.Join(bundle, "a.js"), `process.env.NEWER;`)
+	noMarker := strings.Replace(envInventoryWrapper, envWrapperMarker+"\n", "", 1)
+	for name, c := range map[string][2]string{
+		"stale fixture":  {"# gemini-version: 1.2.3\nname\tTERM\n", envInventoryWrapper},
+		"no fixture":     {"", envInventoryWrapper},
+		"no marker":      {envInventoryFixture, noMarker},
+		"two markers":    {envInventoryFixture, strings.Replace(envInventoryWrapper, envWrapperMarker, envWrapperMarker+"\n"+envWrapperMarker, 1)},
+		"outside":        {envInventoryFixture, strings.Replace(noMarker, "pin_runtime_env() {\n", "pin_runtime_env() {\n"+envWrapperMarker+"\n", 1)},
+		"no sanitize fn": {envInventoryFixture, strings.Replace(envInventoryWrapper, "sanitize_gemini_sandbox_env() {", "other() {", 1)},
+	} {
+		root := writeEnvCheckRepo(t, envInventoryFixture)
+		wrapper := filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
+		mustWriteText(t, wrapper, c[1])
+		if c[0] == "" {
+			os.Remove(EnvFixturePath(root))
+		} else {
+			mustWriteText(t, EnvFixturePath(root), c[0])
+		}
+		if _, err := ReconcileEnvInventory(root, bundle); err == nil {
+			t.Errorf("%s: ReconcileEnvInventory() = nil, want an error", name)
+		} else if got, _ := os.ReadFile(wrapper); string(got) != c[1] {
+			t.Errorf("%s: a failed reconcile changed the wrapper:\n%s", name, got)
+		}
+	}
+}
+
+func TestReconcileEnvInventoryKeepsPinnedFamilies(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ fixture, wrapper, want string }{
+		"pinned":     {envInventoryFixture, envInventoryWrapper, "family\tLOOP_*_ENDPOINT\tpinned\t"},
+		"unpinned":   {envInventoryFixture, strings.Replace(envInventoryWrapper, "LOOP_LOGS_ENDPOINT LOOP_TRACES_ENDPOINT", "OTHER", 1), "family\tLOOP_*_ENDPOINT\trecorded\t"},
+		"not pinned": {strings.Replace(envInventoryFixture, "family\tLOOP_*_ENDPOINT\tpinned", "family\tLOOP_*_ENDPOINT\tui", 1), envInventoryWrapper, "family\tLOOP_*_ENDPOINT\trecorded\t"},
+		"recorded":   {strings.Replace(envInventoryFixture, "family\tLOOP_*_ENDPOINT\tpinned", "family\tLOOP_*_ENDPOINT\trecorded", 1), envInventoryWrapper, "family\tLOOP_*_ENDPOINT\trecorded\t"},
+	} {
+		root, bundle := writeEnvCheckRepo(t, c.fixture), t.TempDir()
+		mustWriteText(t, filepath.Join(root, "runtime", "container", "provider-wrapper.sh"), c.wrapper)
+		mustWriteText(t, filepath.Join(bundle, "a.js"), "process.env.TERM; process.env.PINNED_ONE; process.env.LOOP_LOGS_ENDPOINT; process.env.LOOP_TRACES_HEADERS; process.env.SET_ONE; process.env[key];\nconst e = readFileFromEnv(`LOOP_${s}_ENDPOINT`);\nconst h = readFileFromEnv(`LOOP_${s}_HEADERS`);")
+		if _, err := ReconcileEnvInventory(root, bundle); err != nil {
+			t.Fatal(err)
+		}
+		fixture, _ := os.ReadFile(EnvFixturePath(root))
+		if !strings.Contains(string(fixture), c.want) || strings.Contains(string(fixture), "0123456789ab\nfamily") {
+			t.Errorf("%s: fixture lacks %q at a new fingerprint:\n%s", name, c.want, fixture)
+		}
+		// Without its wrapper pins, only the name that the fixture still
+		// lists as pinned fails the check.
+		if err := CheckEnvInventory(root); (err != nil) != (name == "unpinned") || err != nil && strings.Contains(err.Error(), "family") {
+			t.Errorf("%s: CheckEnvInventory() = %v", name, err)
+		}
+	}
+}
+
 // writeEnvCheckRepo adds the provider wrapper to an inventory repository.
 func writeEnvCheckRepo(t *testing.T, fixture string) string {
 	t.Helper()
@@ -328,5 +460,20 @@ func TestEnvInventoryEscapesFields(t *testing.T) {
 	}
 	if slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class != envClassUnclassified }) {
 		t.Errorf("a write over a fixture that does not parse kept a class: %v", inv.Entries)
+	}
+}
+
+func TestRestampEnvInventory(t *testing.T) {
+	t.Parallel()
+
+	root := writeEnvInventoryRepo(t, envInventoryFixture)
+	inv, _ := ReadEnvInventory(root)
+	inv.Version = "1.3.0"
+	mustWriteText(t, filepath.Join(root, "runtime", "container", "providers", "package.json"), `{"dependencies": {"@google/gemini-cli": "1.3.0"}}`)
+	if err := RestampEnvInventory(root); err != nil {
+		t.Fatal(err)
+	}
+	if restamped, _ := os.ReadFile(EnvFixturePath(root)); string(restamped) != string(RenderEnvInventory(inv)) {
+		t.Fatalf("restamped fixture = %q, want %q", restamped, RenderEnvInventory(inv))
 	}
 }

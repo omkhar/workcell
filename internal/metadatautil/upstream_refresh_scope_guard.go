@@ -29,11 +29,11 @@ const (
 	scopeGuardLockfilePath    = "runtime/container/providers/package-lock.json"
 )
 
-// scopeGuardFlagFixtureRE matches a flag inventory fixture. A provider bump
-// may change only its one "# <id>-version:" stamp line, as the pin updater's
-// restamp does; the container-smoke check proves the flags.
+// scopeGuardFlagFixtureRE matches a flag or env inventory fixture. A provider
+// bump may change only its one "# <id>-version:" stamp line, as the pin
+// updater's restamp does; the container-smoke checks prove the entries.
 var (
-	scopeGuardFlagFixtureRE   = regexp.MustCompile(`^tests/fixtures/flags/([a-z][a-z0-9-]*)\.txt$`)
+	scopeGuardFlagFixtureRE   = regexp.MustCompile(`^tests/fixtures/(?:flags|env)/([a-z][a-z0-9-]*)\.txt$`)
 	scopeGuardFlagStampLineRE = regexp.MustCompile(`^[-+]# ([a-z][a-z0-9-]*)-version: [0-9]+\.[0-9]+\.[0-9]+$`)
 )
 
@@ -53,7 +53,7 @@ var (
 	scopeGuardCodexStampLineRE = regexp.MustCompile(`^[-+](# codex-version: |#.*openai/codex tag rust-v)[0-9]+\.[0-9]+\.[0-9]+(\D|$)`)
 	scopeGuardSemverRE         = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
 	scopeGuardPathRE           = regexp.MustCompile(
-		`^(runtime/container/providers/package(-lock)?\.json|tests/fixtures/codex-subcommands\.txt|tests/fixtures/flags/[a-z][a-z0-9-]*\.txt)$`)
+		`^(runtime/container/providers/package(-lock)?\.json|tests/fixtures/codex-subcommands\.txt|tests/fixtures/flags/[a-z][a-z0-9-]*\.txt|tests/fixtures/env/gemini\.txt|runtime/container/(provider-wrapper\.sh|control-plane-manifest\.json))$`)
 	scopeGuardHeaderOnlyRE = regexp.MustCompile(
 		`^(old mode|new mode|deleted file mode|rename |copy |similarity |dissimilarity )`)
 	// The lockfile may change only the Gemini CLI entry (version, resolved,
@@ -95,6 +95,7 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 	var lockBlocks []scopeGuardLockBlock
 	var changedBefore, flagFixture bool
 	var prevLine string
+	var env scopeGuardEnvChange
 	closeSection := func() {
 		switch {
 		case file == "":
@@ -159,15 +160,20 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 				}
 				lockBlocks[len(lockBlocks)-1].lines = append(lockBlocks[len(lockBlocks)-1].lines, line)
 			}
+			before := prevLine
 			prevLine = line
-			if (strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")) &&
+			changed := strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")
+			stamp := flagFixture && scopeGuardFlagStampOf(file, line)
+			envFile := file == scopeGuardEnvFixture || file == scopeGuardWrapperPath || file == scopeGuardManifestPath
+			if changed &&
 				(file == scopeGuardDockerfilePath && !scopeGuardDockerfileLineRE.MatchString(line) ||
 					file == scopeGuardPackageJSONPath && !scopeGuardPackageJSONLineRE.MatchString(line) ||
 					file == scopeGuardCodexFixture && !scopeGuardCodexStampLineRE.MatchString(line) ||
-					flagFixture && !scopeGuardFlagStampOf(file, line)) {
+					flagFixture && !stamp && file != scopeGuardEnvFixture ||
+					envFile && !env.line(file, line, before, stamp)) {
 				fail("%s: line %s", file, line)
 			}
-			if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || flagFixture || file == scopeGuardPackageJSONPath {
+			if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || stamp || file == scopeGuardPackageJSONPath {
 				key, _, _ := strings.Cut(strings.TrimSpace(line[1:]), "=")
 				if file == scopeGuardPackageJSONPath {
 					key = "gemini pin" // the line regexp admits only that pin
@@ -215,7 +221,8 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 		case strings.HasPrefix(line, "GIT binary patch") || strings.HasPrefix(line, "Binary files "):
 			fail("%s: binary change", file)
 		case strings.HasPrefix(line, "index "):
-			if len(fields) > 3 || len(fields) < 2 || len(fields) == 3 && fields[2] != "100644" {
+			// The provider wrapper is the one executable file in scope.
+			if len(fields) > 3 || len(fields) < 2 || len(fields) == 3 && fields[2] != "100644" && (file != scopeGuardWrapperPath || fields[2] != "100755") {
 				fail("%s: %s", file, line)
 			}
 		case strings.HasPrefix(line, "--- "), strings.HasPrefix(line, "+++ "):
@@ -270,6 +277,9 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 	}
 	if len(problems) < scopeGuardMaxProblems {
 		closeSection()
+		for _, problem := range env.check() {
+			fail("%s", problem)
+		}
 	}
 	if !seen {
 		fail("empty patch")
@@ -281,7 +291,7 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 }
 
 // scopeGuardFlagStampOf reports whether line is the version stamp of the flag
-// fixture at path, and no other line.
+// or env fixture at path, and no other line.
 func scopeGuardFlagStampOf(path, line string) bool {
 	m := scopeGuardFlagStampLineRE.FindStringSubmatch(line)
 	return m != nil && scopeGuardFlagFixtureRE.FindStringSubmatch(path)[1] == m[1]
