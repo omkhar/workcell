@@ -107,9 +107,67 @@ The error includes the last 1 KiB of the broker standard error and a nonzero
 broker exit status. `gcloud` can exit 0 after a failed IAP connection, so the
 standard error can be the only cause.
 
-The other `ConformanceTarget` methods return an error. Remote bootstrap and
-session control are later roadmap items. Workcell does not install the guest
-receiver, and it does not provision cloud resources.
+## Brokered Bootstrap
+
+`BrokeredTarget.BootstrapTarget` prepares the guest through the same broker
+and receiver port. No launcher path calls it.
+
+The bootstrap has these steps:
+
+1. The caller renders the guest floor with the `guest-script` command of the
+   Colima egress allowlist script. That script is the one owner of the egress
+   rules. The command prints the exact shell input that the Colima VM runs for
+   the same endpoints. Thus the guest gets the same `DOCKER-USER` rules, and
+   the Go code does not build rules. A test in
+   `internal/remotevm/guest_bootstrap_test.go` runs the command.
+2. The target accepts only an image reference that is pinned by digest. The
+   name starts with a letter or a digit. It uses only ASCII letters, digits,
+   `.`, `_`, `/`, `:`, and `-`. Then `@sha256:` and 64 lowercase hex digits
+   follow.
+3. The target resolves the broker program. Then it writes `bootstrap.json`
+   with `"guest_bootstrap": "unconfirmed"` and no `egress_floor_sha256`.
+4. The target sends one header line with the image reference, the floor
+   SHA-256, and the floor size. Then it sends the floor script.
+5. The guest receiver verifies the size and the SHA-256 before it runs a
+   command. It runs each tool without a shell, with the broker timeout and
+   signal rules. It removes `BASH_ENV`, `ENV`, `SSH_CLIENT`, and exported bash
+   functions from the tool environment, so no startup code runs before the
+   floor:
+   - `bash --noprofile --norc -s --` reads the floor script. The floor applies first, so it is in
+     force before Workcell pulls or starts an image.
+   - `docker pull --quiet <image>` pulls the image by digest.
+   - `docker image inspect` must show that digest in `RepoDigests`.
+6. The receiver acknowledges the image reference and the floor SHA-256. The
+   host accepts only an acknowledgment with the same values.
+7. The host replaces `bootstrap.json` with a record that has
+   `egress_floor_sha256` and no `guest_bootstrap` field.
+
+The host creates the bootstrap directory with mode 0700 and syncs each
+directory that it creates. It writes `bootstrap.json` with mode 0600 through
+a descriptor of that directory. It holds a lock on that descriptor for the
+whole bootstrap, so two bootstraps of one target run one at a time.
+
+An error at any step stops the bootstrap. The host does not remove
+`bootstrap.json` after an error. An error before step 3 keeps the earlier
+record. An error after step 3 keeps the unconfirmed record, so a session
+cannot start on that guest. To reconcile, run the bootstrap again. The error
+includes the step, the tool exit status, and the last 1 KiB of the tool
+standard error.
+
+These items are operator preconditions. Workcell does not verify them yet:
+
+- The VM has no external IP address.
+- The VPC has no NAT, except the proxy path. It has no inbound rule, except the
+  IAP or SSM path to the receiver port.
+- The guest receiver runs as a user that can run Docker and `sudo` without a
+  password.
+- The guest has `getent` from glibc. The floor script resolves hostname
+  endpoints with `getent`. Without it, a hostname endpoint stops the floor
+  with an error. Container-Optimized OS does not have `getent`.
+
+`StartSession` and `FinishSession` return an error. Session control is a
+later roadmap item. Workcell does not install the guest receiver, and it does
+not provision cloud resources.
 
 ## Session and Audit Requirements
 
