@@ -33,7 +33,7 @@ import (
 // the fake tools: "-- guest <guest root> <docker mode> <bash mode> <log>".
 func TestFakeBrokerProcess(t *testing.T) {
 	args := flag.Args()
-	if len(args) != 2 && (len(args) != 5 || args[0] != "guest") {
+	if len(args) != 2 && (len(args) != 5 || (args[0] != "guest" && args[0] != "guestnoack")) {
 		t.Skip("fake broker helper process")
 	}
 	stdio := struct {
@@ -56,6 +56,14 @@ func TestFakeBrokerProcess(t *testing.T) {
 		}
 	case "guest":
 		if err := serveGuest(context.Background(), stdio, args[1], defaultWorkspaceLimits, fakeGuestTools(args[2], args[3], args[4])); err != nil {
+			os.Exit(3)
+		}
+	case "guestnoack":
+		// The guest serves the request, but its ack never reaches the host.
+		if err := serveGuest(context.Background(), struct {
+			io.Reader
+			io.Writer
+		}{os.Stdin, io.Discard}, args[1], defaultWorkspaceLimits, fakeGuestTools(args[2], args[3], args[4])); err != nil {
 			os.Exit(3)
 		}
 	case "lostack":
@@ -185,7 +193,7 @@ func TestBrokeredTargetKeepsTheSourceModesOnTheGuest(t *testing.T) {
 	}
 }
 
-func TestRunConformanceWithBrokeredTargetStopsAtTheSession(t *testing.T) {
+func TestRunConformanceWithBrokeredTargetStopsWithoutARunArgv(t *testing.T) {
 	t.Parallel()
 
 	var started bool
@@ -194,8 +202,8 @@ func TestRunConformanceWithBrokeredTargetStopsAtTheSession(t *testing.T) {
 	caseSpec.GuestFloorScript = []byte("true\n")
 	log := filepath.Join(t.TempDir(), "log")
 	_, err := RunConformance(sendContext(t), guestBootstrapTarget("ok", "ok", log, &started), DefaultGCPVMContract(), caseSpec)
-	if !errors.Is(err, errSessionNotImplemented) || !started {
-		t.Fatalf("RunConformance() error = %v, want the session gap after a valid materialization and bootstrap", err)
+	if !errors.Is(err, errRunArgvPending) || !started {
+		t.Fatalf("RunConformance() error = %v, want the run argv gap after a valid materialization and bootstrap", err)
 	}
 }
 

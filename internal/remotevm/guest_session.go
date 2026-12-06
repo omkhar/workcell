@@ -274,6 +274,10 @@ func sendSessionStart(conn io.ReadWriter, sessionID, imageRef string, argv []str
 	if err != nil {
 		return err
 	}
+	// The image ref is a header field.
+	if err := checkGuestImageRef(imageRef); err != nil {
+		return err
+	}
 	var frame bytes.Buffer
 	for _, word := range argv {
 		frame.WriteString(word)
