@@ -54,6 +54,13 @@ func Open(path, label string, uid int) (*os.File, error) {
 		_ = file.Close()
 		return nil, fmt.Errorf("%s must point at a file: %s", label, path)
 	}
+	// A second hard link is a second name for the same secret. The host
+	// credential denylist compares paths, so a link to ~/.ssh/id_ed25519 or
+	// ~/.vault-token would pass it.
+	if uint64(stat.Nlink) != 1 {
+		_ = file.Close()
+		return nil, fmt.Errorf("%s must not have more than one hard link: %s", label, path)
+	}
 	if int(stat.Uid) != uid {
 		_ = file.Close()
 		return nil, fmt.Errorf("%s must be owned by uid %d: %s", label, uid, path)

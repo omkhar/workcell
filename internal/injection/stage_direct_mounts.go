@@ -238,7 +238,7 @@ func validateInjectionDirectoryEntriesWith(
 		}
 		_, kind, err := classifyChild(source, name)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %q", err, filepath.Join(display, name))
 		}
 		if kind == directMountSourceOther {
 			continue
@@ -303,7 +303,7 @@ func copyDirContentsWithState(src *os.File, srcDisplay, dst string, state *injec
 		}
 		childMode, kind, err := classifyDirectMountChild(src, name)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %q", err, displayPath)
 		}
 		if kind == directMountSourceOther {
 			continue
@@ -468,7 +468,7 @@ func openDirectMountSource(src string) (*os.File, os.FileMode, directMountSource
 	kind, mode, err := classifyDirectMountFD(fd)
 	if err != nil {
 		file.Close()
-		return nil, 0, directMountSourceOther, err
+		return nil, 0, directMountSourceOther, fmt.Errorf("%w: %s", err, cleanedSource)
 	}
 	if kind == directMountSourceOther {
 		file.Close()
@@ -490,7 +490,7 @@ func openDirectMountChild(parent *os.File, name, displayPath string) (*os.File, 
 	kind, mode, err := classifyDirectMountFD(fd)
 	if err != nil {
 		file.Close()
-		return nil, 0, directMountSourceOther, err
+		return nil, 0, directMountSourceOther, fmt.Errorf("%w: %q", err, displayPath)
 	}
 	return file, mode, kind, nil
 }
@@ -512,11 +512,19 @@ func classifyDirectMountFD(fd int) (directMountSourceKind, os.FileMode, error) {
 	return kind, mode, err
 }
 
+// errMultiplyLinkedInjectionSource refuses a regular file with more than one
+// hard link. The host credential denylist compares paths, so a second name
+// for a file under ~/.ssh or ~/.vault-token would otherwise pass it.
+var errMultiplyLinkedInjectionSource = errors.New("injection source must not be a file with more than one hard link; copy the file instead")
+
 func classifyDirectMountStat(stat unix.Stat_t) (os.FileMode, directMountSourceKind, error) {
 	modeBits := uint32(stat.Mode)
 	mode := os.FileMode(modeBits & 0o777)
 	switch modeBits & uint32(unix.S_IFMT) {
 	case uint32(unix.S_IFREG):
+		if uint64(stat.Nlink) != 1 {
+			return mode, directMountSourceOther, errMultiplyLinkedInjectionSource
+		}
 		return mode, directMountSourceRegular, nil
 	case uint32(unix.S_IFDIR):
 		return mode, directMountSourceDir, nil
