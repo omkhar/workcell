@@ -38,7 +38,7 @@ internal/metadatautil	CheckHardenedIO	61762c72,79a072eb	the prefix checks a repo
 internal/metadatautil	CheckProviderBumpPolicy	1f13431f,af3fe681,c21ac8c0,d846cb62	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	CheckRetentionPolicy	d283c5af	the prefix checks a decoded workflow step uses: value
 internal/metadatautil	CheckShellPortability	eab50892	unreviewed debt: review the subject, then port or justify
-internal/metadatautil	checkUpstreamRefreshScopePatch	08c8273a,195f2d2f,267e1d13,3b9e35f7,403d437c,46e75f55,4f7261cd,522f3ee5,5cf7749c,5f5f1bd7,644ce5ab,681bc890,6bf5d008,77f5ca38,8014271c,93f3731a,9b16614c,9b16614c,a18e721f,ae313b5a,b49b7042,b4c40b22,d7796e1b,ea9117b3,f1803ee9,f1803ee9	the prefix reads the unified-diff line marker of a patch
+internal/metadatautil	checkUpstreamRefreshScopePatch	08c8273a,195f2d2f,267e1d13,3b9e35f7,403d437c,46e75f55,4f7261cd,522f3ee5,5cf7749c,5f5f1bd7,644ce5ab,681bc890,6bf5d008,77f5ca38,8014271c,93f3731a,9b16614c,9b16614c,a18e721f,a8ed1c02,ae313b5a,b49b7042,b4c40b22,d7796e1b,ea9117b3,f1803ee9,f1803ee9,ff06fdbb	the prefix reads the unified-diff line marker of a patch
 internal/metadatautil	CheckV1ContractFreezeGitHistory	955393cb,b52743e3	unreviewed debt: review the subject, then port or justify
 internal/metadatautil	ControlPlaneParityRows	5c9accb0	the prefix checks a decoded manifest path
 internal/metadatautil	ExtractClaudeSHA	12673cae,434decf4,52c2bb79	debt: regexp over Dockerfile text; read the parsed RUN case arm
@@ -860,3 +860,11 @@ internal/metadatautil	geminiMarkerPins	34210a34,5b8744bf,8dfaf526	the cuts find 
 internal/metadatautil	renderEnvInventory	9f3f9a8c	the prefix finds the parse-error key that envASTScan itself gives a file the parser refuses
 internal/metadatautil	scopeGuardEnvChange.line	0a900d0b,2250fa90,858346fd,b579bb5e	the patterns check one changed line of a patch that the guard split, against the exact lines that env-inventory reconcile and the manifest generator write
 internal/metadatautil	TestEnvHeldNamesCoverBash	95594e2a	the cut splits a declare line that a clean bash prints for the test, not file content
+internal/metadatautil	TestProviderRefreshTree	365d1a7c,427f70ff,4d4f27b0,5f7fed7b,5f7fed7b,5f7fed7b,64aa503b,7d7cffe3,a529e1aa,a979c968,c26e6310,c2d7fc72,d6cf36b4,e839bc78,f279c142	the test edits copies of the real adapter manifests, flag fixtures, uncertified npm files and Dockerfile, and checks the hold text the provider tree check produces for each smuggling attempt
+internal/metadatautil	npmVersionCore	d9452d6f	the cut splits an already validated exact version at its prerelease marker to compare the release core
+internal/metadatautil	providerRefreshNPMEntry	1a1c5cf7,3a7f3bff,8330b868,d607a43f	the provider tree check decodes the uncertified package.json and lockfile as JSON and matches only decoded keys and field values: the node_modules path, the registry tarball name and the sha512 integrity
+internal/metadatautil	providerRefreshNPMVersionRE	184742a6	the anchored pattern accepts only an exact release or the build-stamped Amp form for a decoded npm pin
+internal/metadatautil	providerRefreshNPMVersions	4c45958c,bc14157c	the provider tree check matches decoded npm pin values against the anchored exact-version pattern and requires a strictly newer release
+internal/metadatautil	providerTreeManifests	6d903973	the cut splits a git ls-tree -z record at the tab between its mode, type and object and its path
+internal/metadatautil	scopeGuardFlagStampLineRE	1db55896	the anchored pattern accepts only a flag fixture version stamp diff line with an exact or build-stamped version
+internal/metadatautil	TestProviderRefreshTreeModes	9fd9ab21	the test checks the hold text that the provider tree check produces for a file whose mode changes

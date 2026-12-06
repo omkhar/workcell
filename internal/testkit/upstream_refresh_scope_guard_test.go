@@ -161,9 +161,57 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		{"manifest digest of another file", inScope + scopeGuardHunkPatch(envGuardManifestPath, `       "runtime_path": "/usr/local/libexec/workcell/other.sh",`, envGuardOldDigest, envGuardNewDigest), "control-plane-manifest.json: line -"},
 		{"manifest digest added", inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, envGuardNewPin) + scopeGuardHunkPatch(envGuardManifestPath, envGuardWrapperDigestContext, envGuardOldDigest, envGuardNewDigest, strings.Replace(envGuardNewDigest, "b", "c", 64)), "control-plane-manifest.json: line +"},
 		{
-			name:    "flag fixture flag added",
+			name:    "flag fixture flag added without a stamp",
 			patch:   inScope + scopeGuardFilePatch("tests/fixtures/flags/codex.txt", "--model", "--yolo"),
-			wantErr: "line +--yolo",
+			wantErr: "exactly one version stamp line may change",
+		},
+		{
+			// An option line needs the tree check, which applies the patch to HEAD.
+			name: "flag fixture option goes to the tree check",
+			patch: inScope + "diff --git a/tests/fixtures/flags/codex.txt b/tests/fixtures/flags/codex.txt\n" + scopeGuardIndex +
+				"--- a/tests/fixtures/flags/codex.txt\n+++ b/tests/fixtures/flags/codex.txt\n@@ -1,2 +1,3 @@\n" +
+				"-# codex-version: 0.153.2\n+# codex-version: 0.154.0\n --model\n+--yolo\n",
+			wantErr: "the provider patch does not apply",
+		},
+		{
+			// The env reconcile and the flag reconcile can land in one refresh.
+			name: "env reconcile with a flag fixture option",
+			patch: inScope + scopeGuardEnvDenyPatch([]string{"+name\tNEW_NAME\tpinned"}, envGuardNewPin) +
+				"diff --git a/tests/fixtures/flags/codex.txt b/tests/fixtures/flags/codex.txt\n" + scopeGuardIndex +
+				"--- a/tests/fixtures/flags/codex.txt\n+++ b/tests/fixtures/flags/codex.txt\n@@ -1,2 +1,3 @@\n" +
+				"-# codex-version: 0.153.2\n+# codex-version: 0.154.0\n --model\n+--yolo\n",
+			wantErr: "the provider patch does not apply",
+		},
+		{
+			name:    "option line in the env fixture",
+			patch:   inScope + scopeGuardEnvDenyPatch([]string{"+--yolo"}, ""),
+			wantErr: "gemini.txt: line +--yolo",
+		},
+		{
+			name:    "adapter manifest goes to the tree check",
+			patch:   scopeGuardFilePatch("adapters/codex/adapter.toml", "  \"--a\",", "  \"--b\","),
+			wantErr: "the provider patch does not apply",
+		},
+		{
+			name: "goose pin move",
+			patch: "diff --git a/runtime/container/Dockerfile b/runtime/container/Dockerfile\n" + scopeGuardIndex +
+				"--- a/runtime/container/Dockerfile\n+++ b/runtime/container/Dockerfile\n@@ -1,3 +1,3 @@\n" +
+				"-ARG GOOSE_VERSION=1.61.1\n-ARG GOOSE_SHA256_ARM64=" + strings.Repeat("a", 64) + "\n-ARG GOOSE_SHA256_AMD64=" + strings.Repeat("b", 64) + "\n" +
+				"+ARG GOOSE_VERSION=1.62.0\n+ARG GOOSE_SHA256_ARM64=" + strings.Repeat("c", 64) + "\n+ARG GOOSE_SHA256_AMD64=" + strings.Repeat("d", 64) + "\n",
+		},
+		{
+			name:    "goose checksum of another name",
+			patch:   scopeGuardFilePatch("runtime/container/Dockerfile", "ARG GOOSE_SHA256_ARM64="+strings.Repeat("a", 64), "ARG GOOSE_SHA256_RISCV="+strings.Repeat("c", 64)),
+			wantErr: "line +ARG GOOSE_SHA256_RISCV",
+		},
+		{
+			name:  "build-stamped Amp fixture restamp",
+			patch: scopeGuardFilePatch("tests/fixtures/flags/amp.txt", "# amp-version: 0.0.1795953644-g1b098e", "# amp-version: 0.0.1796299257-g01ce3c"),
+		},
+		{
+			name:    "Amp fixture stamp of another form",
+			patch:   scopeGuardFilePatch("tests/fixtures/flags/amp.txt", "# amp-version: 0.0.1795953644-g1b098e", "# amp-version: 0.0.1796299257-G01CE3C"),
+			wantErr: "line +# amp-version: 0.0.1796299257-G01CE3C",
 		},
 		{
 			name:    "flag fixture stamp of another provider",
@@ -173,7 +221,7 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 		{
 			name:    "flag fixture flag removed with the stamp",
 			patch:   inScope + scopeGuardFilePatch("tests/fixtures/flags/codex.txt", "--model", "# codex-version: 0.154.0"),
-			wantErr: "line ---model",
+			wantErr: "replaced one for one",
 		},
 		{
 			name:    "out-of-scope path",

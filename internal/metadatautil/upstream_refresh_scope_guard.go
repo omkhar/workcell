@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/omkhar/workcell/internal/adapters"
 	"github.com/omkhar/workcell/internal/rootio"
 )
 
@@ -30,11 +31,13 @@ const (
 )
 
 // scopeGuardFlagFixtureRE matches a flag or env inventory fixture. A provider
-// bump may change only its one "# <id>-version:" stamp line, as the pin
-// updater's restamp does; the container-smoke checks prove the entries.
+// bump changes its one "# <id>-version:" stamp line, as the pin updater's
+// restamp does. A flag fixture may also add or drop option lines, as the flag
+// reconcile does; the tree check then proves the policy refuses each new
+// option. The container-smoke checks prove the entries.
 var (
 	scopeGuardFlagFixtureRE   = regexp.MustCompile(`^tests/fixtures/(?:flags|env)/([a-z][a-z0-9-]*)\.txt$`)
-	scopeGuardFlagStampLineRE = regexp.MustCompile(`^[-+]# ([a-z][a-z0-9-]*)-version: [0-9]+\.[0-9]+\.[0-9]+$`)
+	scopeGuardFlagStampLineRE = regexp.MustCompile(`^[-+]# ([a-z][a-z0-9-]*)-version: (?:[0-9]+\.[0-9]+\.[0-9]+|` + buildStampedVersionExpr + `)$`)
 )
 
 const scopeGuardLockSemver = `[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?`
@@ -43,7 +46,7 @@ var (
 	// Dockerfile lines may change only when they are provider version ARG
 	// lines or the indented checksum assignments inside the provider RUN blocks.
 	scopeGuardDockerfileLineRE = regexp.MustCompile(
-		`^[-+](ARG (CLAUDE|CODEX|COPILOT)_VERSION=[A-Za-z0-9._+-]+|\s+(CLAUDE_SHA256|CODEX_SHA256|CODEX_CODE_MODE_HOST_SHA256|COPILOT_SHA256)="[0-9a-f]{64}"; \\)$`)
+		`^[-+](ARG (CLAUDE|CODEX|COPILOT|GOOSE)_VERSION=[A-Za-z0-9._+-]+|ARG GOOSE_SHA256_(ARM64|AMD64)=[0-9a-f]{64}|\s+(CLAUDE_SHA256|CODEX_SHA256|CODEX_CODE_MODE_HOST_SHA256|COPILOT_SHA256)="[0-9a-f]{64}"; \\)$`)
 	// package.json may change only the pinned Gemini CLI version, because
 	// npm ci installs every dependency that file declares.
 	scopeGuardPackageJSONLineRE = regexp.MustCompile(`^[-+]\s+"@google/gemini-cli": "[A-Za-z0-9._+-]+",?$`)
@@ -54,6 +57,9 @@ var (
 	scopeGuardSemverRE         = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
 	scopeGuardPathRE           = regexp.MustCompile(
 		`^(runtime/container/providers/package(-lock)?\.json|tests/fixtures/codex-subcommands\.txt|tests/fixtures/flags/[a-z][a-z0-9-]*\.txt|tests/fixtures/env/gemini\.txt|runtime/container/(provider-wrapper\.sh|control-plane-manifest\.json))$`)
+	// The tree check, not a line rule, decides each change to these files.
+	scopeGuardTreePathRE = regexp.MustCompile(
+		`^(adapters/[a-z][a-z0-9-]*/adapter\.toml|internal/providerpolicy/adapters_gen\.go|runtime/container/providers-uncertified/package(-lock)?\.json)$`)
 	scopeGuardHeaderOnlyRE = regexp.MustCompile(
 		`^(old mode|new mode|deleted file mode|rename |copy |similarity |dissimilarity )`)
 	// The lockfile may change only the Gemini CLI entry (version, resolved,
@@ -74,16 +80,23 @@ var (
 // and returns an error that lists every change outside the agent-bump surface.
 // The parser follows hunk line counts and fails closed on any line it does not
 // recognize, so git apply cannot see a target that the guard did not check.
-// A rejected patch is still a valid PR. A human must review it.
-func CheckUpstreamRefreshScope(patchPath string) error {
+// When the patch changes a file that only the tree check can judge, the guard
+// applies it to HEAD of repoRoot in a private index and runs that check.
+// A rejected patch is still a valid PR. Bot merge holds it.
+func CheckUpstreamRefreshScope(repoRoot, patchPath string) error {
 	data, err := rootio.ReadFileNoFollow(patchPath, "upstream-refresh patch", scopeGuardMaxPatchBytes)
 	if err != nil {
 		return err
 	}
-	return checkUpstreamRefreshScopePatch(data)
+	if treeCheck, err := checkUpstreamRefreshScopePatch(data); err != nil || !treeCheck {
+		return err
+	}
+	return checkUpstreamRefreshScopeApplied(repoRoot, data)
 }
 
-func checkUpstreamRefreshScopePatch(data []byte) error {
+// checkUpstreamRefreshScopePatch checks each line of the patch. treeCheck
+// reports a change that checkProviderRefreshTree must judge too.
+func checkUpstreamRefreshScopePatch(data []byte) (treeCheck bool, err error) {
 	var problems []string
 	fail := func(format string, args ...any) {
 		problems = append(problems, "out of scope: "+fmt.Sprintf(format, args...))
@@ -163,22 +176,34 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 			before := prevLine
 			prevLine = line
 			changed := strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")
-			stamp := flagFixture && scopeGuardFlagStampOf(file, line)
+			stamp, option := flagFixture && scopeGuardFlagStampOf(file, line), false
 			envFile := file == scopeGuardEnvFixture || file == scopeGuardWrapperPath || file == scopeGuardManifestPath
+			if flagFixture && file != scopeGuardEnvFixture && changed && !stamp {
+				// A new or dropped option: the tree check judges it.
+				option = len(line) <= flagReconcileMaxNameBytes+1 && adapters.FlagPattern.MatchString(line[1:])
+				treeCheck = treeCheck || option
+			}
 			if changed &&
 				(file == scopeGuardDockerfilePath && !scopeGuardDockerfileLineRE.MatchString(line) ||
 					file == scopeGuardPackageJSONPath && !scopeGuardPackageJSONLineRE.MatchString(line) ||
 					file == scopeGuardCodexFixture && !scopeGuardCodexStampLineRE.MatchString(line) ||
-					flagFixture && !stamp && file != scopeGuardEnvFixture ||
+					flagFixture && !stamp && !option && file != scopeGuardEnvFixture ||
 					envFile && !env.line(file, line, before, stamp)) {
 				fail("%s: line %s", file, line)
 			}
-			if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || stamp || file == scopeGuardPackageJSONPath {
+			if flagFixture && stamp {
+				// One stamp a fixture, whatever its version form.
+				if line[0] == '-' {
+					removedKeys = append(removedKeys, "stamp")
+				} else {
+					addedKeys, addedVersions = append(addedKeys, "stamp"), append(addedVersions, line)
+				}
+			} else if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || file == scopeGuardPackageJSONPath {
 				key, _, _ := strings.Cut(strings.TrimSpace(line[1:]), "=")
 				if file == scopeGuardPackageJSONPath {
 					key = "gemini pin" // the line regexp admits only that pin
 				}
-				if file == scopeGuardCodexFixture || flagFixture {
+				if file == scopeGuardCodexFixture {
 					key = scopeGuardSemverRE.ReplaceAllString(line[1:], "V")
 					if line[0] == '+' {
 						addedVersions = append(addedVersions, scopeGuardSemverRE.FindString(line))
@@ -203,7 +228,9 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 			}
 			file, seen = fields[2][2:], true
 			flagFixture = scopeGuardFlagFixtureRE.MatchString(file)
-			if file != scopeGuardDockerfilePath && !scopeGuardPathRE.MatchString(file) {
+			if scopeGuardTreePathRE.MatchString(file) {
+				treeCheck = true
+			} else if file != scopeGuardDockerfilePath && !scopeGuardPathRE.MatchString(file) {
 				fail("path %s", file)
 			}
 		case file == "":
@@ -285,9 +312,9 @@ func checkUpstreamRefreshScopePatch(data []byte) error {
 		fail("empty patch")
 	}
 	if len(problems) > 0 {
-		return errors.New(strings.Join(problems, "\n"))
+		return false, errors.New(strings.Join(problems, "\n"))
 	}
-	return nil
+	return treeCheck, nil
 }
 
 // scopeGuardFlagStampOf reports whether line is the version stamp of the flag
