@@ -2374,7 +2374,7 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_YOLO_ARGS}" != "--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version" ]]; then
+  if [[ "${GEMINI_YOLO_ARGS}" != "--no-global-search-paths --import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version" ]]; then
     echo "unexpected Gemini yolo argv: ${GEMINI_YOLO_ARGS}" >&2
     exit 1
   fi
@@ -2418,7 +2418,7 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_NO_RELAUNCH_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","auth":"/","pins":"/","args":"--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version"}' ]]; then
+  if [[ "${GEMINI_NO_RELAUNCH_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","auth":"/","pins":"/","args":"--no-global-search-paths --import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode yolo --version"}' ]]; then
     echo "unexpected Gemini relaunch env/argv: ${GEMINI_NO_RELAUNCH_ENV}" >&2
     exit 1
   fi
@@ -2431,7 +2431,7 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_PROMPT_ARGS}" != "--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version" ]]; then
+  if [[ "${GEMINI_PROMPT_ARGS}" != "--no-global-search-paths --import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version" ]]; then
     echo "unexpected Gemini prompt argv: ${GEMINI_PROMPT_ARGS}" >&2
     exit 1
   fi
@@ -2451,7 +2451,7 @@ EOF
       /usr/local/libexec/workcell/real/node \
       gemini --version
   )"
-  if [[ "${GEMINI_PROMPT_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","auth":"/","pins":"/","args":"--import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version"}' ]]; then
+  if [[ "${GEMINI_PROMPT_ENV}" != '{"claude_config":"","relaunch":"1","gemini_sandbox":"false","sandbox":"","sandbox_flags":"","sandbox_set_uid_gid":"","seatbelt":"","sandbox_mounts":"","sandbox_env":"","aws":"","gh":"","ssh":"","auth":"/","pins":"/","args":"--no-global-search-paths --import /usr/local/libexec/workcell/gemini-env-guard.mjs /opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js --approval-mode default --version"}' ]]; then
     echo "unexpected Gemini prompt env/argv: ${GEMINI_PROMPT_ENV}" >&2
     exit 1
   fi

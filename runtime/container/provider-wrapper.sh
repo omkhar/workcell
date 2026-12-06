@@ -354,9 +354,12 @@ sanitize_gemini_sandbox_env() {
   export GEMINI_CLI_EXTENSION_REGISTRY_URI=""
   # Gemini deletes this one when it reads it, so it cannot stay set.
   unset GEMINI_CLI_AUTH_OVERRIDE
-  # Node reads NODE_OPTIONS only at start; the empty value keeps a .env file
-  # from setting it for the commands that Gemini runs.
-  export NODE_OPTIONS=""
+  # Node reads NODE_OPTIONS only at start, and a worker thread or a child
+  # that starts the real node, such as a relaunch, takes it too, whatever
+  # execArgv it is given. So each Node that Gemini starts loads the env guard
+  # and skips the global search paths, and the guard keeps a .env file or
+  # Gemini itself from changing this value.
+  export NODE_OPTIONS="--no-global-search-paths --import=/usr/local/libexec/workcell/gemini-env-guard.mjs"
   # Gemini telemetry. Each empty value reads as false or unset. The target
   # and protocol must hold a valid value, so they hold Gemini's defaults.
   export GEMINI_TELEMETRY_ENABLED=""
@@ -497,19 +500,12 @@ pin_gemini_auth_env() {
 }
 
 gemini_provider_script_path() {
-  local package_json="/opt/workcell/providers/node_modules/@google/gemini-cli/package.json"
-  local relative_path=""
+  # The env inventory scans bundle/ and checks that the package bin is
+  # bundle/gemini.js, so the wrapper runs that file and reads no bin.
+  local script="/opt/workcell/providers/node_modules/@google/gemini-cli/bundle/gemini.js"
 
-  relative_path="$(jq -r '
-    .bin
-    | if type == "string" then .
-      elif type == "object" then (.gemini // (to_entries | .[0].value))
-      else empty
-      end
-  ' "${package_json}")"
-
-  [[ -n "${relative_path}" && "${relative_path}" != "null" ]] || workcell_die "Unable to resolve Gemini provider entrypoint from ${package_json}."
-  printf '/opt/workcell/providers/node_modules/@google/gemini-cli/%s\n' "${relative_path}"
+  [[ -f "${script}" && ! -L "${script}" ]] || workcell_die "Unable to find the Gemini provider entrypoint ${script}."
+  printf '%s\n' "${script}"
 }
 
 workcell_read_copilot_handoff_file() {
@@ -701,7 +697,11 @@ case "${AGENT_NAME}" in
     workcell_provider_policy_check gemini "$@"
     workcell_verify_control_plane_path "/usr/local/libexec/workcell/gemini-env-guard.mjs"
     # Gemini CLI self-relaunch conflicts with Workcell's protected exec boundary.
+    # The bundle's require falls back to $HOME/.node_modules and
+    # $HOME/.node_libraries for a module that is not installed, such as the
+    # optional bufferutil, and the agent can write HOME, so Node skips them.
     GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false exec /usr/local/libexec/workcell/real/node \
+      --no-global-search-paths \
       --import /usr/local/libexec/workcell/gemini-env-guard.mjs \
       "$(gemini_provider_script_path)" \
       "${MANAGED_AUTONOMY_ARGS[@]}" \
