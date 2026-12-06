@@ -1384,6 +1384,7 @@ const guard = Object.getOwnPropertyDescriptor(process, "env").writable === false
 console.log([isMainThread ? process.argv[2] : workerData, "guard=" + guard, "planted=" + planted, "kept=" + kept, "new=" + (process.env.WORKCELL_NEW ?? "unset")].join(" "));
 `,
 		filepath.Join(dir, "probe.mjs"): `import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 const check = new URL("./check.cjs", import.meta.url);
 const run = (worker) => new Promise((resolve) => worker.on("exit", resolve));
@@ -1400,7 +1401,7 @@ const handle = worker[Object.getOwnPropertySymbols(worker).find((key) => key.des
 await run(worker);
 try { handle.startThread(); } catch (error) { console.log("restart " + error.message); }
 try { new handle.constructor(null, undefined, [], new Float64Array(4), true, false, "raw").startThread(); } catch (error) { console.log("raw " + error.message); }
-process.stdout.write(spawnSync(process.execPath, [check.pathname, "child"], { encoding: "utf8" }).stdout);
+process.stdout.write(spawnSync(process.execPath, [fileURLToPath(check), "child"], { encoding: "utf8" }).stdout);
 await import("./check.cjs");
 `,
 	}
