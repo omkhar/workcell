@@ -2044,7 +2044,7 @@ var geminiSandboxEnvKnobs = []string{
 // experiment, or override the system prompt, the experimental agent, the
 // extension registry, NODE_OPTIONS, telemetry, OpenTelemetry, the prompt
 // sections, log files, authentication or TLS settings. The provider wrapper sets each to an
-// empty value, so a .env file cannot set it again. Each is a fixed string
+// empty value, or NODE_OPTIONS to the env guard, so a .env file cannot set it again. Each is a fixed string
 // matched by grep -Fq, as each sandbox knob is.
 var geminiTrustEnvKnobs = []string{
 	`export GEMINI_CLI_TRUST_WORKSPACE=""`,
@@ -2066,7 +2066,7 @@ var geminiTrustEnvKnobs = []string{
 	`export GEMINI_WRITE_SYSTEM_MD=""`,
 	`export GEMINI_CLI_EXP_AGENT=""`,
 	`export GEMINI_CLI_EXTENSION_REGISTRY_URI=""`,
-	`export NODE_OPTIONS=""`,
+	`export NODE_OPTIONS="--no-global-search-paths --import=/usr/local/libexec/workcell/gemini-env-guard.mjs"`,
 	`export GEMINI_TELEMETRY_ENABLED=""`,
 	`export GEMINI_TELEMETRY_TRACES_ENABLED=""`,
 	`export GEMINI_TELEMETRY_TARGET="local"`,
@@ -2215,7 +2215,11 @@ const geminiWrapperCase = `  gemini)
     workcell_provider_policy_check gemini "$@"
     workcell_verify_control_plane_path "/usr/local/libexec/workcell/gemini-env-guard.mjs"
     # Gemini CLI self-relaunch conflicts with Workcell's protected exec boundary.
+    # The bundle's require falls back to $HOME/.node_modules and
+    # $HOME/.node_libraries for a module that is not installed, such as the
+    # optional bufferutil, and the agent can write HOME, so Node skips them.
     GEMINI_CLI_NO_RELAUNCH=1 GEMINI_SANDBOX=false exec /usr/local/libexec/workcell/real/node \
+      --no-global-search-paths \
       --import /usr/local/libexec/workcell/gemini-env-guard.mjs \
       "$(gemini_provider_script_path)" \
 `
@@ -2364,7 +2368,7 @@ func providerLauncherAuthorityChecks() []check {
 		check{
 			kind:       kindPresent,
 			pattern:    geminiWrapperCase,
-			message:    "Expected provider wrapper to pin the Gemini env, verify the env guard and load it before Gemini runs",
+			message:    "Expected provider wrapper to pin the Gemini env, verify the env guard, skip Node's HOME module folders and load the guard before Gemini runs",
 			targetFile: providerWrapperRelPath,
 		},
 		// Gemini writes these two itself, so they start set and the guard
