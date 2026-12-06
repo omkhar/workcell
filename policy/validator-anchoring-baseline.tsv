@@ -111,13 +111,15 @@ internal/metadatautil	TestParseBundleEnvAliases	d32018da	test filter: leaves out
 internal/metadatautil	envAST.helperCall	2a9eb810,5172a0df,b72b00aa,bf404752,e0d9282a	reads a callee name the syntax tree gives (a helper named for env) and the text of a call argument, which parseEnvKey reads as a bracket key
 internal/metadatautil	envASTScan	487009ec	strips the digits a minifier adds to a variable name the syntax tree gives, so an entry reads the same across bundles
 internal/metadatautil	GeminiWrapperEnv	45c87e29,a9a8781c,b12e986c,bcfca7bc,fdbb149a	unreviewed debt: the Gemini exec sits in a case branch that ShellInvocations drops, so its assignments and the pin_runtime_env call are matched as text; the pins read GeminiWrapperPins
-internal/metadatautil	GeminiWrapperPins	4ebf027b,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text; the single exports read ShellInvocations
+internal/metadatautil	GeminiWrapperPins	30242f21,4ebf027b,97dcab27,bac05a33,be11e88e	unreviewed debt: the for loop is a compound command that ShellInvocations drops, so its names are matched as text, as are the unset -v lines under the reconcile marker; the single exports read ShellInvocations
 internal/metadatautil	ParseEnvInventory	089fe9c5,25b89065,66d48dcc,ccc391d7	the patterns check a field of the tab-separated fixture that the parser split, not free text
 internal/metadatautil	TestEnvInventoryWriteKeepsClasses	658ef26c,bbf60aaa,f6026108	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	TestReconcileEnvInventory	02e896a7,1aae0ca5,1ade0565,6eb63ba1	a test assertion on the refusal text or rendered output that the test itself produces
 internal/metadatautil	checkPinnedEnvFamily	129feb29,52c7fa12,a9172efd	the patterns compare decoded fixture keys and pinned names, not file content
 internal/metadatautil	envExportedNames	2dfef71a	the cut splits an export argument that ShellInvocations decoded, not file content
 internal/metadatautil	envFamilyStar	0f4fd849,45e5b267,c510c0a0,f670c9b1,f819eaeb	the patterns compare a decoded fixture key with a pinned name, not file content
 internal/metadatautil	envContextTokens	08247807,33e9136f,37719ecc,a7c6742d,b8c06228	the tokenizer only fingerprints the code around a use that the parser already found; it skips comments and keeps short keywords, and decides no entry or class
+internal/metadatautil	pinGeminiEnv	0391297c,55c95ed6,89ca9d1f,d7852a86	the cuts find the one marker line in sanitize_gemini_sandbox_env and fail closed unless it is there exactly once; check then reads the pins back through GeminiWrapperPins
 internal/metadatautil	parseEnvKey	0d95a1ee,101451ac,3c28fe4e,43332e57,6499fa73,97bd4c1a,ca77366c,de8050d9,fbc2e60f	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	parseToolPins	81e0f0b1	the pattern checks a decoded policy/tool-pins.toml value against its key format
 internal/metadatautil	rejectInlineToolPins	ce23d36a	the substring finds a tool-pin image repository inside a decoded workflow YAML scalar; it only denies
@@ -841,7 +843,6 @@ internal/metadatautil	DependabotInputs.review	d75374a2	the regexp checks the sha
 internal/metadatautil	DependabotInputs.scope	4456479c,ec8a9165,f09b90b8,fc71f80a	each changed line of a workflow file must match a whole-line pinned uses: pattern and pair by action, or the PR is left
 internal/metadatautil	NewDependabotInputsFromEnv	2aadbe52	the regexp checks the owner/name shape of GITHUB_REPOSITORY
 internal/metadatautil	TestDependabotInputsRun	0343a74e,11d9f8a4,a2ff483a,cba7ed62,e3b9ca28,f48c5763	a test assertion on the output and request bodies that the code under test produces
-
 internal/metadatautil	envFindAll	08c0bfa6,0b824976,9e592e4d,c1c7fe5d,e7518e59	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envArgument	1aa01e00,22e639f0,fa45258d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
 internal/metadatautil	envFindRun	356fa325,8d03a9f6,a6bfd68d,ab9c4ad3,bb91ebfa,db7c42a6,f84d918d	the patterns read the minified Gemini bundle, which has no decoder here; the env inventory lists each name for review
@@ -851,3 +852,11 @@ internal/metadatautil	TestBotMergeNPMScope	0ab7309d,5ba90282,69c1d98e,8c4d924a,8
 internal/metadatautil	TestCheckPinnedInputsRejectsMarkdownlintPinDrift	2892ff03	the test reads the current pin from package.json, edits fixture copies of the files that read it, and checks the error text that the validator produces
 internal/testkit	TestCheckPRShapeIgnoresReplaceRefs	b09f1083	the assertion reads the counts and messages that check-pr-shape.sh prints for a refused head; the script has no structured output to decode
 internal/testkit	shapeHistoryFixture.requireRefusal	3747d6b8,8407e314	the assertion reads the counts and messages that check-pr-shape.sh prints for a refused head; the script has no structured output to decode
+internal/metadatautil	EnvMentionedNames	1b46f2e3	collects each word of the runtime sources as a possible env name; more words only class more new names start-env, and env-inventory check fails on a pin of any of them
+internal/metadatautil	TestReconcileEnvInventoryKeepsPinnedFamilies	ba44e7a3,ecbbcc22	a test assertion on the refusal text or rendered output that the test itself produces
+internal/metadatautil	envHeldName	7e7b0b8a	compares a decoded fixture name with the fixed prefixes of bash, the loader, glibc, OpenSSL and git
+internal/metadatautil	envWithoutMarkerPins	3b6f58ae,692e5a49,a7bda616	the cuts find the one marker line and the unset -v lines that pinGeminiEnv writes under it; GeminiWrapperPins reads the same lines
+internal/metadatautil	geminiMarkerPins	34210a34,5b8744bf,8dfaf526	the cuts find the one marker line and the unset -v lines that pinGeminiEnv writes under it; GeminiWrapperPins reads the same lines
+internal/metadatautil	renderEnvInventory	9f3f9a8c	the prefix finds the parse-error key that envASTScan itself gives a file the parser refuses
+internal/metadatautil	scopeGuardEnvChange.line	0a900d0b,2250fa90,858346fd,b579bb5e	the patterns check one changed line of a patch that the guard split, against the exact lines that env-inventory reconcile and the manifest generator write
+internal/metadatautil	TestEnvHeldNamesCoverBash	95594e2a	the cut splits a declare line that a clean bash prints for the test, not file content
