@@ -425,8 +425,10 @@ custom instructions.
 ## Examples
 
 Keep each source outside the workspace. Workcell rejects operator-controlled
-symbolic links in source paths, parent paths, and copied directories. Use
-owner-only permissions for secret sources.
+symbolic links in source paths, parent paths, and copied directories. It also
+rejects a source file, or a file in a copied directory, with more than one hard
+link (`internal/injection/stage_direct_mounts.go`). Use owner-only permissions
+for secret sources.
 
 ### Provider credentials
 
