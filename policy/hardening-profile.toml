@@ -68,6 +68,23 @@ target = "scripts/workcell"
 required = ["${HOST_UID}:${HOST_GID}", "--user 0:0"]
 forbidden = []
 
+# The remote_vm session run renders the same posture for the guest in the
+# --flag=value form. A remote run is always readonly, so no capability comes
+# back, and it never runs privileged or unconfined.
+[remote_vm_session_run]
+target = "internal/remotevm/session_run.go"
+required = [
+  "--security-opt=no-new-privileges:true",
+  "--cap-drop=ALL",
+  "--pids-limit=1024",
+  "--read-only",
+  "--tmpfs=/tmp:nosuid,nodev,noexec,size=1g,mode=1777",
+  "--tmpfs=/run:nosuid,nodev,size=64m,mode=755",
+  "--tmpfs=/state:exec,nosuid,nodev,size=1g,mode=1777",
+  "--tmpfs=/run/workcell:nosuid,nodev,size=4m,mode=755,uid=",
+]
+forbidden = ["--privileged", "--cap-add SETUID", "--cap-add SETGID", "--cap-add ALL", "--cap-add SYS_ADMIN", "--cap-add NET_ADMIN", "--cap-add NET_RAW", "--security-opt seccomp=unconfined", "--security-opt apparmor=unconfined", "--security-opt label=disable"]
+
 # --- Outbound-endpoint inventory (egress allowlist source of truth) ---
 #
 # Every host:port the per-session egress allowlist may resolve. Removing a

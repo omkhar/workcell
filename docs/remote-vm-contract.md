@@ -172,8 +172,8 @@ cloud resources.
 
 `BrokeredTarget.StartSession` and `BrokeredTarget.FinishSession` start and
 remove the session container through the same broker and receiver port. No
-launcher path calls them. The launcher does not render the guest run argv
-yet, so a start without `RunArgv` returns an error that names that gap.
+launcher path calls them. The host renders the run argv from the request (see
+step 2).
 
 A start has these steps:
 
@@ -184,7 +184,16 @@ A start has these steps:
    both, and both must match the request. The host checks each audit record
    and the session record before the broker starts. The tests are in
    `internal/remotevm/brokered_session_test.go`.
-2. The host checks the run argv with the same rules as the guest (see step 4).
+2. The host renders the run argv in `internal/remotevm/session_run.go` from
+   the agent, the mode, and the `SessionRun` values of the request. The
+   image is the confirmed image of the bootstrap. The run binds only the
+   confirmed guest workspace at `/workspace`. The run is readonly, because
+   the guest refuses `--cap-add` (see `internal/remotevm/guest_session.go`).
+   Then the host checks the argv with the same rules as the guest (see step
+   4).
+   - `SessionRun` gives a numeric `uid:gid` that is not root and a memory
+     limit. It can also give a CPU limit, the autonomy, and agent arguments.
+     The tests are in `internal/remotevm/session_run_test.go`.
 3. The host takes the lock of the sessions directory. A session that already
    has a record stops here (see `internal/remotevm/brokered_session.go`).
    Then the host sends one header line with the session id, the image
@@ -244,9 +253,11 @@ teardown that did not succeed, the record stays running, so the finish can
 run again. A second run after a written audit record appends it again. The
 tests are in `internal/remotevm/brokered_session_test.go`.
 
-The launcher renderer must produce the `--flag=value` forms and `--mount` in
-place of `-v`. The run starts no egress proxy sidecar. The guest floor is the
-only egress control of the session container.
+The renderer gives each option as one `--flag=value` word, and it gives the
+workspace as a `--mount` bind, not `-v`. The run starts no egress proxy
+sidecar. The guest floor is the only egress control of the session container.
+The `[remote_vm_session_run]` section of `policy/hardening-profile.toml`
+records the hardened flags of the renderer.
 
 ## Session and Audit Requirements
 
