@@ -4,6 +4,7 @@
 package metadatautil
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -30,6 +31,12 @@ const (
 	envClassPinned    = "pinned"
 	envClassSet       = "set"
 	envInventoryLimit = 1 << 20
+	envClassRecorded  = "recorded"
+	// EnvRecordedReason and EnvStartEnvReason are the texts of the two
+	// reasons that the reconcile writes.
+	EnvRecordedReason = "A family or dynamic use whose variable the scan cannot name, recorded without a review: a verified Gemini release runs its own code once the cool-off has passed. The env guard covers its reads of process.env: a .env file cannot add a name that was not set when Gemini started."
+	envClassStartEnv  = "start-env"
+	EnvStartEnvReason = "A name that the wrapper cannot or must not unset: bash cannot hold it, or bash, the loader, glibc, OpenSSL or a Workcell source sets or names it, so an unset could drop a value that the wrapper or the children of Gemini need. The image and the wrapper give its start value, and the env guard keeps a .env file from setting it when it was unset at the start."
 )
 
 // envRuntimeNames are names that the scan cannot find, and each enters the
@@ -40,6 +47,26 @@ var envRuntimeNames = []string{
 	"GOOGLE_API_CERTIFICATE_CONFIG", "GOOGLE_SDK_NODE_LOGGING", "HOME", "NODE_DEBUG", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
 	"NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED", "TEMP", "TMP", "TMPDIR", "TZ", "UV_THREADPOOL_SIZE",
 }
+
+// envSystemNames are standard names that the reconcile does not pin, because
+// an empty value would break Gemini or its children, or, for "_", because bash
+// sets it for each command it runs, so a pin has no effect. Each takes the class
+// given here when the wrapper sets it or the fixture defines the reason, and
+// otherwise waits for a review.
+var envSystemNames = map[string]string{
+	"COLORTERM": "terminal", "COLUMNS": "terminal", "DISPLAY": "terminal", "LANG": "terminal", "LANGUAGE": "terminal",
+	"LC_ALL": "terminal", "LC_CTYPE": "terminal", "LC_MESSAGES": "terminal", "LC_NUMERIC": "terminal", "LC_TIME": "terminal",
+	"LINES": "terminal", "LOGNAME": "terminal", "TERM": "terminal", "TZ": "terminal", "USER": "terminal",
+	"OLDPWD": "agent-reach", "PAGER": "agent-reach", "PWD": "agent-reach", "SHELL": "agent-reach", "TEMP": "agent-reach",
+	"TMP": "agent-reach", "XDG_CACHE_HOME": "agent-reach", "XDG_CONFIG_HOME": "agent-reach", "XDG_DATA_HOME": "agent-reach",
+	"XDG_RUNTIME_DIR": "agent-reach", "XDG_STATE_HOME": "agent-reach",
+	"GOOGLE_SDK_NODE_LOGGING": "debug", "NODE_DEBUG": "debug", "NODE_EXTRA_CA_CERTS": "node-start", "NODE_PATH": "node-start",
+	"UV_THREADPOOL_SIZE": "runtime", "_": "runtime", "HOME": envClassSet, "PATH": envClassSet, "TMPDIR": envClassSet,
+}
+
+// envWrapperMarker is the line of sanitize_gemini_sandbox_env under which the
+// reconcile adds a pin for each new name.
+const envWrapperMarker = "  # New Gemini env names: env-inventory reconcile pins each one below."
 
 // EnvFixturePath is the checked-in inventory of the Gemini bundle.
 func EnvFixturePath(root string) string {
@@ -56,6 +83,7 @@ var (
 	// sanitize_gemini_sandbox_env, or lists it in a loop that exports
 	// "${env_name}=" for each name.
 	envWrapperLoopRE = regexp.MustCompile(`(?m)^[ \t]*for env_name in \\\n((?:(?:[ \t]+[A-Z_][A-Z0-9_]*)+(?: \\|; do)\n)+)[ \t]*export "\$\{env_name\}="\n[ \t]*done$`)
+	envMarkerPinRE   = regexp.MustCompile(`(?m)^  unset -v ([A-Za-z_][A-Za-z0-9_]*)$`)
 	envWrapperExecRE = regexp.MustCompile(`(?m)^[ \t]*sanitize_gemini_sandbox_env\n(?:[^\n]*\n)*?[ \t]*((?:[A-Z_][A-Z0-9_]*=[^ \n]+ )+)exec `)
 )
 
@@ -187,6 +215,13 @@ func renderEnvInventory(root, dir string) (inv EnvInventory, stale, err error) {
 	entries, err := ReadBundleEnv(dir)
 	if err != nil {
 		return EnvInventory{}, nil, err
+	}
+	// The scan cannot list the names of a file that the parser refuses, so
+	// the inventory and the pins would miss them.
+	for _, entry := range entries {
+		if file, ok := strings.CutPrefix(entry.Key, "unsure parse-error "); ok {
+			return EnvInventory{}, nil, fmt.Errorf("%s: the env scan cannot parse %s", dir, file)
+		}
 	}
 	pin, err := geminiPin(root)
 	if err != nil {
@@ -335,9 +370,9 @@ func isEnvName(name string) bool {
 }
 
 // GeminiWrapperPins returns the variables that sanitize_gemini_sandbox_env in
-// the provider wrapper always exports with a value, one by one or in its loop.
-// ShellInvocations drops comments, heredocs and the bodies of compound
-// commands, so an export under a condition does not count as a pin.
+// the provider wrapper always exports with a value, one by one or in its loop,
+// or unsets under envWrapperMarker. ShellInvocations drops comments, heredocs
+// and compound bodies, so an export under a condition does not count.
 func GeminiWrapperPins(wrapper string) (map[string]bool, error) {
 	_, body, ok := strings.Cut(wrapper, "\nsanitize_gemini_sandbox_env() {\n")
 	if ok {
@@ -348,6 +383,10 @@ func GeminiWrapperPins(wrapper string) (map[string]bool, error) {
 	}
 	pinned := map[string]bool{}
 	envExportedNames(body, true, pinned)
+	_, block, _ := strings.Cut(body, envWrapperMarker+"\n")
+	for _, m := range envMarkerPinRE.FindAllStringSubmatch(block, -1) {
+		pinned[m[1]] = true
+	}
 	for _, m := range envWrapperLoopRE.FindAllStringSubmatch(body, -1) {
 		list := strings.ReplaceAll(strings.ReplaceAll(m[1], "\\\n", " "), "; do\n", " ")
 		for _, word := range strings.Fields(list) {
@@ -368,6 +407,173 @@ func envExportedNames(script string, assigned bool, names map[string]bool) {
 			}
 		}
 	}
+}
+
+// ReconcileEnvInventory writes the fixture for the bundle in dir, as write
+// does, and classifies each new entry without a review, so an honest Gemini
+// release merges with no human. A name that the wrapper pins or sets takes
+// that class, and a standard name its class in envSystemNames when the
+// fixture gives that reason. A name that the wrapper cannot or must not unset
+// (envStartName) is start-env. Any other name is denied: the reconcile adds
+// unset -v NAME to sanitize_gemini_sandbox_env and classes it pinned. A new or
+// changed family stays pinned when it was pinned and the wrapper still pins
+// it, and is recorded otherwise; a new or changed dynamic entry is recorded.
+// runtime/container/gemini-env-guard.mjs covers both. It returns the names
+// that it pins.
+func ReconcileEnvInventory(root, dir string) ([]string, error) {
+	// Without the classes of the current fixture, the reconcile would pin or
+	// record every entry, so a missing or broken fixture stops it.
+	current, err := ReadEnvInventory(root)
+	if err != nil {
+		return nil, err
+	}
+	inv, _, err := renderEnvInventory(root, dir)
+	if err != nil {
+		return nil, err
+	}
+	pinned, set, err := GeminiWrapperEnv(root)
+	if err != nil {
+		return nil, err
+	}
+	mentioned, err := EnvMentionedNames(root)
+	if err != nil {
+		return nil, err
+	}
+	wasPinned := map[string]bool{}
+	for _, entry := range current.Entries {
+		wasPinned[entry.Kind+"\t"+entry.Key] = entry.Class == envClassPinned
+	}
+	var deny []string
+	var families []int
+	for i, entry := range inv.Entries {
+		if entry.Class != envClassUnclassified && (entry.Kind != "name" || entry.Class != envClassStartEnv) {
+			continue
+		}
+		class := envClassRecorded
+		switch system := envSystemNames[entry.Key]; {
+		case entry.Kind == "family" && wasPinned[entry.Kind+"\t"+entry.Key]:
+			families = append(families, i)
+		case entry.Kind != "name":
+		case pinned[entry.Key]:
+			class = envClassPinned
+		case set[entry.Key]:
+			class = envClassSet
+		case system != "" && inv.Reasons[system] != "":
+			class = system
+		case system != "" || envStartName(entry.Key, mentioned) != "":
+			class = envClassStartEnv
+		default:
+			class = envClassPinned
+			deny = append(deny, entry.Key)
+			pinned[entry.Key] = true
+		}
+		inv.Entries[i].Class = class
+	}
+	// A family stays pinned when the wrapper pins each name of it that the
+	// fixture lists, with the names that this reconcile pins. Pinned families share their stars, so one that turns recorded can
+	// change the check of another.
+	for _, i := range families {
+		inv.Entries[i].Class = envClassPinned
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, i := range families {
+			if inv.Entries[i].Class == envClassPinned && len(checkPinnedEnvFamily("", inv.Entries[i].Key, inv, pinned)) > 0 {
+				inv.Entries[i].Class, changed = envClassRecorded, true
+			}
+		}
+	}
+	for _, entry := range inv.Entries {
+		switch entry.Class {
+		case envClassRecorded:
+			inv.Reasons[envClassRecorded] = EnvRecordedReason
+		case envClassStartEnv:
+			inv.Reasons[envClassStartEnv] = EnvStartEnvReason
+		}
+	}
+	for id := range inv.Reasons {
+		if !slices.ContainsFunc(inv.Entries, func(e EnvInventoryEntry) bool { return e.Class == id }) {
+			delete(inv.Reasons, id)
+		}
+	}
+	if err := pinGeminiEnv(root, deny); err != nil {
+		return nil, err
+	}
+	return deny, writeEnvFixture(root, RenderEnvInventory(inv))
+}
+
+// pinGeminiEnv adds unset -v NAME for each of names under envWrapperMarker,
+// which must be a line of sanitize_gemini_sandbox_env, the one in the wrapper.
+// An empty value would read as set to a presence test; the guard keeps it unset.
+func pinGeminiEnv(root string, names []string) error {
+	path := filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	data, err := rootio.ReadFileNoFollow(path, "provider wrapper", envInventoryLimit)
+	if err != nil {
+		return err
+	}
+	text, marker := string(data), "\n"+envWrapperMarker+"\n"
+	_, body, ok := strings.Cut(text, "\nsanitize_gemini_sandbox_env() {\n")
+	if ok {
+		body, _, ok = strings.Cut(body, "\n}\n")
+	}
+	if !ok || strings.Count(text, envWrapperMarker) != 1 || !strings.Contains("\n"+body+"\n", marker) {
+		return fmt.Errorf("%s: want one line %q in sanitize_gemini_sandbox_env", path, envWrapperMarker)
+	} else if len(names) == 0 {
+		return nil // only the marker check
+	}
+	var pins strings.Builder
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		fmt.Fprintf(&pins, "  unset -v %s\n", name)
+	}
+	parent, cleaned, err := rootio.OpenParentDirectoryNoFollow(path)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return rootio.WriteFileAtomicAtNoFollow(parent, filepath.Base(cleaned), []byte(strings.Replace(text, marker, marker+pins.String(), 1)), info.Mode().Perm(), ".provider-wrapper-")
+}
+
+// geminiMarkerPins returns the names that the provider wrapper unsets under
+// envWrapperMarker.
+func geminiMarkerPins(root string) ([]string, error) {
+	path := filepath.Join(root, "runtime", "container", "provider-wrapper.sh")
+	data, err := rootio.ReadFileNoFollow(path, "provider wrapper", envInventoryLimit)
+	if err != nil {
+		return nil, err
+	}
+	_, block, ok := strings.Cut(string(data), envWrapperMarker+"\n")
+	if !ok {
+		return nil, fmt.Errorf("%s: no line %q", path, envWrapperMarker)
+	}
+	var names []string
+	for envMarkerPinLineRE.MatchString(block) {
+		var line string
+		line, block, _ = strings.Cut(block, "\n")
+		names = append(names, strings.TrimPrefix(line, "  unset -v "))
+	}
+	return names, nil
+}
+
+// RestampEnvInventory sets the fixture stamp to the Gemini pin and leaves its
+// entries unchanged. Container smoke then compares them with the new bundle.
+func RestampEnvInventory(root string) error {
+	inv, err := ReadEnvInventory(root)
+	if err != nil {
+		return err
+	}
+	pin, err := geminiPin(root)
+	if err != nil {
+		return err
+	}
+	if inv.Version == pin {
+		return nil
+	}
+	inv.Version = pin
+	return writeEnvFixture(root, RenderEnvInventory(inv))
 }
 
 // CheckEnvInventory fails when the fixture stamp differs from the Gemini pin,
@@ -391,9 +597,24 @@ func CheckEnvInventory(root string) error {
 	if err != nil {
 		return err
 	}
+	mentioned, err := EnvMentionedNames(root)
+	if err != nil {
+		return err
+	}
+	markerPins, err := geminiMarkerPins(root)
+	if err != nil {
+		return err
+	}
+	for _, name := range markerPins {
+		if why := envStartName(name, mentioned); why != "" || set[name] {
+			problems = append(problems, fmt.Sprintf("%s: the provider wrapper unsets %s under its marker, but %s; drop the pin and class it start-env", path, name, cmp.Or(why, "the wrapper sets it")))
+		}
+	}
 	used := map[string]bool{}
 	for _, entry := range inv.Entries {
 		switch {
+		case entry.Class == envClassStartEnv && (entry.Kind != "name" || envSystemNames[entry.Key] == "" && envStartName(entry.Key, mentioned) == ""):
+			problems = append(problems, fmt.Sprintf("%s: %s %s is start-env, but the wrapper can unset it; run scripts/check-env-inventory.sh --reconcile", path, entry.Kind, entry.Key))
 		case entry.Kind == "name" && entry.Class == envClassPinned:
 			if !pinned[entry.Key] {
 				problems = append(problems, fmt.Sprintf("%s: %s is pinned, but sanitize_gemini_sandbox_env in runtime/container/provider-wrapper.sh does not export it", path, entry.Key))
