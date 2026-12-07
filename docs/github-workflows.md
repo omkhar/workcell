@@ -287,6 +287,19 @@ It also publishes nothing for a PR that it supersedes for its checks if that PR 
 Otherwise `scripts/ci/upstream-refresh-publish.sh` opens the new PR first, and checks each listed PR once more.
 Then it comments with a link to the new PR, and closes the old PR.
 If a close fails, the run fails, and the next run supersedes that PR.
+
+After a close, `scripts/ci/upstream-refresh-publish.sh` deletes the branch of the old PR with the App token.
+GitHub already deletes the branch of a merged PR.
+`scripts/ci/upstream-refresh-supersede.sh branch` allows the delete only when all of these conditions are true:
+
+- The PR is closed, and it is not merged.
+- The App opened the PR from a `codex/upstream-refresh-<kind>-<run id>` branch of this repository.
+- The App made each commit of the PR. A commit or a branch update of a person keeps the branch.
+- The branch still points at the head of the closed PR.
+
+The delete is best effort. If a check or the delete fails, the branch stays and the run does not fail (`internal/testkit/upstream_refresh_supersede_test.go`).
+The job log and the tracking issue give the reason.
+A person can restore a deleted branch from the page of the closed PR.
 The App never closes a PR that a person published from a host, because the App did not open it.
 
 Each kind refreshes in its own step of `.github/workflows/upstream-refresh.yml`.

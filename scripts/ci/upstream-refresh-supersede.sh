@@ -4,9 +4,11 @@
 # Usage: upstream-refresh-supersede.sh classify OUT_DIR
 #        upstream-refresh-supersede.sh decide CANDIDATE_ROOT OUT_DIR PROVIDER_LOG TOOLCHAIN_LOG
 #        upstream-refresh-supersede.sh status KIND NUMBER
+#        upstream-refresh-supersede.sh branch KIND NUMBER
 #
 # This script only reads GitHub. The publish script closes a superseded PR
-# with the App token, after it opens the new PR. See docs/github-workflows.md.
+# with the App token, after it opens the new PR, and then deletes its branch
+# when branch allows it. See docs/github-workflows.md.
 #
 # classify lists the open refresh PRs of each kind with GH_TOKEN. A PR of a
 # kind that a person stopped, or that the App did not open, blocks a new
@@ -23,6 +25,10 @@
 #
 # status prints one JSON object for a PR: number, url, state, head, and stop,
 # the reason not to supersede it ("" when there is none).
+#
+# branch prints one JSON object for a PR that publish closed as superseded:
+# number, branch, head, and keep, the reason not to delete its head branch
+# ("" when there is none).
 workcell_entry_root="$(shopt -s nullglob && f="${BASH_SOURCE[0]}" r=scripts/ci/upstream-refresh-supersede.sh && y=/usr/bin/find && { [[ -x "${y}" ]] || y=/bin/find; } && i=/usr/bin/id && { [[ -x "${i}" ]] || i=/bin/id; } && l=/bin/ls && { [[ -x "${l}" ]] || l=/usr/bin/ls; } && e=/usr/bin/getent && { [[ -x "${e}" ]] || e=/bin/getent; } && { [[ "${f}" == /* ]] || f="${PWD}/${f}"; } && cd -P -- "${f%/*}/" && d="${PWD}" && p="${d%/}/${f##*/}" && root="${p%/"${r}"}" && [[ -n "${root}" && "${root}/${r}" == "${p}" ]] && set -- "${p}" && f="${f%/*}" && while ((${#d} >= ${#root})); do cd -L -- "${f}/" && cd -P . && [[ "${PWD}" == "${d}" ]] && set -- "$@" "${d}" && d="${d%/*}" f="${f}/.." || exit 1; done && for h in scripts scripts/ci scripts/ci/lib scripts/lib scripts/lib/launcher runtime/container; do [[ ! -e "${root}/${h}" && ! -L "${root}/${h}" ]] || set -- "$@" "${root}/${h}" "${root}/${h}"/*; done && q="${root%/*}" && a=(/) && while [[ -n "${q}" ]]; do a+=("${q}") && q="${q%/*}"; done && { u="$(LC_ALL=C "${i}")" || u=""; } && g=(-perm -020) && { [[ "${u}" =~ ^uid=[0-9]+\(([^\)]+)\)\ gid=([0-9]+)\( ]] && n="${BASH_REMATCH[1]}" k="${BASH_REMATCH[2]}" && w="$(LC_ALL=C "${e}" group "${k}")" && [[ "${w}" == "${n}:"*":${k}:" ]] && j=$'\n' && o="${j}$(LC_ALL=C "${e}" passwd)" && o="${o//"${j}${n}:"/${j}#:#:#:#:}" && x=$'\n[^:\n]*:[^:\n]*:[^:\n]*:'"${k}:" && [[ ! "${o}" =~ ${x} ]] && g+=(! -gid "${k}") || :; } && { [[ "${OSTYPE}" != darwin* ]] || g+=(! -gid 80); } && bad="$("${y}" "$@" -maxdepth 0 \( ! -type d ! -type f -o ! -uid "${EUID}" ! -uid 0 -o "${g[@]}" -o -perm -002 \) -print)" && [[ -z "${bad}" ]] && bad="$("${y}" "${a[@]}" -maxdepth 0 \( ! -type d -o ! -uid "${EUID}" ! -uid 0 -o \( "${g[@]}" -o -perm -002 \) ! -perm -1000 \) -print)" && [[ -z "${bad}" ]] && if [[ "${OSTYPE}" == darwin* ]]; then z="$(LC_ALL=C "${l}" -lde -- "$@" "${a[@]}")" && x=$' allow ([^\n]*,)?(write|append|add_file|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown)(,|\n|$)' && [[ ! "${z}" =~ ${x} ]]; else z="$(LC_ALL=C "${l}" -ld -- "$@" "${a[@]}")" && [[ $'\n'"${z}" != *$'\n'?????w????+* ]]; fi && printf '%s\n' "${root}")" || workcell_entry_root="" # fail-closed: an empty root stops the script below
 [[ -n "${workcell_entry_root}" ]] || {
   echo "Run ${BASH_SOURCE[0]} from its own place in a Workcell tree that no other user can write, not through a symlink or a copy: it loads helpers from that tree. A filesystem without Unix permissions, such as WSL /mnt/c or exFAT, cannot hold such a tree." >&2
@@ -106,6 +112,53 @@ checks_failed() {
     any($runs.check_runs[]; .status == "completed" and (.conclusion | IN("failure", "timed_out", "cancelled", "startup_failure", "action_required")))
     or any($statuses.statuses[]; .state == "failure" or .state == "error")
     or ($runs.total_count == 0 and ($statuses.statuses | length) == 0 and $date != "" and (now - ($date | fromdateiso8601)) > 21600)'
+}
+
+# closed_branch KIND NUMBER prints the branch object of one PR. Only the
+# branch of a closed App PR of KIND, with commits of the App alone, that still
+# points at the PR head may go. Each read that fails fails the call, and the
+# caller keeps the branch. Main calls it as a condition, where errexit does not
+# hold, so every read and every jq returns on failure itself.
+closed_branch() {
+  local kind="$1" number="$2" pr head branch keep data
+  [[ "${number}" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+  pr="$(gh api "repos/${repo}/pulls/${number}")" || return 1
+  head="$(jq -r '.head.sha' <<<"${pr}")" || return 1
+  [[ "${head}" =~ ^[0-9a-f]{40}$ ]] || return 1
+  branch="$(jq -r '.head.ref' <<<"${pr}")" || return 1
+  keep="$(jq -er --arg repo "${repo}" --arg kind "${kind}" --argjson bot "${refresh_bot_id}" '
+    if .merged_at then "it was merged"
+    elif .state != "closed" then "it is not closed"
+    elif .user.id != $bot then "the refresh App did not open it"
+    elif (.head.repo.full_name // "") != $repo then "it is not a branch of this repository"
+    elif (.head.ref | test("^codex/upstream-refresh-" + $kind + "-[0-9]+$") | not) then "it is not a " + $kind + " refresh branch"
+    else "" end' <<<"${pr}")" || return 1
+  if [[ -z "${keep}" ]]; then
+    # A branch update of the App is a commit of the App. One that a person
+    # made is not, so it keeps the branch, as does any commit of a person.
+    data="$(gh api "repos/${repo}/pulls/${number}/commits?per_page=100")" || return 1
+    keep="$(jq -er --arg head "${head}" --argjson bot "${refresh_bot_id}" --argjson flow "${web_flow_id}" '
+      if type != "array" then error("the commits are not an array")
+      elif length == 0 or length >= 100 or .[-1].sha != $head then "its commit list does not end at its head"
+      elif any(.[]; (.author.id // 0) != $bot or (.committer.id // 0) != $flow) then "a commit is not one of the refresh App"
+      else "" end' <<<"${data}")" || return 1
+  fi
+  if [[ -z "${keep}" ]]; then
+    # GitHub does not move the head of a closed PR, so a push after the close
+    # moves the branch away from it.
+    if data="$(gh api "repos/${repo}/git/ref/heads/${branch}" 2>&1)"; then
+      keep="$(jq -er --arg ref "refs/heads/${branch}" --arg head "${head}" '
+        if .ref != $ref then error("GitHub returned another ref")
+        elif .object.type != "commit" or .object.sha != $head then "the branch moved after the close"
+        else "" end' <<<"${data}")" || return 1
+    elif [[ "${data}" == *"HTTP 404"* ]]; then
+      keep="the branch is already gone"
+    else
+      printf '%s\n' "${data}" >&2
+      return 1
+    fi
+  fi
+  jq -c --arg keep "${keep}" '{number, branch: .head.ref, head: .head.sha, keep: $keep}' <<<"${pr}"
 }
 
 classify() {
@@ -232,8 +285,9 @@ case "${1-}:$#" in
   classify:2) classify "$2" ;;
   decide:5) decide "$2" "$3" "$4" "$5" ;;
   status:3) [[ "$2" =~ ^(provider|toolchain)$ ]] && pr_status "$2" "$3" ;;
+  branch:3) [[ "$2" =~ ^(provider|toolchain)$ ]] && closed_branch "$2" "$3" ;;
   *)
-    echo "Usage: $0 classify OUT_DIR | decide CANDIDATE_ROOT OUT_DIR PROVIDER_LOG TOOLCHAIN_LOG | status KIND NUMBER" >&2
+    echo "Usage: $0 classify OUT_DIR | decide CANDIDATE_ROOT OUT_DIR PROVIDER_LOG TOOLCHAIN_LOG | status KIND NUMBER | branch KIND NUMBER" >&2
     exit 2
     ;;
 esac

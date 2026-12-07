@@ -425,6 +425,38 @@ cooloff_hours="$(awk -F= '/^cooloff_hours[[:space:]]*=/ {gsub(/[[:space:]]/, "",
   fi
 } >>"${audit_file}"
 
+# delete_superseded_branch NUMBER deletes the head branch of a PR that this
+# run closed as superseded, when upstream-refresh-supersede.sh branch allows
+# it. It is best effort: the job log and the audit say why a branch stays, and
+# no failure here fails the run. A merged PR loses its branch through GitHub.
+delete_superseded_branch() {
+  local status old_branch keep out nl=$'\n'
+  if status="$("${workcell_entry_root}/scripts/ci/upstream-refresh-supersede.sh" branch "${kind}" "$1" 2>"${work}/branch-why")" &&
+    old_branch="$(jq -er .branch <<<"${status}")" && keep="$(jq -er .keep <<<"${status}")"; then
+    :
+  else
+    out="$(cat "${work}/branch-why")" || out=""
+    echo "::warning::Kept the branch of superseded PR #$1: its state cannot be read. ${out//${nl}/ }"
+    echo "- kept the branch of #$1: its state cannot be read" >>"${audit_file}"
+    return 0
+  fi
+  if [[ -z "${keep}" && ! "${old_branch}" =~ ^codex/upstream-refresh-${kind}-[0-9]+$ ]]; then
+    keep="it is not a ${kind} refresh branch"
+  elif [[ -z "${keep}" && "${old_branch}" == "${branch}" ]]; then
+    keep="it is the branch of this run"
+  fi
+  if [[ -n "${keep}" ]]; then
+    echo "Kept the branch of superseded PR #$1: ${keep}."
+    echo "- kept the branch of #$1: ${keep}" >>"${audit_file}"
+  elif out="$(gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${old_branch}" 2>&1)"; then
+    echo "Deleted branch ${old_branch} of superseded PR #$1."
+    echo "- deleted branch \`${old_branch}\` of #$1" >>"${audit_file}"
+  else
+    echo "::warning::Could not delete branch ${old_branch} of superseded PR #$1: ${out//${nl}/ }"
+    echo "- could not delete branch \`${old_branch}\` of #$1; delete it by hand" >>"${audit_file}"
+  fi
+}
+
 # Close each superseded PR only now that its successor is open. The check
 # runs once more, so that a stop a person set in the meantime holds.
 close_status=0
@@ -446,6 +478,7 @@ To keep a refresh PR open, mark it draft, request changes, or open a review thre
   if gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/comments" -f body="${body}" >/dev/null &&
     gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" -f state=closed >/dev/null; then
     echo "- closed ${old_url}: ${why}" >>"${audit_file}"
+    delete_superseded_branch "${number}"
   else
     echo "- could not close ${old_url}; the next run supersedes it" >>"${audit_file}"
     close_status=1
