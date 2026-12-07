@@ -133,11 +133,33 @@ func TestFlagInventoryEntriesMatchProviderPolicy(t *testing.T) {
 		for _, sub := range m.Flags.Subcommands {
 			probes = append(probes, probe{[]string{sub}, "0"})
 		}
+		// A command runs where the CLI dispatches it: first, after an option
+		// value, and (clap) after one prompt word. Each prefix passes alone.
+		prefixes := [][]string{{"--model", flagInventoryProbeValue}}
+		if m.ID == "codex" {
+			prefixes = [][]string{{flagInventoryProbeValue}, {"-m", flagInventoryProbeValue, flagInventoryProbeValue}}
+		}
+		for _, prefix := range prefixes {
+			probes = append(probes, probe{prefix, "0"})
+		}
+		refused := func(cmd string) {
+			probes = append(probes, probe{[]string{cmd}, "2"})
+			for _, prefix := range prefixes {
+				probes = append(probes, probe{append(slices.Clone(prefix), cmd), "2"})
+			}
+			if m.ID == "claude" { // commander dispatches the operand after a bare --
+				probes = append(probes, probe{[]string{"--", cmd}, "2"})
+			}
+		}
 		for _, cmd := range deniedCommands[m.ID] {
 			if !slices.Contains(m.Flags.OtherCommands, cmd) {
 				t.Errorf("%s: denied command %s is not in [flags] other_commands", m.ID, cmd)
 			}
-			probes = append(probes, probe{[]string{cmd}, "2"})
+			refused(cmd)
+		}
+		// The provider refresh adds each new command here; none may run.
+		for _, cmd := range m.Flags.DenyCommands {
+			refused(cmd)
 		}
 		argvs := make([][]string, len(probes))
 		for i, p := range probes {

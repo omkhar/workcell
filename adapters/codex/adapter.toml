@@ -43,6 +43,11 @@ other_commands = [
   "sandbox", "debug", "queue", "migrate-rollouts", "cloud", "exec-server",
   "help", "e", "a", "git-credential", "migrate-nfs-db",
 ]
+# The provider refresh adds each new top-level command of the help here. The
+# policy refuses each one. A person moves a reviewed command to subcommands or
+# other_commands.
+deny_commands = [
+]
 allow = [
   "--all", "--ascii", "--base", "-c", "--color", "--commit",
   "--config", "--cyber-access-program", "--device-auth", "--ephemeral",

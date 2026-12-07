@@ -51,11 +51,14 @@ type Manifest struct {
 type Flags struct {
 	Subcommands []string // allowed subcommands whose --help the inventory also reads
 	// OtherCommands names the remaining top-level commands of the CLI help. The
-	// inventory does not read their help. A help command in neither list fails
-	// the inventory, so a new command is classified before it ships.
+	// inventory does not read their help.
 	OtherCommands []string
-	Allow         []string
-	Deny          []string
+	// DenyCommands names the top-level commands that every provider policy
+	// refuses. The provider refresh adds each new help command here, so no
+	// command runs before a person moves it to Subcommands or OtherCommands.
+	DenyCommands []string
+	Allow        []string
+	Deny         []string
 }
 
 // Install names where the provider pin lives. The pins themselves stay in
@@ -216,6 +219,7 @@ func parseManifest(path string, content []byte) (Manifest, error) {
 			fields = map[string]any{
 				"subcommands":    &m.Flags.Subcommands,
 				"other_commands": &m.Flags.OtherCommands,
+				"deny_commands":  &m.Flags.DenyCommands,
 				"allow":          &m.Flags.Allow,
 				"deny":           &m.Flags.Deny,
 			}
@@ -367,9 +371,16 @@ func validateFlags(f Flags) error {
 			return fmt.Errorf("invalid or duplicate flags subcommand %q", sub)
 		}
 	}
-	for i, cmd := range f.OtherCommands {
-		if !subcommandPattern.MatchString(cmd) || slices.Contains(f.OtherCommands[:i], cmd) || slices.Contains(f.Subcommands, cmd) {
-			return fmt.Errorf("invalid or duplicate flags other_commands entry %q", cmd)
+	// A command is in at most one of subcommands, other_commands and
+	// deny_commands.
+	for _, list := range []struct {
+		name         string
+		items, other []string
+	}{{"other_commands", f.OtherCommands, nil}, {"deny_commands", f.DenyCommands, f.OtherCommands}} {
+		for i, cmd := range list.items {
+			if !subcommandPattern.MatchString(cmd) || slices.Contains(list.items[:i], cmd) || slices.Contains(f.Subcommands, cmd) || slices.Contains(list.other, cmd) {
+				return fmt.Errorf("invalid or duplicate flags %s entry %q", list.name, cmd)
+			}
 		}
 	}
 	return nil

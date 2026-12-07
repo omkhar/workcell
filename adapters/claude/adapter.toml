@@ -49,6 +49,11 @@ subcommands = [
 other_commands = [
   "install", "update", "plugins", "kill", "upgrade", "purge",
 ]
+# The provider refresh adds each new top-level command of the help here. The
+# policy refuses each one. A person moves a reviewed command to subcommands or
+# other_commands.
+deny_commands = [
+]
 allow = [
   "--agent", "--all", "--autocompact", "--ax-screen-reader", "--background",
   "--bare", "--betas", "--bg", "--brief", "-c", "--chrome", "--client-data-url",

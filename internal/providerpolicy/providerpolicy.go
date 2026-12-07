@@ -50,7 +50,9 @@ type Adapter struct {
 	// Allow and OtherCommands are the [flags] lists of an uncertified
 	// adapter. Deny is the [flags] deny list of every adapter: a certified
 	// policy refuses each entry too, after its own reviewed checks.
-	Allow, Deny, OtherCommands []string
+	// DenyCommands is the [flags] deny_commands list of every adapter: each
+	// policy refuses each command in it (checkCommand, ManifestArgs).
+	Allow, Deny, OtherCommands, DenyCommands []string
 }
 
 // Refusal is a policy decision to stop the launch. Its message is the
@@ -89,8 +91,17 @@ func ValidateCommand(expected string, argv []string, s Session, adapters map[str
 func Check(id string, args []string, s Session, adapters map[string]Adapter) error {
 	deny := adapters[id].Deny
 	switch id {
+	case "claude", "gemini", "copilot":
+		if s.allowsBreakglass() {
+			break
+		}
+		if err := checkCommand(id, args, adapters[id].DenyCommands); err != nil {
+			return err
+		}
+	}
+	switch id {
 	case "codex":
-		return codex(args, s, deny)
+		return codex(args, s, deny, adapters[id].DenyCommands)
 	case "claude":
 		return claude(args, s, deny)
 	case "gemini":
@@ -103,8 +114,8 @@ func Check(id string, args []string, s Session, adapters map[string]Adapter) err
 
 // ManifestArgs passes the provider arguments of uncertified adapter id only
 // through its manifest [flags]. An option, compared before any "=value", must
-// be in allow and not in deny. A word that names one of other_commands is
-// refused. This is the only policy for a CLI that no review certified, so it
+// be in allow and not in deny. A word that names one of other_commands or
+// deny_commands is refused. This is the only policy for a CLI that no review certified, so it
 // applies in every mode, breakglass included.
 func ManifestArgs(id string, args []string, adapters map[string]Adapter) error {
 	a, ok := adapters[id]
@@ -120,7 +131,7 @@ func ManifestArgs(id string, args []string, adapters map[string]Adapter) error {
 			if !slices.Contains(a.Allow, name) {
 				return refuse("Workcell blocked a " + id + " option that its manifest does not allow: " + name)
 			}
-		} else if slices.Contains(a.OtherCommands, arg) {
+		} else if slices.Contains(a.OtherCommands, arg) || slices.Contains(a.DenyCommands, arg) {
 			return refuse("Workcell blocked a " + id + " command that its manifest does not allow: " + arg)
 		}
 	}
@@ -133,7 +144,6 @@ func claude(args []string, s Session, deny []string) error {
 	if s.allowsBreakglass() {
 		return nil
 	}
-	sawCommand := false
 	afterBareOption := false
 	for _, arg := range args {
 		// Claude reads everything after a bare -- as prompt text, unless the
@@ -144,13 +154,8 @@ func claude(args []string, s Session, deny []string) error {
 			break
 		}
 		afterBareOption = strings.HasPrefix(arg, "-") && !strings.Contains(arg, "=")
-		if !sawCommand && !strings.HasPrefix(arg, "-") {
-			sawCommand = true
-			switch arg {
-			case "install", "update", "upgrade", "purge":
-				return refuse("Workcell blocked Claude lifecycle command: " + arg)
-			}
-			continue
+		if !strings.HasPrefix(arg, "-") {
+			continue // checkCommand owns the command words
 		}
 		name, _, attached := strings.Cut(arg, "=")
 		switch {
@@ -322,7 +327,6 @@ func copilot(args []string, s Session, deny []string) error {
 	}
 	const unsafe = "Workcell blocked unsafe Copilot override: "
 	expectValue := false
-	sawCommand := false
 	for _, arg := range args {
 		if expectValue {
 			if strings.HasPrefix(arg, "-") {
@@ -331,13 +335,8 @@ func copilot(args []string, s Session, deny []string) error {
 			expectValue = false
 			continue
 		}
-		if !sawCommand && !strings.HasPrefix(arg, "-") {
-			sawCommand = true
-			switch arg {
-			case "config", "init", "login", "logout", "mcp", "plugin", "sandbox", "skill", "update":
-				return refuse("Workcell blocked Copilot lifecycle/control-plane command: " + arg)
-			}
-			continue
+		if !strings.HasPrefix(arg, "-") {
+			continue // checkCommand owns the command words
 		}
 		lowerName, _, attached := strings.Cut(asciiLower(arg), "=")
 		// A long option name with a control or non-ASCII byte is refused, as

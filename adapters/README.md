@@ -71,9 +71,14 @@ tables, the launcher `--agent` dispatch, and the Rust launcher table.
 The `[flags]` table puts each option of the pinned CLI in `allow` or `deny`. The
 values must agree with the policy of the provider in `internal/providerpolicy`. `subcommands` names the allowed
 subcommands whose help the inventory also reads. `other_commands` names the
-remaining top-level commands. The inventory fails when the CLI help lists a
-command that is in neither list. Container smoke runs
-`scripts/check-flag-inventory.sh`. This script reads the CLI help in the runtime
+remaining top-level commands. `deny_commands` names the commands that no person
+has reviewed: each provider policy refuses them in each position where the CLI
+runs a command (`internal/providerpolicy/commands.go`). The inventory
+(`internal/metadatautil/flag_inventory.go`) fails when the CLI help lists a
+command that is in none of the three lists. The provider refresh adds each new
+command to `deny_commands`. To allow a command, move it to `subcommands` or
+`other_commands` and change the provider policy if it must refuse the command.
+Container smoke runs `scripts/check-flag-inventory.sh`. This script reads the CLI help in the runtime
 image with `--network none` and compares the result with
 `tests/fixtures/flags/<id>.txt`. The check fails when a fixture flag is not in
 `allow` or `deny`. The inventory reads help text only. It does not show an
@@ -86,7 +91,7 @@ policy.
 
 An uncertified manifest needs a `[flags]` `allow` list that is not empty. Its
 provider options pass only through that list, a word that names one of
-`[flags]` `other_commands` is refused, and other words pass (the manifest
+`[flags]` `other_commands` or `deny_commands` is refused, and other words pass (the manifest
 policy in `internal/providerpolicy/providerpolicy.go`). See
 [`../docs/extending-adapters.md`](../docs/extending-adapters.md).
 

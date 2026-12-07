@@ -70,10 +70,11 @@ const codexMalformedKey = "__workcell_malformed__"
 // is never read as the command (`--model gpt-5 plugin`). Keep the
 // value-taking set in lockstep with codex_first_subcommand in
 // runtime/container/provider-wrapper.sh.
-func Codex(args []string, s Session) error { return codex(args, s, Adapters["codex"].Deny) }
+func Codex(args []string, s Session) error { return Check("codex", args, s, Adapters) }
 
-// codex is Codex with deny, the manifest deny list (see manifestDenied).
-func codex(args []string, s Session, deny []string) error {
+// codex is Codex with deny, the manifest deny list (see manifestDenied), and
+// denyCommands, the manifest deny_commands list (see checkCommand).
+func codex(args []string, s Session, deny, denyCommands []string) error {
 	if s.allowsBreakglass() {
 		return nil
 	}
@@ -101,7 +102,9 @@ func codex(args []string, s Session, deny []string) error {
 	}
 
 	expect := ""
-	sawCommand := false
+	// clap dispatches a subcommand in the first bare word, or in the second
+	// one after a [PROMPT] word (`codex hi features enable x`).
+	commandSlots := 2
 	expectFeaturesAction := false
 	sawAppServer := false
 	for _, arg := range args {
@@ -152,16 +155,19 @@ func codex(args []string, s Session, deny []string) error {
 			break
 		}
 
-		if !sawCommand && !strings.HasPrefix(arg, "-") {
-			sawCommand = true
-			// Codex dispatches on the first bare token: a known subcommand
-			// name, or else prompt text. The fixture check keeps every real
-			// subcommand in one of the three sets.
+		if commandSlots > 0 && !strings.HasPrefix(arg, "-") {
+			commandSlots--
+			// Codex dispatches on a known subcommand name; any other word
+			// is prompt text. The fixture check keeps every real subcommand
+			// in one of the three sets, and the provider refresh adds each
+			// new help command to deny_commands.
 			switch {
 			case arg == "features":
-				expectFeaturesAction = true
+				expectFeaturesAction, commandSlots = true, 0
 			case slices.Contains(CodexAllowedSubcommands, arg):
+				commandSlots = 0
 			case slices.Contains(CodexGUISubcommands, arg):
+				commandSlots = 0
 				ui := s.AgentUI
 				if ui == "" {
 					ui = "cli"
@@ -172,6 +178,8 @@ func codex(args []string, s Session, deny []string) error {
 				sawAppServer = true
 			case slices.Contains(CodexDeniedSubcommands, arg):
 				return refuse("Workcell blocked unsupported Codex CLI subcommand: " + arg)
+			case slices.Contains(denyCommands, arg):
+				return refuse(unreviewedCommand("codex", arg))
 			}
 			continue
 		}
