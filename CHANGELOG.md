@@ -151,6 +151,9 @@ The GitHub Releases page contains old details that are not in this file.
   version. They also refuse an override below a range in the lock. The
   `minimatch` advisory floor is now 11.0.8
   (`internal/metadatautil/pinnedinputs_node.go`).
+- The markdownlint lock now has `minimatch` 11.0.10, which closes Dependabot
+  alert 37. The `minimatch` advisory floor is now 11.0.10
+  (`internal/metadatautil/pinnedinputs_node.go`).
 - The provider argument policy of the runtime is now Go code
   (`internal/providerpolicy`). The entrypoint and the provider wrapper run it
   through `workcell-provider-policy` in place of the shell policy functions. A
