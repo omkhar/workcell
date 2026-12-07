@@ -134,7 +134,9 @@ func writePublishCandidate(t *testing.T, root, checkout, base, kind string, muta
 
 // writePublishFakeGH writes a fake gh under root/bin and returns that
 // directory. Without FAKE_TREE, the commit lookup reports the tree that the
-// publish script staged when it asked for the commit, as GitHub would.
+// publish script staged when it asked for the commit, as GitHub would. With
+// FAKE_DIR, a close turns FAKE_DIR/pr-<number>.json closed, as GitHub would,
+// and FAKE_STATUS_GH reads the branch of another run.
 func writePublishFakeGH(t *testing.T, root string) string {
 	t.Helper()
 	bin := filepath.Join(root, "bin")
@@ -145,6 +147,7 @@ func writePublishFakeGH(t *testing.T, root string) string {
 		"  *git/ref/heads/main*) echo \"${FAKE_MAIN_SHA}\"; exit 0 ;;\n" +
 		"  \"pr list\"*) echo \"${FAKE_EXISTING_PR}\"; exit 0 ;;\n" +
 		"  \"api repos/o/r/pulls/\"[0-9]* | \"api repos/o/r/issues/\"*/events* | \"api graphql -f owner\"*) exec \"${FAKE_STATUS_GH}\" \"$@\" ;;\n" +
+		"  \"api repos/o/r/git/ref/heads/codex/\"*) [ \"${2##*-}\" = \"${GITHUB_RUN_ID}\" ] || exec \"${FAKE_STATUS_GH}\" \"$@\" ;;\n" +
 		"esac\n" +
 		"[ \"${FAKE_ALLOW_WRITES}\" = 1 ] || { echo \"unexpected gh call: $*\" >&2; exit 97; }\n" +
 		"case \"$*\" in\n" +
@@ -152,9 +155,9 @@ func writePublishFakeGH(t *testing.T, root string) string {
 		"  \"api graphql\"*) git write-tree >\"${FAKE_GH_LOG}.tree\"; echo \"${FAKE_COMMIT}\" ;;\n" +
 		"  *git/commits/*) printf '{\"tree\":{\"sha\":\"%s\"},\"parents\":[{\"sha\":\"%s\"}],\"verification\":{\"verified\":true}}\\n' \"${FAKE_TREE:-$(cat \"${FAKE_GH_LOG}.tree\")}\" \"${FAKE_PARENT}\" ;;\n" +
 		"  \"pr create\"*) [ -z \"${FAKE_PR_CREATE_FAIL}\" ] || exit 1; for a; do [ \"${p}\" = --body-file ] && cat \"${a}\" >>\"${FAKE_GH_LOG}.bodies\"; p=\"${a}\"; done; echo https://example.invalid/pr/1 ;;\n" +
-		"  \"api -X DELETE\"*) ;;\n" +
+		"  \"api -X DELETE\"*) [ -z \"${FAKE_DELETE_FAIL}\" ] || { echo \"gh: Reference update failed (HTTP 422)\" >&2; exit 1; } ;;\n" +
 		"  \"api repos/o/r/issues/\"*/comments*) [ -z \"${FAKE_CLOSE_FAIL}\" ] || exit 1 ;;\n" +
-		"  \"api -X PATCH repos/o/r/pulls/\"*) ;;\n" +
+		"  \"api -X PATCH repos/o/r/pulls/\"*) [ -z \"${FAKE_DIR}\" ] || { f=\"${FAKE_DIR}/pr-${4##*/}.json\"; jq -c '.state = \"closed\"' \"${f}\" >\"${f}.new\" && mv \"${f}.new\" \"${f}\"; } ;;\n" +
 		"  *git/ref/heads/codex*) [ -n \"${FAKE_ORPHAN}\" ] || { echo \"${FAKE_REF_ERROR:-gh: Not Found (HTTP 404)}\" >&2; exit 1; } ;;\n" +
 		"  \"pr merge\"* | \"pr edit\"*) ;;\n" +
 		"  *) echo \"unexpected gh call: $*\" >&2; exit 97 ;;\n" +
