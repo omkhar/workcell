@@ -53,6 +53,7 @@ other_commands = [
 # policy refuses each one. A person moves a reviewed command to subcommands or
 # other_commands.
 deny_commands = [
+  "accept-program",
 ]
 allow = [
   "--agent", "--all", "--autocompact", "--ax-screen-reader", "--background",
@@ -83,4 +84,5 @@ deny = [
   "--setting-sources", "--settings", "--system-prompt", "--system-prompt-file",
   "--cloud", "--environment", "--remote",
   "--discard-unpushed", "--force-remove-worktree", "--trust-workspace",
+  "--check",
 ]

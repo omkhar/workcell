@@ -78,4 +78,6 @@ deny = [
   "--remote-export", "--resume", "--sandbox", "--secret-env-vars",
   "--session-id", "--share", "--share-gist", "-w", "--worktree", "--yolo",
   "--sync-session", "--trust-folder",
+  "--blind",
+  "--extension-preload",
 ]
