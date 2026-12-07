@@ -734,10 +734,10 @@ container_path = "/opt/workcell/host-inputs/credentials/demo.json"
 		"subcommand with space":   valid + "\n[flags]\nsubcommands = [\"exec now\"]\n",
 		"other command overlap":   valid + "\n[flags]\nsubcommands = [\"exec\"]\nother_commands = [\"exec\"]\n",
 		"duplicate other command": valid + "\n[flags]\nother_commands = [\"help\", \"help\"]\n",
-		"denied command twice":    valid + "\n[flags]\ndeny_commands = [\"zz\", \"zz\"]\n",
-		"denied and subcommand":   valid + "\n[flags]\nsubcommands = [\"exec\"]\ndeny_commands = [\"exec\"]\n",
-		"denied and other":        valid + "\n[flags]\nother_commands = [\"help\"]\ndeny_commands = [\"help\"]\n",
-		"denied command, upper":   valid + "\n[flags]\ndeny_commands = [\"Zz\"]\n",
+		"denied command twice":    valid + "\n[flags]\ndeny_commands = [\"zz-workcell-test-command\", \"zz-workcell-test-command\"]\n",
+		"denied and subcommand":   valid + "\n[flags]\nsubcommands = [\"zz-workcell-test-command\"]\ndeny_commands = [\"zz-workcell-test-command\"]\n",
+		"denied and other":        valid + "\n[flags]\nother_commands = [\"zz-workcell-test-command\"]\ndeny_commands = [\"zz-workcell-test-command\"]\n",
+		"denied command, upper":   valid + "\n[flags]\ndeny_commands = [\"Zz-workcell-test-command\"]\n",
 		"planned with flags":      "schema = 1\nid = \"demo\"\ntier = \"planned\"\n\n[flags]\ndeny = [\"-y\"]\n",
 		"unknown install key":     strings.Replace(valid, `method = "binary"`, "method = \"binary\"\nsha = \"x\"", 1),
 		"bare credentials table":  valid + "\n[credentials]\ncontainer_path = \"/x\"\n",
@@ -771,11 +771,11 @@ container_path = "/opt/workcell/host-inputs/credentials/demo.json"
 		"endpoint port zero":      valid + "\n[egress]\nendpoints = [\"api.example:0\"]\n",
 		"endpoint empty label":    valid + "\n[egress]\nendpoints = [\"api..example:443\"]\n",
 	}
-	m, err := parseManifest("valid.toml", []byte(valid+"\n[egress]\nendpoints = [\"api.demo-1.example:443\"]\n\n[flags]\nsubcommands = [\"exec\"]\nother_commands = [\"help\"]\ndeny_commands = [\"accept-program\"]\nallow = [\"-m\", \"--model\"]\ndeny = [\"--yolo\"]\n"))
+	m, err := parseManifest("valid.toml", []byte(valid+"\n[egress]\nendpoints = [\"api.demo-1.example:443\"]\n\n[flags]\nsubcommands = [\"exec\"]\nother_commands = [\"help\"]\ndeny_commands = [\"zz-workcell-test-command\"]\nallow = [\"-m\", \"--model\"]\ndeny = [\"--yolo\"]\n"))
 	if err != nil {
 		t.Fatalf("valid fixture rejected: %v", err)
 	}
-	if want := (Flags{Subcommands: []string{"exec"}, OtherCommands: []string{"help"}, DenyCommands: []string{"accept-program"}, Allow: []string{"-m", "--model"}, Deny: []string{"--yolo"}}); !reflect.DeepEqual(m.Flags, want) {
+	if want := (Flags{Subcommands: []string{"exec"}, OtherCommands: []string{"help"}, DenyCommands: []string{"zz-workcell-test-command"}, Allow: []string{"-m", "--model"}, Deny: []string{"--yolo"}}); !reflect.DeepEqual(m.Flags, want) {
 		t.Fatalf("flags = %+v, want %+v", m.Flags, want)
 	}
 	for name, content := range cases {
