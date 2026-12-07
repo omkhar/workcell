@@ -112,7 +112,7 @@ classify() {
   local out="$1" list kind number numbers status blocking open entry failed url
   mkdir -p "${out}"
   : "${GITHUB_OUTPUT:?}"
-  list="$(gh api "repos/${repo}/pulls?state=open&base=main&per_page=100")"
+  list="$(gh api "repos/${repo}/pulls?state=open&base=main&per_page=100")" || return 1
   # One page of open PRs. A full page may hide a refresh PR, so it fails.
   list="$(jq -c '
     if type != "array" then error("the open pull request list is not an array")
@@ -123,8 +123,8 @@ classify() {
     blocking=""
     open="[]"
     numbers="$(jq -r -L "${jq_lib}" --arg kind "${kind}" 'include "upstream-refresh-overlap"; overlaps($kind)[].number' <<<"${list}")"
-    mapfile -t numbers <<<"${numbers}"
-    for number in "${numbers[@]}"; do
+    # The numbers come on fd 3, so a command in the loop cannot read them.
+    while IFS= read -r number <&3; do
       [[ -n "${number}" ]] || continue
       url="$(jq -r --argjson n "${number}" 'map(select(.number == $n))[0].url' <<<"${list}")"
       [[ "${url}" =~ ^https://[^[:space:]]+/pull/[0-9]+$ ]] || return 1
@@ -143,7 +143,7 @@ classify() {
       failed="$(checks_failed "$(jq -r .head <<<"${status}")" "$(jq -r .head_date <<<"${status}")")" || failed=unknown
       open="$(jq -c --argjson status "${status}" --arg failed "${failed}" '. + [$status + {checks_failed: ($failed == "true")}]' <<<"${open}")"
       echo "Upstream ${kind} refresh PR ${url} is open; this run checks whether its candidate supersedes it."
-    done
+    done 3<<<"${numbers}"
     echo "${kind}=${blocking}" >>"${GITHUB_OUTPUT}"
     printf '%s\n' "${open}" >"${out}/open-${kind}.json"
   done
@@ -153,7 +153,7 @@ classify() {
 # supersede list. It removes the candidate whenever it keeps a PR.
 decide_kind() {
   local kind="$1" root="$2" out="$3" log="$4" open="$3/open-$1.json" note="$3/note-$1.md"
-  local metadata="$2/$1/metadata.json" tree count entries="[]" i number head merged rc reason urls
+  local metadata="$2/$1/metadata.json" tree count entries="[]" i number head merged rc reason urls base main fetched
   [[ -s "${open}" ]] || return 0
   count="$(jq 'length' "${open}")"
   ((count > 0)) || return 0
@@ -167,15 +167,18 @@ decide_kind() {
     echo "Kept the open ${kind} refresh PRs, ${urls}: an upstream was unavailable, so this run's candidate may be partial." >"${note}"
     return 0
   fi
-  tree="$(jq -r .tree_oid "${metadata}")"
-  [[ "$(jq -r .base_sha "${metadata}")" == "$(git rev-parse HEAD)" && "${tree}" =~ ^[0-9a-f]{40}$ ]]
+  tree="$(jq -r .tree_oid "${metadata}")" || return 1
+  base="$(jq -r .base_sha "${metadata}")" || return 1
+  main="$(git rev-parse HEAD)" || return 1
+  [[ "${base}" == "${main}" && "${tree}" =~ ^[0-9a-f]{40}$ ]] || return 1
   for ((i = 0; i < count; i++)); do
     number="$(jq -r ".[${i}].number" "${open}")"
     head="$(jq -r ".[${i}].head" "${open}")"
     [[ "${head}" =~ ^[0-9a-f]{40}$ ]]
     if ! git cat-file -e "${head}^{commit}" 2>/dev/null; then
-      git fetch -q --no-tags origin "refs/pull/${number}/head"
-      [[ "$(git rev-parse FETCH_HEAD)" == "${head}" ]]
+      git fetch -q --no-tags origin "refs/pull/${number}/head" || return 1
+      fetched="$(git rev-parse FETCH_HEAD)" || return 1
+      [[ "${fetched}" == "${head}" ]] || return 1
     fi
     rc=0
     merged="$(git -c core.hooksPath=/dev/null -c attr.tree="${empty_tree}" merge-tree --write-tree --no-messages HEAD "${head}")" || rc=$?
