@@ -197,13 +197,18 @@ type BotMerge struct {
 	Rulesets    map[string][]int64 // the pinned ruleset IDs, by bot_merge_rulesets entry
 	Read, Write BotMergeClient
 	Out         io.Writer
+	// NPM and GoProxy are the registries that give the release time of a
+	// bumped version, read with Registry. Now is the time of the run.
+	NPM, GoProxy string
+	Registry     *http.Client
+	Now          func() time.Time
 }
 
 // NewBotMergeFromEnv reads the environment and the required checks of root. It
 // unsets the tokens, so that no git child inherits them.
 func NewBotMergeFromEnv(root string, out io.Writer) (BotMerge, error) {
 	client := &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	b := BotMerge{Repo: os.Getenv("GITHUB_REPOSITORY"), Root: root, Out: out,
+	b := BotMerge{Repo: os.Getenv("GITHUB_REPOSITORY"), Root: root, Out: out, NPM: "https://registry.npmjs.org", GoProxy: "https://proxy.golang.org", Registry: client, Now: time.Now,
 		Read: BotMergeClient{"https://api.github.com", os.Getenv("WORKCELL_BOT_MERGE_READ_TOKEN"), client}, Write: BotMergeClient{"https://api.github.com", os.Getenv("WORKCELL_BOT_MERGE_WRITE_TOKEN"), client}}
 	_ = os.Unsetenv("WORKCELL_BOT_MERGE_READ_TOKEN")
 	_ = os.Unsetenv("WORKCELL_BOT_MERGE_WRITE_TOKEN")
@@ -340,8 +345,10 @@ func (b BotMerge) review(ctx context.Context, pr botMergePR, main string) (strin
 		return "", err
 	} else if hold, err := b.commits(ctx, pr, authors, main); hold != "" || err != nil {
 		return "held: " + hold, err
-	} else if hold, err := b.scope(kind, base, head); hold != "" || err != nil {
+	} else if hold, releases, err := b.scope(kind, base, head); hold != "" || err != nil {
 		return "held: " + hold, err
+	} else if wait := b.coolOff(ctx, releases); wait != "" {
+		return "waiting: " + wait, nil
 	} else if hold, err := b.reviews(ctx, pr); hold != "" || err != nil {
 		return "held: " + hold, err
 	}
@@ -410,26 +417,61 @@ func (b BotMerge) protected(ctx context.Context, pr botMergePR, kind, main strin
 	if kind == "dependabot" {
 		allowed, pinned = append(allowed, botMergeActor{botMergeDependabotApp, "Integration"}), b.Rulesets["dependabot-writers"]
 	}
-	guarded, changed := map[string]bool{}, []time.Time{}
+	type ruleset struct {
+		Enforcement  string
+		UpdatedAt    time.Time        `json:"updated_at"`
+		BypassActors *[]botMergeActor `json:"bypass_actors"`
+	}
+	type typed struct {
+		kind string
+		set  ruleset
+	}
+	var sets []typed
+	var changed []time.Time
 	for _, rule := range rules {
-		if rule.Type != "creation" && rule.Type != "update" || guarded[rule.Type] || !slices.Contains(pinned, rule.RulesetID) || rule.Parameters.Merge != nil && *rule.Parameters.Merge {
+		if rule.Type != "creation" && rule.Type != "update" || !slices.Contains(pinned, rule.RulesetID) || rule.Parameters.Merge != nil && *rule.Parameters.Merge {
 			continue
 		}
 		// GitHub shows bypass actors only to a writer of the ruleset. Without
 		// them, the audit of the pinned ruleset checks them.
-		var set struct {
-			Enforcement  string
-			UpdatedAt    time.Time        `json:"updated_at"`
-			BypassActors *[]botMergeActor `json:"bypass_actors"`
-		}
+		var set ruleset
 		if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/rulesets/%d", b.Repo, rule.RulesetID), nil, &set); err != nil {
 			return "", err
 		}
 		changed = append(changed, set.UpdatedAt)
-		guarded[rule.Type] = set.Enforcement == "active" && set.UpdatedAt.Before(pr.Created) && (set.BypassActors == nil || !slices.ContainsFunc(*set.BypassActors, func(a botMergeActor) bool { return !slices.Contains(allowed, a) }))
+		sets = append(sets, typed{rule.Type, set})
 	}
-	if !guarded["creation"] || !guarded["update"] {
-		return "no pinned, active ruleset older than the PR limits pushes to the head branch to admins and the bot apps", nil
+	guarded := func(since time.Time) bool {
+		ok := map[string]bool{}
+		for _, t := range sets {
+			set := t.set
+			ok[t.kind] = ok[t.kind] || set.Enforcement == "active" && set.UpdatedAt.Before(since) && (set.BypassActors == nil || !slices.ContainsFunc(*set.BypassActors, func(a botMergeActor) bool { return !slices.Contains(allowed, a) }))
+		}
+		return ok["creation"] && ok["update"]
+	}
+	if !guarded(pr.Created) {
+		// A force push of the bot itself replaces the branch, as
+		// @dependabot recreate does. If the ruleset guarded the branch
+		// before that push, it guarded every later push too.
+		var events []struct {
+			Event   string
+			Actor   *botMergeUser
+			Created time.Time `json:"created_at"`
+		}
+		if err := b.Read.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/events?per_page=100", b.Repo, pr.Number), nil, &events); err != nil {
+			return "", err
+		}
+		var pushed time.Time
+		for _, e := range events {
+			if e.Event == "head_ref_force_pushed" && e.Actor != nil && *e.Actor == pr.User && e.Created.After(pushed) {
+				pushed = e.Created
+			}
+		}
+		// GitHub records the event a little after the push, so the
+		// ruleset must be older by a margin.
+		if len(events) == 100 || !guarded(pushed.Add(-10*time.Minute)) {
+			return "no pinned, active ruleset older than the PR, or than its last force push by the bot, limits pushes to the head branch to admins and the bot apps", nil
+		}
 	}
 	var audits hostedAuditRuns
 	path := "/repos/" + b.Repo + "/actions/workflows/" + filepath.Base(hostedAuditWorkflow) + "/runs?branch=main&status=completed&per_page=100&head_sha=" + main
@@ -470,10 +512,13 @@ func (b BotMerge) commits(ctx context.Context, pr botMergePR, authors []int64, m
 }
 
 // scope checks the change from the merge base with the guard of the PR kind.
-func (b BotMerge) scope(kind, base, head string) (string, error) {
+// For a Dependabot PR, it also returns each release that the change moves to.
+func (b BotMerge) scope(kind, base, head string) (string, []botMergeRelease, error) {
 	raw, err := b.run("diff-tree", "-r", "-z", "--no-renames", "--raw", "--end-of-options", base, head)
 	if err != nil || kind == "dependabot" {
-		return b.dependabotScope(string(raw), base, head, err)
+		var releases []botMergeRelease
+		hold, err := b.dependabotScope(string(raw), base, head, err, &releases)
+		return hold, releases, err
 	}
 	var problems []string
 	if kind == "toolchain" {
@@ -497,12 +542,12 @@ func (b BotMerge) scope(kind, base, head string) (string, error) {
 		problems = append(problems, err.Error())
 	}
 	if len(problems) > 0 {
-		return "the " + kind + " scope guard did not pass: " + strings.ReplaceAll(strings.Join(problems, "\n"), "\n", "; "), nil
+		return "the " + kind + " scope guard did not pass: " + strings.ReplaceAll(strings.Join(problems, "\n"), "\n", "; "), nil, nil
 	}
-	return "", nil
+	return "", nil, nil
 }
 
-func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, error) {
+func (b BotMerge) dependabotScope(raw, base, head string, err error, releases *[]botMergeRelease) (string, error) {
 	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
 	if err != nil || len(raw) == 0 || len(fields)%2 != 0 {
 		return "the change list is empty or cannot be read", err
@@ -551,11 +596,16 @@ func (b BotMerge) dependabotScope(raw, base, head string, err error) (string, er
 				return fmt.Sprintf("%s: %q is added or removed, not bumped", path, key), nil
 			} else if rule.NumSubexp() > 1 && !botMergeUpgrade(v[0], v[1]) {
 				return fmt.Sprintf("%s: %q goes from %s to %s, not to a newer release", path, key, v[0], v[1]), nil
+			} else if path == "go.mod" {
+				// Dependabot has no security updates for images, so an
+				// image bump comes only on its schedule. Bot merge does
+				// not read the age of an image.
+				*releases = append(*releases, botMergeRelease{"go", key, v[1]})
 			}
 		}
 	}
 	for _, dir := range slices.Sorted(maps.Keys(npmDirs)) {
-		if hold, err := b.npmScope(dir, base, head); hold != "" || err != nil {
+		if hold, err := b.npmScope(dir, base, head, releases); hold != "" || err != nil {
 			return hold, err
 		}
 	}
