@@ -6,6 +6,8 @@ package metadatautil
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -126,7 +128,7 @@ func TestPrepareCodexSubcommandFixtureAdvancesUnchangedNamespace(t *testing.T) {
 }
 
 func TestPrepareCodexSubcommandFixtureRejectsNamespaceDriftWithoutMutation(t *testing.T) {
-	server := codexSourceServer(t, strings.Replace(codexSubcommandSourceFixture, "    Update,\n", "    Update,\n    Danger(DangerCli),\n", 1))
+	server := codexSourceServer(t, strings.Replace(codexSubcommandSourceFixture, "    /// Update Codex.\n    Update,\n", "", 1))
 	root := t.TempDir()
 	fixturePath := filepath.Join(root, "codex-subcommands.txt")
 	outputPath := filepath.Join(root, "prepared.txt")
@@ -139,7 +141,7 @@ func TestPrepareCodexSubcommandFixtureRejectsNamespaceDriftWithoutMutation(t *te
 	}
 
 	err := prepareCodexSubcommandFixture("0.145.0", fixturePath, outputPath, server.URL, server.Client())
-	if err == nil || !strings.Contains(err.Error(), "added=[danger]") {
+	if err == nil || !strings.Contains(err.Error(), "added=[] removed=[update]") {
 		t.Fatalf("namespace drift error = %v", err)
 	}
 	content, readErr := os.ReadFile(outputPath)
@@ -148,6 +150,51 @@ func TestPrepareCodexSubcommandFixtureRejectsNamespaceDriftWithoutMutation(t *te
 	}
 	if string(content) != "sentinel\n" {
 		t.Fatalf("failed preparation mutated output: %q", content)
+	}
+}
+
+// TestUpdateCodexSubcommandFixtureAddsNewNames: the updater adds the new
+// names of the source, as many as the flag reconcile denies, and holds a
+// removed name or more or longer new names for a person.
+func TestUpdateCodexSubcommandFixtureAddsNewNames(t *testing.T) {
+	fixture := []byte(codexFixtureText("0.1.0", []string{"exec", "e"}))
+	got, err := updateCodexSubcommandFixture("0.2.0", fixture, []string{testNewCommand, "exec", "e", testSourceCommand})
+	if want := codexFixtureText("0.2.0", []string{testNewCommand, "exec", "e", testSourceCommand}); err != nil || string(got) != want {
+		t.Fatalf("updateCodexSubcommandFixture() = %q, %v, want %q", got, err, want)
+	}
+	if names, err := codexFixtureNames(string(got)); err != nil || !reflect.DeepEqual(names, []string{testNewCommand, "exec", "e", testSourceCommand}) {
+		t.Fatalf("codexFixtureNames() = %q, %v", names, err)
+	}
+	many := []string{"exec", "e"}
+	for i := range flagReconcileMaxCommands + 1 {
+		many = append(many, fmt.Sprintf("%s-%d", testSourceCommand, i))
+	}
+	for name, authoritative := range map[string][]string{
+		"removed":   {"exec"},
+		"too many":  many,
+		"too long":  {"exec", "e", testSourceCommand + strings.Repeat("a", flagReconcileMaxNameBytes)},
+		"also gone": {"exec", testNewCommand},
+	} {
+		var namespaceErr *codexNamespaceChangeError
+		if _, err := updateCodexSubcommandFixture("0.2.0", fixture, authoritative); !errors.As(err, &namespaceErr) {
+			t.Errorf("%s: updateCodexSubcommandFixture() error = %v, want a namespace change", name, err)
+		}
+	}
+}
+
+func TestCodexFixtureNamesFailsClosed(t *testing.T) {
+	for name, text := range map[string]string{
+		"no names":         "# codex-version: 0.1.0\n",
+		"comment after":    "# a\nexec\n# b\n",
+		"duplicate":        "exec\nexec\n",
+		"upper case":       "Exec\n",
+		"leading dash":     "-exec\n",
+		"two words":        "exec e\n",
+		"non-ASCII letter": "ex\u00e9c\n",
+	} {
+		if names, err := codexFixtureNames(text); err == nil {
+			t.Errorf("%s: codexFixtureNames() = %q, want an error", name, names)
+		}
 	}
 }
 

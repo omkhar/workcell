@@ -63,7 +63,8 @@ In-container reserved session targets: `~/.codex/{config.toml,auth.json,`
   subcommands by default.
 - The allowed set contains the reviewed read-only and session commands. The
   fixture `tests/fixtures/codex-subcommands.txt` binds this set to the Codex
-  version.
+  version. The provider refresh denies each new name of that fixture
+  (`internal/metadatautil/flag_reconcile.go`). A person then classifies it.
 - The wrapper blocks `agents`, `queue`, `migrate-rollouts`, `migrate-nfs-db`,
   `git-credential`, plugins, cloud, remote-control, `exec-server`, update,
   sandbox, and debug (`internal/testkit/flag_inventory_policy_test.go`).

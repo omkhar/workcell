@@ -43,9 +43,11 @@ other_commands = [
   "sandbox", "debug", "queue", "migrate-rollouts", "cloud", "exec-server",
   "help", "e", "a", "git-credential", "migrate-nfs-db",
 ]
-# The provider refresh adds each new top-level command of the help here. The
-# policy refuses each one. A person moves a reviewed command to subcommands or
-# other_commands.
+# The provider refresh adds each new top-level command of the help here. It
+# also adds each name of tests/fixtures/codex-subcommands.txt that no set in
+# internal/providerpolicy/codex.go classifies. The policy refuses each one. A
+# person moves a reviewed command to subcommands or other_commands, and to a
+# codex.go set.
 deny_commands = [
 ]
 allow = [

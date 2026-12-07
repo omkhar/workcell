@@ -202,14 +202,10 @@ func gemini(args []string, s Session, deny []string) error {
 		return nil
 	}
 	const autonomy = "Workcell blocked Gemini autonomy override: use the host workcell --agent-autonomy option instead."
-	expectApprovalMode := false
 	// yargs gives a -- right after -r or -w, which take a value with no
 	// nargs, to that option as its value and reads on (-r -- -y sets yolo).
 	afterBareValue := false
 	for _, arg := range args {
-		if expectApprovalMode {
-			return refuse(autonomy)
-		}
 		if arg == "--" && !afterBareValue { // yargs: a bare -- ends options; --- is a positional
 			break
 		}
@@ -241,9 +237,10 @@ func gemini(args []string, s Session, deny []string) error {
 					break
 				}
 			}
-		case key == "--approvalmode":
-			expectApprovalMode = true
-		case strings.HasPrefix(key, "--approvalmode="), strings.HasPrefix(key, "--approvalmode."):
+		case key == "--approvalmode", strings.HasPrefix(key, "--approvalmode="), strings.HasPrefix(key, "--approvalmode."):
+			// Refuse the bare form too. yargs reads a bare --approval-mode
+			// as an empty value, and the host sets the mode with
+			// --agent-autonomy.
 			return refuse(autonomy)
 		case strings.HasPrefix(arg, "--"):
 			// Compare the yargs key, so each spelling of a denied option

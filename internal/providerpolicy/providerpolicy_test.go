@@ -292,7 +292,8 @@ func TestGeminiPolicy(t *testing.T) {
 		{[]string{"-dl"}, ""},
 		{[]string{"--", "-yellow"}, ""},
 		{[]string{"-d", "--", "-yellow"}, ""},
-		{[]string{"--approval-mode"}, ""},
+		{[]string{"--approval-mode"}, autonomy},
+		{[]string{"--approvalMode"}, autonomy},
 		{[]string{"-y", "--", "text"}, unsafe + "-y"},
 		{[]string{"---", "-y"}, unsafe + "-y"},
 		{[]string{"-dy"}, unsafe + "-dy"},
@@ -478,9 +479,11 @@ func TestValidateCommand(t *testing.T) {
 
 // TestCodexSubcommandFixtureIsClassified keeps the subcommand gate deny by
 // default: a first bare word that is not a known subcommand is prompt text,
-// so every subcommand of the pinned Codex must be in the allowed, GUI or
-// denied set. The fixture stamp must equal the pinned CODEX_VERSION, or the
-// check passes on a stale fixture.
+// so every subcommand of the pinned Codex must be in exactly one of the
+// allowed, GUI or denied sets. A name in none of them must be in the codex
+// deny_commands, where the provider refresh puts each new name. The fixture
+// stamp must equal the pinned CODEX_VERSION, or the check passes on a stale
+// fixture.
 func TestCodexSubcommandFixtureIsClassified(t *testing.T) {
 	root := filepath.Join("..", "..")
 	fixture, err := os.ReadFile(filepath.Join(root, "tests", "fixtures", "codex-subcommands.txt"))
@@ -514,8 +517,11 @@ func TestCodexSubcommandFixtureIsClassified(t *testing.T) {
 				n++
 			}
 		}
+		if n == 0 && slices.Contains(Adapters["codex"].DenyCommands, name) {
+			continue
+		}
 		if n != 1 {
-			t.Errorf("Codex subcommand %q is in %d of the allowed, GUI and denied sets, want exactly 1", name, n)
+			t.Errorf("Codex subcommand %q is in %d of the allowed, GUI and denied sets, want exactly 1, or 0 and a codex deny_commands entry", name, n)
 		}
 	}
 }

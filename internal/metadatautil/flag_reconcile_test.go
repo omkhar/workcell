@@ -29,12 +29,16 @@ const (
 	testNewCommand = "zz-workcell-test-new"
 	// testOldCommand is a deny_commands entry that a test adds to a base.
 	testOldCommand = "zz-workcell-test-old"
+	// testSourceCommand and testAliasCommand are names that a test adds to
+	// the Codex subcommand fixture.
+	testSourceCommand = "zz-workcell-test-source"
+	testAliasCommand  = "zz-workcell-test-alias"
 	// testOption is an option that a test adds to the help.
 	testOption = "--zz-workcell-test-option"
 )
 
 // testNames lists every synthetic name of the tests.
-var testNames = []string{testKeptCommand, testGoneCommand, testNewCommand, testOldCommand, testOption}
+var testNames = []string{testKeptCommand, testGoneCommand, testNewCommand, testOldCommand, testSourceCommand, testAliasCommand, testOption}
 
 // TestLiveAdaptersListNoTestName guards the synthetic names: if a real CLI
 // ever ships one, the tests that add it would read a live entry instead.
@@ -43,6 +47,19 @@ func TestLiveAdaptersListNoTestName(t *testing.T) {
 	manifests, err := adapters.LoadManifests(filepath.Join("..", "..", "adapters"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join("..", "..", scopeGuardCodexFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexNames, err := codexFixtureNames(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range testNames {
+		if slices.Contains(codexNames, name) {
+			t.Errorf("%s lists the test name %s: rename the test name", scopeGuardCodexFixture, name)
+		}
 	}
 	for _, m := range manifests {
 		_, fixture, err := readFlagFixture(FlagFixturePath(filepath.Join("..", ".."), m.ID), m.ID)
@@ -85,9 +102,9 @@ func withTestSubcommands(t *testing.T, root string) {
 	mustWriteText(t, filepath.Join(root, providerPolicyGenPath), string(gen))
 }
 
-// copyReconcileRepo copies the adapters, the flag fixtures, the pin owners
-// and the policy data of the checkout into a temporary root, and adds the
-// test subcommands (withTestSubcommands).
+// copyReconcileRepo copies the adapters, the flag fixtures, the Codex
+// subcommand fixture, the pin owners and the policy data of the checkout into
+// a temporary root, and adds the test subcommands (withTestSubcommands).
 func copyReconcileRepo(t *testing.T) string {
 	t.Helper()
 	src, dst := filepath.Join("..", ".."), t.TempDir()
@@ -96,7 +113,7 @@ func copyReconcileRepo(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	paths := []string{"runtime/container/Dockerfile", "runtime/container/providers/package.json", "runtime/container/providers-uncertified/package.json", providerPolicyGenPath}
+	paths := []string{"runtime/container/Dockerfile", "runtime/container/providers/package.json", "runtime/container/providers-uncertified/package.json", providerPolicyGenPath, scopeGuardCodexFixture}
 	for _, rel := range paths {
 		data, err := os.ReadFile(filepath.Join(src, rel))
 		if err != nil {
@@ -316,6 +333,59 @@ func TestReconcileFlagInventoryDeniesNewAndGoneCommands(t *testing.T) {
 	}
 }
 
+// appendCodexNames adds names to the Codex subcommand fixture of root, as
+// the pin updater does.
+func appendCodexNames(t *testing.T, root string, names ...string) {
+	t.Helper()
+	path := filepath.Join(root, scopeGuardCodexFixture)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, path, string(data)+strings.Join(names, "\n")+"\n")
+}
+
+// TestReconcileFlagInventoryDeniesNewCodexSourceCommands: a name that the
+// pin updater adds to the Codex subcommand fixture, and that no Codex policy
+// set classifies, joins deny_commands like a new command of the help. The
+// classified names that the fixture already lists stay out.
+func TestReconcileFlagInventoryDeniesNewCodexSourceCommands(t *testing.T) {
+	t.Parallel()
+	root := copyReconcileRepo(t)
+	old := loadReconciled(t, root)["codex"]
+	appendCodexNames(t, root, testSourceCommand, testNewCommand)
+	helpDir := writeHelpFromFixtures(t, root, nil)
+	path := filepath.Join(helpDir, "codex.help")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, path, strings.Replace(string(data), "Commands:\n", "Commands:\n  "+testNewCommand+"  New\n", 1))
+	log, err := ReconcileFlagInventory(root, helpDir)
+	if want := "codex: new command, denied: " + testNewCommand + "\ncodex: new command in the CLI source, denied: " + testSourceCommand + "\n"; err != nil || log != want {
+		t.Fatalf("ReconcileFlagInventory() = %q, %v, want %q", log, err, want)
+	}
+	now := loadReconciled(t, root)
+	if got := now["codex"].Flags; !slices.Equal(got.DenyCommands, append(slices.Clone(old.Flags.DenyCommands), testNewCommand, testSourceCommand)) ||
+		!slices.Equal(got.Subcommands, old.Flags.Subcommands) || !slices.Equal(got.OtherCommands, old.Flags.OtherCommands) {
+		t.Fatalf("reconciled codex flags = %+v", got)
+	}
+	manifests, err := adapters.LoadManifests(filepath.Join(root, "adapters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, argv := range [][]string{{testSourceCommand}, {testSourceCommand, "x"}, {"-m", "o3", testSourceCommand}, {"x", testSourceCommand}} {
+		if providerpolicy.Check("codex", argv, providerpolicy.Session{}, policyAdapters(manifests)) == nil {
+			t.Errorf("codex %q passed the reconciled policy", argv)
+		}
+	}
+	// A second run changes nothing.
+	after := snapshotTree(t, root)
+	if again, err := ReconcileFlagInventory(root, helpDir); err != nil || again != "" || !maps.Equal(after, snapshotTree(t, root)) {
+		t.Fatalf("second ReconcileFlagInventory() = %q, %v, want no change", again, err)
+	}
+}
+
 func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 	t.Parallel()
 	many := make([]string, flagReconcileMaxNew+1)
@@ -362,6 +432,28 @@ func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 		"long command name": {edit: editHelp("claude", func(s string) string {
 			return strings.Replace(s, "Commands:\n", "Commands:\n  "+testNewCommand+strings.Repeat("a", 70)+"  New\n", 1)
 		}), want: "longer than 64 bytes"},
+		"too many new source commands": {edit: func(t *testing.T, root, _ string) {
+			for i := range flagReconcileMaxCommands + 1 {
+				appendCodexNames(t, root, fmt.Sprintf("%s-%d", testSourceCommand, i))
+			}
+		}, want: "more than the 10"},
+		"too many new help and source commands": {edit: func(t *testing.T, root, helpDir string) {
+			var b strings.Builder
+			for i := range 6 {
+				appendCodexNames(t, root, fmt.Sprintf("%s-%d", testSourceCommand, i))
+				fmt.Fprintf(&b, "  %s-%d  New\n", testNewCommand, i)
+			}
+			editHelp("codex", func(s string) string { return strings.Replace(s, "Commands:\n", "Commands:\n"+b.String(), 1) })(t, root, helpDir)
+		}, want: "more than the 10"},
+		"long source command name": {edit: func(t *testing.T, root, _ string) {
+			appendCodexNames(t, root, testSourceCommand+strings.Repeat("a", 70))
+		}, want: "longer than 64 bytes"},
+		"invalid codex fixture": {edit: func(t *testing.T, root, _ string) { appendCodexNames(t, root, "Zz-workcell-test-bad") }, want: "invalid token"},
+		"missing codex fixture": {edit: func(t *testing.T, root, _ string) {
+			if err := os.Remove(filepath.Join(root, scopeGuardCodexFixture)); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "codex-subcommands.txt"},
 		"failed subcommand still listed": {edit: probe("", "@ begin "+testKeptCommand+"\nerror\n@ gone "+testKeptCommand+"\n"), want: "still lists " + testKeptCommand},
 		"unknown probe verb":             {edit: probe("", "@ skip "+testKeptCommand+"\n"), want: "does not read"},
 		"probe of an unknown command":    {edit: probe("", "@ begin "+testNewCommand+"\n"), want: "does not read"},

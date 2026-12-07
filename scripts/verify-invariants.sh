@@ -1059,7 +1059,8 @@ go_verify_citools workcell-codex-toml-invariants "${ROOT_DIR}" || exit 1
 # TestCodexSubcommandFixtureIsClassified in internal/providerpolicy: the
 # "# codex-version:" stamp of tests/fixtures/codex-subcommands.txt must equal
 # the Dockerfile ARG CODEX_VERSION, and each fixture name must be in exactly
-# one of the Codex allow, GUI or deny subcommand sets.
+# one of the Codex allow, GUI or deny subcommand sets, or in none of them and
+# in the codex [flags] deny_commands.
 
 # scripts/workcell host-launcher hardening invariants: run_host_colima
 # restores the real host HOME, the shebang clears the host environment,

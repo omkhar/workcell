@@ -4,8 +4,10 @@
 package metadatautil
 
 import (
+	"fmt"
 	"maps"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -116,16 +118,44 @@ func TestProviderRefreshTree(t *testing.T) {
 		return key + "=" + strings.Repeat("f", 64)
 	})
 
+	// The pin updater adds the new names of the Codex source to the Codex
+	// subcommand fixture. A new name that the reconcile denies, or that a
+	// Codex policy set classifies, passes. A removed name, a name that nothing
+	// denies, and more names than a refresh denies hold.
+	codexFixture := files[scopeGuardCodexFixture]
+	codexBumped, codex := codexSourceChange(t, files)
+	var codexMany []string
+	for i := range flagReconcileMaxCommands + 1 {
+		codexMany = append(codexMany, fmt.Sprintf("%s-%d", testSourceCommand, i))
+	}
+	// The base drops exec, a name of the Codex allowed set, so the refresh
+	// adds a classified name without reading which names the live fixture
+	// lists.
+	if !slices.Contains(strings.Split(codexFixture, "\n"), "exec") {
+		t.Fatalf("%s does not list exec", scopeGuardCodexFixture)
+	}
+	noExec := map[string]string{scopeGuardCodexFixture: strings.Replace(codexFixture, "\nexec\n", "\n", 1)}
+
 	for name, tc := range map[string]struct {
 		start, change map[string]string
 		want          string
 	}{
-		"passes a new option that the reconcile denies":  {change: option("--zz-new", true, true)},
-		"passes a short new option that it denies":       {change: option("-Z", true, true)},
-		"passes an option that left allow":               {change: gone},
-		"passes an Amp pin move":                         {change: npm(nil)},
-		"passes a new command that the reconcile denies": {change: command(testNewCommand, keep)},
-		"passes a gone subcommand moved to deny":         {change: command(testGoneCommand, func(text string) string { return edit(text, "subcommands", []string{testGoneCommand}, nil) })},
+		"passes a new Codex name that the reconcile denies":    {change: codex(codexBumped+testSourceCommand+"\n"+testAliasCommand+"\n", testSourceCommand, testAliasCommand)},
+		"passes a new Codex name that a policy set classifies": {start: noExec, change: codex(codexBumped)},
+		"passes a Codex fixture restamp alone":                 {change: codex(codexBumped)},
+		"holds a new Codex name that nothing denies":           {change: codex(codexBumped + testSourceCommand + "\n"), want: "in no Codex policy set"},
+		"holds a new Codex name that the deny list misses":     {change: codex(codexBumped+testSourceCommand+"\n", testAliasCommand), want: "in no Codex policy set"},
+		"holds a removed Codex name":                           {change: codex(strings.Replace(codexBumped, "\nexec\n", "\n", 1)), want: "line -exec"},
+		"holds too many new Codex names":                       {change: codex(codexBumped+strings.Join(codexMany, "\n")+"\n", codexMany...), want: "more than the 10"},
+		"holds a new Codex name among the comments":            {change: codex(testSourceCommand+"\n"+codexBumped, testSourceCommand), want: "comments must precede"},
+		"holds a new Codex name with no version move":          {change: codex(codexFixture+testSourceCommand+"\n", testSourceCommand), want: "both change to the same version"},
+		"holds a new Codex name that is not a name":            {change: codex(codexBumped + "zz_workcell_test_source\n"), want: "line +zz_workcell_test_source"},
+		"passes a new option that the reconcile denies":        {change: option("--zz-new", true, true)},
+		"passes a short new option that it denies":             {change: option("-Z", true, true)},
+		"passes an option that left allow":                     {change: gone},
+		"passes an Amp pin move":                               {change: npm(nil)},
+		"passes a new command that the reconcile denies":       {change: command(testNewCommand, keep)},
+		"passes a gone subcommand moved to deny":               {change: command(testGoneCommand, func(text string) string { return edit(text, "subcommands", []string{testGoneCommand}, nil) })},
 		"holds a new command in subcommands": {change: command(testNewCommand, func(text string) string {
 			return edit(edit(text, "deny_commands", []string{testNewCommand}, nil), "subcommands", nil, []string{testNewCommand})
 		}), want: "not the flag reconcile"},
@@ -208,7 +238,7 @@ func TestProviderRefreshTree(t *testing.T) {
 func providerTreeFiles(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, pattern := range []string{"adapters/*/adapter.toml", "adapters/README.md", "tests/fixtures/flags/*.txt", providerPolicyGenPath, providerRefreshUncertifiedNPMDir + "/package*.json", "runtime/container/Dockerfile"} {
+	for _, pattern := range []string{"adapters/*/adapter.toml", "adapters/README.md", "tests/fixtures/flags/*.txt", scopeGuardCodexFixture, providerPolicyGenPath, providerRefreshUncertifiedNPMDir + "/package*.json", "runtime/container/Dockerfile"} {
 		paths, err := filepath.Glob(filepath.Join("..", "..", pattern))
 		if err != nil || len(paths) == 0 {
 			t.Fatalf("no file matches %s: %v", pattern, err)
@@ -222,6 +252,55 @@ func providerTreeFiles(t *testing.T) map[string]string {
 		}
 	}
 	return files
+}
+
+// codexSourceChange returns the Codex subcommand fixture of files with a new
+// version, and change, which adds names to such a fixture text and deny to the
+// codex deny_commands, as the pin updater and the reconcile write them.
+func codexSourceChange(t *testing.T, files map[string]string) (string, func(text string, deny ...string) map[string]string) {
+	t.Helper()
+	const manifest = "adapters/codex/adapter.toml"
+	fixture, version := files[scopeGuardCodexFixture], ""
+	for _, line := range strings.Split(fixture, "\n") {
+		if fields := strings.Fields(line); len(fields) == 3 && fields[0] == "#" && fields[1] == "codex-version:" {
+			version = fields[2]
+		}
+	}
+	if version == "" {
+		t.Fatalf("%s has no version stamp", scopeGuardCodexFixture)
+	}
+	change := func(text string, deny ...string) map[string]string {
+		out := map[string]string{scopeGuardCodexFixture: text}
+		if len(deny) == 0 {
+			return out
+		}
+		edited, err := editFlagsArray(files[manifest], "deny_commands", nil, deny)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[manifest] = edited
+		var manifests []adapters.Manifest
+		for _, path := range slices.Sorted(maps.Keys(files)) {
+			if ok, _ := pathpkg.Match("adapters/*/adapter.toml", path); ok {
+				text := files[path]
+				if path == manifest {
+					text = edited
+				}
+				m, err := adapters.ParseManifest(path, []byte(text))
+				if err != nil {
+					t.Fatal(err)
+				}
+				manifests = append(manifests, m)
+			}
+		}
+		gen, err := adapters.RenderProviderPolicyGo(manifests)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[providerPolicyGenPath] = string(gen)
+		return out
+	}
+	return strings.ReplaceAll(fixture, version, "0.999.0"), change
 }
 
 // TestProviderRefreshTreeModes lets a file that keeps its executable mode

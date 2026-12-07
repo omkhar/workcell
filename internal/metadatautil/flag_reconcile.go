@@ -52,7 +52,9 @@ type pendingWrite struct {
 // allows an option or a command. A new option that the manifest does not
 // classify goes to [flags] deny, which each certified policy refuses
 // (manifestDenied). A new top-level command of the help goes to [flags]
-// deny_commands, which each policy refuses (providerpolicy checkCommand). A
+// deny_commands, which each policy refuses (providerpolicy checkCommand). So
+// does each name of the Codex subcommand fixture that no Codex policy set
+// classifies (unclassifiedCodexCommands), under the same caps. A
 // subcommand whose help fails and that left the command list moves from
 // [flags] subcommands to deny_commands. An option that left the help leaves
 // [flags] allow. It checks each change before it writes a file. It runs
@@ -91,6 +93,15 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 		rendered, newCommands, err := renderFlagFixtureFromHelpText(root, probed, help)
 		if err != nil {
 			return "", err
+		}
+		var sourceCommands []string
+		if m.ID == "codex" {
+			// clap also dispatches on hidden commands and aliases, which the
+			// help omits, so the Codex source fixture names more commands.
+			if sourceCommands, err = unclassifiedCodexCommands(root, probed, newCommands); err != nil {
+				return "", err
+			}
+			newCommands = append(newCommands, sourceCommands...)
 		}
 		if len(newCommands) > flagReconcileMaxCommands {
 			return "", fmt.Errorf("%s help adds %d commands, more than the %d a refresh classifies; classify them in adapters/%s/adapter.toml [flags]", m.ID, len(newCommands), flagReconcileMaxCommands, m.ID)
@@ -146,7 +157,11 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 			fmt.Fprintf(&log, "%s: subcommand left the help, moved to deny_commands: %s\n", m.ID, sub)
 		}
 		for _, command := range newCommands {
-			fmt.Fprintf(&log, "%s: new command, denied: %s\n", m.ID, command)
+			if slices.Contains(sourceCommands, command) {
+				fmt.Fprintf(&log, "%s: new command in the CLI source, denied: %s\n", m.ID, command)
+			} else {
+				fmt.Fprintf(&log, "%s: new command, denied: %s\n", m.ID, command)
+			}
 		}
 	}
 	if err := checkReconciledVerdicts(manifests, updated, changes); err != nil {
@@ -169,6 +184,37 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 		}
 	}
 	return log.String(), CheckFlagInventory(root)
+}
+
+// unclassifiedCodexCommands returns each name of the Codex subcommand
+// fixture, in fixture order, that no Codex policy set classifies and that is
+// not in the deny_commands of m or in help, the new commands of the help.
+// The pin updater adds the new names of the CLI source to that fixture
+// (updateCodexSubcommandFixture).
+func unclassifiedCodexCommands(root string, m adapters.Manifest, help []string) ([]string, error) {
+	data, err := rootio.ReadFileNoFollow(filepath.Join(root, scopeGuardCodexFixture), "Codex subcommand fixture", 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", scopeGuardCodexFixture, err)
+	}
+	names, err := codexFixtureNames(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", scopeGuardCodexFixture, err)
+	}
+	var out []string
+	for _, name := range names {
+		if !codexPolicyClassifies(name) && !slices.Contains(m.Flags.DenyCommands, name) && !slices.Contains(help, name) {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// codexPolicyClassifies reports whether name is in the allowed, GUI or denied
+// subcommand set of the Codex policy, which a person reviews.
+func codexPolicyClassifies(name string) bool {
+	return slices.Contains(providerpolicy.CodexAllowedSubcommands, name) ||
+		slices.Contains(providerpolicy.CodexGUISubcommands, name) ||
+		slices.Contains(providerpolicy.CodexDeniedSubcommands, name)
 }
 
 // splitFlagProbeHelp reads the marker lines that check-flag-inventory.sh
