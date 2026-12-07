@@ -250,14 +250,41 @@ No person classifies such an option, and the certified policy passes it to the C
 
 | Job | Environment | Token | Purpose |
 | --- | --- | --- | --- |
-| `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read` | Builds the candidates and updates the tracking issue. |
+| `refresh` | none | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read`, `statuses: read` | Builds the candidates, compares the open refresh PRs with them, and updates the tracking issue. |
 | `scope-guard` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-scope-guard.sh` on the `provider` patch, and with `--toolchain` on the `toolchain` patch, each as a non-blocking step: its result decides whether the PR waits for a person, and its failure does not fail the job. |
 | `rederive` | none | `contents: read` | Runs `scripts/ci/upstream-refresh-rederive.sh` on the `toolchain` candidate as a non-blocking step: its failure holds the toolchain candidate and does not fail the job. |
 | `publish` | `upstream-refresh` | GitHub App token | Opens the PRs with `scripts/ci/upstream-refresh-publish.sh`. |
 | `report` | none | none | Fails the run when a kind failed. |
 
 `scripts/ci/upstream-refresh-candidate.sh` writes each candidate and then resets the tree to `HEAD`.
-An open refresh PR of one kind stops a new candidate of that kind only.
+
+### Stale refresh PRs
+
+`scripts/ci/upstream-refresh-supersede.sh` decides what an open refresh PR does to a new candidate of its kind.
+A refresh PR that the App did not open, or that a person stopped, blocks a new candidate of its kind only, and stays open.
+A person stops a refresh PR in any of these ways, which bot merge also holds on:
+
+- They mark it draft.
+- They request changes, or open a review thread that is not resolved.
+- They add the `needs-human-review` label, or reopen the PR.
+- They push a commit to its branch. A branch update, which GitHub merges, does not count.
+
+The refresh job still builds a candidate of a kind while an App refresh PR of that kind is open without a stop.
+Then it merges the head of each such PR into `main` with `git merge-tree`, and compares the tree with the candidate tree:
+
+- One open PR that gives the candidate tree, and whose checks did not fail, stays. The job removes the candidate of that kind, so nothing churns.
+- Every other open App PR of that kind is superseded. Its tree differs, it conflicts with `main`, its checks failed or never ran, or another such PR is open.
+- If an upstream was unavailable, the candidate may be partial, so the open PRs stay and the job removes the candidate.
+- If the comparison fails, `scripts/ci/upstream-refresh-supersede.sh` keeps the open PRs and removes the candidate.
+
+The candidate then lists the superseded PRs in `supersedes.json`.
+`scripts/ci/upstream-refresh-publish.sh` checks each listed PR again with the App token, and publishes nothing if a person stopped one since the refresh.
+It also publishes nothing for a PR that it supersedes for its checks if that PR has a new head.
+
+Otherwise `scripts/ci/upstream-refresh-publish.sh` opens the new PR first, and checks each listed PR once more.
+Then it comments with a link to the new PR, and closes the old PR.
+If a close fails, the run fails, and the next run supersedes that PR.
+The App never closes a PR that a person published from a host, because the App did not open it.
 
 Each kind refreshes in its own step of `.github/workflows/upstream-refresh.yml`.
 If one kind fails, the job removes the candidate of that kind and keeps the other candidate.
@@ -303,7 +330,7 @@ It checks the commit tree and the signature, and then opens the PR on branch `co
 
 The PR body takes its diffstat from the applied tree and its run link from the workflow context, not from the artifact.
 
-It skips a candidate that is stale against `main`. It skips a candidate when a refresh PR of the same kind from another run is open.
+It skips a candidate that is stale against `main`. It skips a candidate when another run's refresh PR of the same kind is open, unless the candidate supersedes it ([Stale refresh PRs](#stale-refresh-prs)).
 If an earlier attempt of the same run opened the PR, `publish` resumes that PR. It checks the PR head commit and then applies the merge or label step.
 If a run stops after it opens the PR, rerun that run or close the PR.
 The job output `result` is `passed` only when the guard step exits 0.
