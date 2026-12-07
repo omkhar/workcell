@@ -98,7 +98,7 @@ func ParseHelpCommands(help, binary string) ([]string, error) {
 			switch {
 			case match == nil && len(line) > 2 && line[1] == ' ' && line[2] != ' ':
 				return nil, fmt.Errorf("help command line %q uses syntax the inventory does not read", line)
-			case match != nil && (match[1] != binary || !strings.HasSuffix(line, "[default]")):
+			case match != nil && (match[1] != binary || !isYargsDefaultCommand(line)):
 				commands = append(commands, strings.Split(match[1], "|")...)
 			}
 			// clap and yargs print aliases at the end of the first or a later
@@ -116,6 +116,13 @@ func ParseHelpCommands(help, binary string) ([]string, error) {
 		}
 	}
 	return commands, nil
+}
+
+// isYargsDefaultCommand reports whether a help command line ends with the
+// word "[default]", as yargs marks its default command.
+func isYargsDefaultCommand(line string) bool {
+	words := strings.Fields(line)
+	return len(words) > 0 && words[len(words)-1] == "[default]"
 }
 
 // RenderFlagFixture renders the fixture for adapter m at the pinned version.

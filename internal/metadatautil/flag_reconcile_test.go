@@ -258,23 +258,16 @@ func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 			mustWriteText(t, path, edit(string(data)))
 		}
 	}
-	// probe appends probe marker lines of the help directory to the claude
-	// help and drops the unlisted command from its command list.
-	probe := func(unlisted string, lines ...string) func(*testing.T, string, string) {
+	// probe appends lines to the claude help, with each @ spelled as the
+	// probe marker of the help directory, and drops the unlisted command
+	// from its command list.
+	probe := func(unlisted, lines string) func(*testing.T, string, string) {
 		return func(t *testing.T, root, helpDir string) {
 			editHelp("claude", func(s string) string {
 				if unlisted != "" {
 					s = strings.Replace(s, "  "+unlisted+"  Run "+unlisted+"\n", "", 1)
 				}
-				for _, line := range lines {
-					for _, l := range strings.SplitAfter(line, "\n") {
-						if strings.HasPrefix(l, "begin ") || strings.HasPrefix(l, "gone ") || strings.HasPrefix(l, "skip ") {
-							l = flagProbeMarker + " " + filepath.Base(helpDir) + " " + l
-						}
-						s += l
-					}
-				}
-				return s
+				return s + strings.ReplaceAll(lines, "@", flagProbeMarker+" "+filepath.Base(helpDir))
 			})(t, root, helpDir)
 		}
 	}
@@ -298,11 +291,11 @@ func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 		"long command name": {edit: editHelp("claude", func(s string) string {
 			return strings.Replace(s, "Commands:\n", "Commands:\n  zz-"+strings.Repeat("a", 70)+"  New\n", 1)
 		}), want: "longer than 64 bytes"},
-		"failed subcommand still listed": {edit: probe("", "begin auth\nerror\n", "gone auth\n"), want: "still lists auth"},
-		"unknown probe verb":             {edit: probe("", "skip auth\n"), want: "does not read"},
-		"probe of an unknown command":    {edit: probe("", "begin zz-new\n"), want: "does not read"},
-		"gone with no begin":             {edit: probe("ultrareview", "begin auth\n", "gone ultrareview\n"), want: "does not read"},
-		"subcommand probed twice":        {edit: probe("", "begin auth\n", "begin auth\n"), want: "probes auth twice"},
+		"failed subcommand still listed": {edit: probe("", "@ begin auth\nerror\n@ gone auth\n"), want: "still lists auth"},
+		"unknown probe verb":             {edit: probe("", "@ skip auth\n"), want: "does not read"},
+		"probe of an unknown command":    {edit: probe("", "@ begin zz-new\n"), want: "does not read"},
+		"gone with no begin":             {edit: probe("ultrareview", "@ begin auth\n@ gone ultrareview\n"), want: "does not read"},
+		"subcommand probed twice":        {edit: probe("", "@ begin auth\n@ begin auth\n"), want: "probes auth twice"},
 		"unread help layout":             {edit: editHelp("gemini", func(s string) string { return s + "  --[no-]zz  Negatable\n" }), want: "syntax the inventory does not read"},
 		"huge help": {edit: func(t *testing.T, _, helpDir string) {
 			if err := os.Truncate(filepath.Join(helpDir, "codex.help"), flagHelpMaxBytes+1); err != nil {

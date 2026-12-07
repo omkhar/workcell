@@ -371,14 +371,16 @@ func validateFlags(f Flags) error {
 			return fmt.Errorf("invalid or duplicate flags subcommand %q", sub)
 		}
 	}
-	for i, cmd := range f.OtherCommands {
-		if !subcommandPattern.MatchString(cmd) || slices.Contains(f.OtherCommands[:i], cmd) || slices.Contains(f.Subcommands, cmd) {
-			return fmt.Errorf("invalid or duplicate flags other_commands entry %q", cmd)
-		}
-	}
-	for i, cmd := range f.DenyCommands {
-		if !subcommandPattern.MatchString(cmd) || slices.Contains(f.DenyCommands[:i], cmd) || slices.Contains(f.Subcommands, cmd) || slices.Contains(f.OtherCommands, cmd) {
-			return fmt.Errorf("invalid or duplicate flags deny_commands entry %q", cmd)
+	// A command is in at most one of subcommands, other_commands and
+	// deny_commands.
+	for _, list := range []struct {
+		name         string
+		items, other []string
+	}{{"other_commands", f.OtherCommands, nil}, {"deny_commands", f.DenyCommands, f.OtherCommands}} {
+		for i, cmd := range list.items {
+			if !subcommandPattern.MatchString(cmd) || slices.Contains(list.items[:i], cmd) || slices.Contains(f.Subcommands, cmd) || slices.Contains(list.other, cmd) {
+				return fmt.Errorf("invalid or duplicate flags %s entry %q", list.name, cmd)
+			}
 		}
 	}
 	return nil

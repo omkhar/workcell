@@ -179,14 +179,14 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 // subcommand that the top-level help still lists is an error: the probe, not
 // the CLI, failed.
 func splitFlagProbeHelp(m adapters.Manifest, help, dir string) (string, []string, error) {
-	prefix := flagProbeMarker + " " + dir + " "
 	var top, out strings.Builder
 	var gone []string
 	section, sections := "", map[string]string{}
 	var order []string
 	for _, line := range strings.SplitAfter(help, "\n") {
-		rest, ok := strings.CutPrefix(line, prefix)
-		if !ok {
+		// A marker line is the four words "<marker> <dir> <verb> <sub>".
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != flagProbeMarker || fields[1] != dir {
 			if section == "" {
 				top.WriteString(line)
 			} else {
@@ -194,7 +194,10 @@ func splitFlagProbeHelp(m adapters.Manifest, help, dir string) (string, []string
 			}
 			continue
 		}
-		verb, sub, _ := strings.Cut(strings.TrimSuffix(rest, "\n"), " ")
+		verb, sub := "", ""
+		if len(fields) == 4 {
+			verb, sub = fields[2], fields[3]
+		}
 		if !slices.Contains(m.Flags.Subcommands, sub) || verb != "begin" && verb != "gone" || verb == "gone" && sub != section {
 			return "", nil, fmt.Errorf("%s help has a probe marker line that the reconcile does not read: %q", m.ID, strings.TrimSuffix(line, "\n"))
 		}
