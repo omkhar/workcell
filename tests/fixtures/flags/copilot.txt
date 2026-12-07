@@ -1,5 +1,5 @@
 # Option inventory for the PINNED runtime copilot CLI. The stamp must equal the pin.
-# copilot-version: 1.0.117
+# copilot-version: 1.0.121
 # Regenerate: scripts/check-flag-inventory.sh --write. Classify: adapters/copilot/adapter.toml [flags].
 --acp
 --add-dir
@@ -21,6 +21,7 @@
 --available-tools
 --banner
 --bash-env
+--blind
 --choice
 --connect
 --context
@@ -38,6 +39,7 @@
 --enable-memory
 --excluded-tools
 --experimental
+--extension-preload
 --extension-sdk-path
 --fleet
 --help
