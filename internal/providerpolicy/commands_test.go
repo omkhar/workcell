@@ -3,19 +3,19 @@
 
 package providerpolicy
 
-import (
-	"maps"
-	"testing"
-)
+import "testing"
 
-// withDenyCommands returns Adapters with commands added to the deny_commands
-// list of each certified adapter, as a provider refresh adds a new command.
-func withDenyCommands(commands ...string) map[string]Adapter {
-	out := maps.Clone(Adapters)
+// testCommand is a command name that no real CLI ships, so no provider
+// refresh can add it to a live manifest.
+const testCommand = "zz-workcell-test-command"
+
+// syntheticAdapters returns the certified adapters with empty manifest lists
+// but for denyCommands. A test builds its policy data this way, so it does
+// not depend on the live adapter.toml lists that each provider refresh edits.
+func syntheticAdapters(denyCommands ...string) map[string]Adapter {
+	out := map[string]Adapter{}
 	for _, id := range []string{"claude", "codex", "copilot", "gemini"} {
-		a := out[id]
-		a.DenyCommands = append(append([]string(nil), a.DenyCommands...), commands...)
-		out[id] = a
+		out[id] = Adapter{Tier: "certified", DenyCommands: denyCommands}
 	}
 	return out
 }
@@ -28,23 +28,23 @@ func withDenyCommands(commands ...string) map[string]Adapter {
 // `gemini --debug mcp list`.
 func TestUnreviewedCommandIsRefusedWhereTheCLIDispatchesIt(t *testing.T) {
 	t.Parallel()
-	adapters := withDenyCommands("accept-program")
+	adapters, without := syntheticAdapters(testCommand), syntheticAdapters()
 	refused := map[string][][]string{
 		"claude": {
-			{"accept-program"}, {"accept-program", "/usr/bin/git"}, {"--model", "opus", "accept-program"},
-			{"--model=opus", "accept-program"}, {"--verbose", "accept-program"}, {"--", "accept-program"},
-			{"--debug-file", "--", "accept-program"}, {"-p", "accept-program"},
+			{testCommand}, {testCommand, "/usr/bin/git"}, {"--model", "opus", testCommand},
+			{"--model=opus", testCommand}, {"--verbose", testCommand}, {"--", testCommand},
+			{"--debug-file", "--", testCommand}, {"-p", testCommand},
 		},
 		"codex": {
-			{"accept-program"}, {"hi", "accept-program"}, {"-m", "gpt-5", "hi", "accept-program"},
-			{"--oss", "accept-program"}, {"-c", "model=x", "accept-program"},
+			{testCommand}, {"hi", testCommand}, {"-m", "gpt-5", "hi", testCommand},
+			{"--oss", testCommand}, {"-c", "model=x", testCommand},
 		},
 		"copilot": {
-			{"accept-program"}, {"--log-level", "debug", "accept-program"}, {"--banner", "accept-program"},
-			{"--model", "x", "accept-program"},
+			{testCommand}, {"--log-level", "debug", testCommand}, {"--banner", testCommand},
+			{"--model", "x", testCommand},
 		},
 		"gemini": {
-			{"accept-program"}, {"--debug", "accept-program"}, {"-m", "x", "accept-program"},
+			{testCommand}, {"--debug", testCommand}, {"-m", "x", testCommand},
 		},
 	}
 	for id, forms := range refused {
@@ -52,17 +52,17 @@ func TestUnreviewedCommandIsRefusedWhereTheCLIDispatchesIt(t *testing.T) {
 			if err := Check(id, args, Session{}, adapters); err == nil {
 				t.Errorf("%s %q passed, want a refusal of the unreviewed command", id, args)
 			}
-			if err := Check(id, args, Session{}, Adapters); err != nil {
+			if err := Check(id, args, Session{}, without); err != nil {
 				t.Errorf("%s %q without the deny_commands entry: %v", id, args, err)
 			}
 		}
 	}
 	// A later word is an argument of a dispatched command or prompt text.
 	passes := map[string][][]string{
-		"claude":  {{"mcp", "accept-program"}, {"plugin", "install", "x"}, {"fix it", "accept-program"}, {"--", "fix it", "accept-program"}},
-		"codex":   {{"exec", "accept-program"}, {"--", "accept-program"}, {"hi", "there", "accept-program"}},
-		"copilot": {{"-p", "accept-program"}, {"--prompt", "accept-program"}, {"sessions", "accept-program"}, {"--", "accept-program"}},
-		"gemini":  {{"mcp", "accept-program"}, {"fix", "accept-program"}, {"--", "accept-program"}},
+		"claude":  {{"mcp", testCommand}, {"plugin", "install", "x"}, {"fix it", testCommand}, {"--", "fix it", testCommand}},
+		"codex":   {{"exec", testCommand}, {"--", testCommand}, {"hi", "there", testCommand}},
+		"copilot": {{"-p", testCommand}, {"--prompt", testCommand}, {"sessions", testCommand}, {"--", testCommand}},
+		"gemini":  {{"mcp", testCommand}, {"fix", testCommand}, {"--", testCommand}},
 	}
 	for id, forms := range passes {
 		for _, args := range forms {
@@ -72,7 +72,7 @@ func TestUnreviewedCommandIsRefusedWhereTheCLIDispatchesIt(t *testing.T) {
 		}
 	}
 	// Breakglass stands down every certified policy, as for the deny list.
-	if err := Check("claude", []string{"accept-program"}, Session{Mode: "breakglass", CallerIsPID1: true}, adapters); err != nil {
+	if err := Check("claude", []string{testCommand}, Session{Mode: "breakglass", CallerIsPID1: true}, adapters); err != nil {
 		t.Errorf("breakglass: %v", err)
 	}
 }
@@ -104,19 +104,16 @@ func TestReviewedCommandIsRefusedInEachDispatchPosition(t *testing.T) {
 		},
 	}
 	for id, list := range cases {
-		runPolicyCases(t, id, Session{}, list)
+		runPolicyCasesWith(t, id, Session{}, syntheticAdapters(), list)
 	}
 }
 
 // TestManifestArgsRefusesDenyCommands covers the uncertified policy.
 func TestManifestArgsRefusesDenyCommands(t *testing.T) {
 	t.Parallel()
-	adapters := maps.Clone(Adapters)
-	a := adapters["opencode"]
-	a.DenyCommands = []string{"accept-program"}
-	adapters["opencode"] = a
-	if err := ManifestArgs("opencode", []string{"run", "accept-program"}, adapters); err == nil {
-		t.Fatal("opencode run accept-program passed, want a refusal")
+	adapters := map[string]Adapter{"opencode": {Tier: "uncertified", Allow: []string{"--zz-workcell-test-option"}, DenyCommands: []string{testCommand}}}
+	if err := ManifestArgs("opencode", []string{"run", testCommand}, adapters); err == nil {
+		t.Fatal("opencode run " + testCommand + " passed, want a refusal")
 	}
 	if err := ManifestArgs("opencode", []string{"run", "fix"}, adapters); err != nil {
 		t.Fatalf("opencode run fix: %v", err)
