@@ -1,5 +1,5 @@
 # Option inventory for the PINNED runtime codex CLI. The stamp must equal the pin.
-# codex-version: 0.172.0
+# codex-version: 0.174.0
 # Regenerate: scripts/check-flag-inventory.sh --write. Classify: adapters/codex/adapter.toml [flags].
 --add-dir
 --all
@@ -8,6 +8,7 @@
 --ask-for-approval
 --base
 --cd
+--cloud
 --color
 --commit
 --config
@@ -17,6 +18,7 @@
 --device-auth
 --disable
 --enable
+--env
 --ephemeral
 --force
 --help

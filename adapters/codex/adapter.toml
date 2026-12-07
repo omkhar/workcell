@@ -69,4 +69,6 @@ deny = [
   "--ignore-rules",
   "--not-so-yolo", "-p", "--profile", "--remote", "--remote-auth-token-env",
   "-s", "--sandbox", "--search", "--trust", "--yolo",
+  "--cloud",
+  "--env",
 ]

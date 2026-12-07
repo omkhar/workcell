@@ -1,5 +1,5 @@
 # Environment variables that the PINNED Gemini CLI bundle reads. The stamp must equal the pin.
-# gemini-version: 0.71.1
+# gemini-version: 0.72.0
 # Regenerate: workcell-citools env-inventory write. A new line is "unclassified" until classified.
 # Lines are tab-separated. KIND is name, family ("*" marks a computed part) or dynamic (a
 # use that names no variable, then its count of uses). CLASS is pinned (the provider wrapper
@@ -481,7 +481,7 @@ dynamic	? process.env }	whole-env	3	1b5582f8bde4
 dynamic	Function(...)	recorded	200	353636c61207
 dynamic	Object.entries(baseEnv)	env-copy	1	644f6b420e93
 dynamic	Object.entries(env)	env-copy	1	592a01ff6208
-dynamic	Object.entries(mcpServer.env)	env-copy	1	da414278fa83
+dynamic	Object.entries(mcpServer.env)	recorded	1	e3beaf3f6c56
 dynamic	Object.entries(mcpServerConfig.env)	env-copy	1	cd7476220691
 dynamic	Object.entries(options.env)	env-copy	1	251ad56509c7
 dynamic	Object.entries(parsedEnv)	env-copy	1	58d941fcd6c7
@@ -495,6 +495,7 @@ dynamic	Object.keys(process.env)	prefix-scan	2	a1471406b99c
 dynamic	Object.keys(s.env)	env-copy	1	814b93d8cf38
 dynamic	Object.keys(safeEnv)	env-copy	2	35fad6ab1953
 dynamic	Object.keys(shadowRepoEnv)	env-copy	1	dccefa5fcbcb
+dynamic	Object.values(server.env)	recorded	1	e22dbbc13368
 dynamic	Script(...)	recorded	112	03a06515d58d
 dynamic	__require("node:process") handed out	recorded	1	30a0cc00f350
 dynamic	__require("process") handed out	recorded	1	38c9358c5cb7
@@ -524,7 +525,7 @@ dynamic	entry.env	object-env	1	659a2cf36732
 dynamic	env	recorded	2	ec1700e1819c
 dynamic	envName	env-copy	1	902cec333a42
 dynamic	envVar	accessor	4	f70076df4f7c
-dynamic	eval(...)	recorded	92	0b77dbed6f94
+dynamic	eval(...)	recorded	93	1b8afa5a2c2a
 dynamic	exports.CERTIFICATE_CONFIGURATION_ENV_VARIABLE	module-name	1	59d7063e3785
 dynamic	exports.env	prefix-scan	6	8dcab690097d
 dynamic	exports.env.nodeEnables	module-name	3	ef570807691d
@@ -539,10 +540,12 @@ dynamic	global.process handed out	recorded	6	e776304739d5
 dynamic	globalThis handed out	recorded	32	f6e2d6cb872f
 dynamic	globalThis[...]	recorded	25	0823a7c4856b
 dynamic	global[...]	recorded	3	fcb11bf94db2
-dynamic	hook.env	object-env	3	26bc56dab297
+dynamic	hook.env	recorded	6	bf990a80cea0
+dynamic	hook.env.map	recorded	1	fd760d5f2c29
 dynamic	hookConfig.env	object-env	1	e3a6c3491004
+dynamic	hook["env"]	recorded	1	62ab60d4ba7a
 dynamic	i	path-key	3	935f1771c034
-dynamic	i handed out	recorded	2148	6d787ef6fb60
+dynamic	i handed out	recorded	2149	0120427524b4
 dynamic	i.i handed out	recorded	2	f862a4e746bf
 dynamic	i[...]	not-env	55	bd611d04b913
 dynamic	id.i handed out	recorded	2	2975453ae2d1
@@ -559,7 +562,7 @@ dynamic	key.toUpperCase()	accessor	2	79c499a923f2
 dynamic	keyVar	env-copy	1	7f787345d7cd
 dynamic	lbAutomaton.i handed out	recorded	1	6a97ef93b0f6
 dynamic	m.i handed out	recorded	2	22f282cc7a31
-dynamic	mcpServer.env	object-env	1	32dd9f5076a1
+dynamic	mcpServer.env	recorded	1	2883b9fc48ac
 dynamic	mcpServerConfig.env	object-env	1	a61d2004d784
 dynamic	mergedConfig.env	object-env	1	570e3e4cdccc
 dynamic	mixin.env	prefix-scan	2	6cfed6535163
@@ -592,12 +595,12 @@ dynamic	prototype written	recorded	59	665e5ba6b41d
 dynamic	r.env	object-env	1	9815c40eef89
 dynamic	r.i handed out	recorded	1	55986cbaf3d7
 dynamic	req.env	object-env	3	4982d6439421
-dynamic	require(...)	recorded	109	1370bbe09225
+dynamic	require(...)	recorded	108	2c60976d8368
 dynamic	return env ;	recorded	5	382f2d51a15d
 dynamic	return npmRunPathEnv() ;	recorded	1	24fdc2be2d42
 dynamic	s.i handed out	recorded	1	b8160cd0b0b9
 dynamic	sandboxedCommand.env	object-env	1	ffc3961ad251
-dynamic	server.env	object-env	1	b645786f7611
+dynamic	server.env	recorded	3	0cc3755300a5
 dynamic	setImmediate(...)	recorded	24	a5ace354ca9a
 dynamic	setInterval(...)	recorded	7	6b57a66b87e1
 dynamic	setTimeout(...)	recorded	152	66667aa0c683
