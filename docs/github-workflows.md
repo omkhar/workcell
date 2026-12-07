@@ -756,11 +756,12 @@ So the bumped actions run with the permissions that each job declares, as after 
 The `pull_request` workflows use no secret.
 A person still reviews and merges each action bump, because the App has no Workflows permission.
 
-An administrator must let the App write `dependabot/**` branches; this repository does not change rulesets.
-Add `refs/heads/dependabot/**` to the `exclude` list of `branch-writers` (26765625), and add this ruleset:
+An administrator must let the App write `dependabot/**/*` branches; this repository does not change rulesets.
+GitHub matches `refs/heads/dependabot/**` only one level below `dependabot/`, and Dependabot names its branches deeper, so both patterns end in `/**/*`.
+Add `refs/heads/dependabot/**/*` to the `exclude` list of `branch-writers` (26765625), and add this ruleset:
 
 ```json
-{"name": "dependabot-writers", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/dependabot/**"], "exclude": []}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}, {"actor_id": 29110, "actor_type": "Integration", "bypass_mode": "always"}, {"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "always"}]}
+{"name": "dependabot-writers", "target": "branch", "enforcement": "active", "conditions": {"ref_name": {"include": ["refs/heads/dependabot/**/*"], "exclude": []}}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}], "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}, {"actor_id": 29110, "actor_type": "Integration", "bypass_mode": "always"}, {"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "always"}]}
 ```
 
 Until then, GitHub turns the commit down, and the daily Dependabot check applies the patch.
