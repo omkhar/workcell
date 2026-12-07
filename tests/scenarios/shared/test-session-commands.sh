@@ -3669,7 +3669,8 @@ EOF
     monitor_cmd="${ROOT_DIR}/scripts/workcell session monitor --state-file ${STATE_FILE}"
     # The launcher accepts a monitor only when its command line ends at the
     # state file, so the stand-in must have no argument: cat waits on the pipe.
-    sleep 30 | bash -c '"'"'exec -a "$0" cat'"'"' "${monitor_cmd}" >/dev/null &
+    # sleep outlives the stand-in, so it must not hold the stderr of this block.
+    sleep 30 </dev/null 2>/dev/null | bash -c '"'"'exec -a "$0" cat'"'"' "${monitor_cmd}" >/dev/null &
     MONITOR_PID="$!"
 
     cat >"${SESSIONS_DIR}/${SESSION_ID}.json" <<EOF_JSON
@@ -3753,7 +3754,8 @@ EOF_JSON
     monitor_cmd="${ROOT_DIR}/scripts/workcell session monitor --state-file ${STATE_FILE}"
     # The launcher accepts a monitor only when its command line ends at the
     # state file, so the stand-in must have no argument: cat waits on the pipe.
-    sleep 30 | bash -c '"'"'exec -a "$0" cat'"'"' "${monitor_cmd}" >/dev/null &
+    # sleep outlives the stand-in, so it must not hold the stderr of this block.
+    sleep 30 </dev/null 2>/dev/null | bash -c '"'"'exec -a "$0" cat'"'"' "${monitor_cmd}" >/dev/null &
     MONITOR_PID="$!"
 
     cat >"${SESSIONS_DIR}/${SESSION_ID}.json" <<EOF_JSON
