@@ -468,8 +468,12 @@ Releases use keyless Sigstore signatures, SBOMs, and GitHub attestations.
   26.5.1. Starts on a saturated host took 2–7 seconds.
 
   The target remains `preview-only` and `blocked`. It has no support claim.
-  Workcell blocks operator launch. Colima remains the reviewed default and the
-  only supported `local_vm` option below macOS 26. Workcell can promote the
+  Workcell blocks operator launch. On Apple Silicon macOS 27 or later,
+  `--target apple-container` gives a `--dry-run` plan and a `--doctor` report
+  only.
+
+  Colima remains the reviewed default and the only supported `local_vm`
+  option. Workcell can promote the
   target only after the post-1.0 certification in B6. See
   [docs/apple-container-evaluation.md](docs/apple-container-evaluation.md).
 - **C2 (post-1.0, M):** session start latency program with cached images, an
