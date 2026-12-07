@@ -21,8 +21,14 @@ type policyCase struct {
 
 func runPolicyCases(t *testing.T, id string, s Session, cases []policyCase) {
 	t.Helper()
+	runPolicyCasesWith(t, id, s, Adapters, cases)
+}
+
+// runPolicyCasesWith runs cases against the policy data in adapters.
+func runPolicyCasesWith(t *testing.T, id string, s Session, adapters map[string]Adapter, cases []policyCase) {
+	t.Helper()
 	for _, tc := range cases {
-		err := Check(id, tc.args, s, Adapters)
+		err := Check(id, tc.args, s, adapters)
 		got := ""
 		if err != nil {
 			got = err.Error()

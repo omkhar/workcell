@@ -50,6 +50,10 @@ func TestProviderRefreshTree(t *testing.T) {
 		}
 		return string(gen)
 	}
+	// The base lists two test subcommands, so no case reads a real command
+	// from the live manifest.
+	files[claudeManifest] = edit(files[claudeManifest], "subcommands", nil, []string{testKeptCommand, testGoneCommand})
+	files[providerPolicyGenPath] = render(nil)
 	// option adds flag to the claude fixture with a new stamp, as the reconcile writes it.
 	option := func(flag string, deny, gen bool) map[string]string {
 		out := map[string]string{claudeFixture: stamp.ReplaceAllString(files[claudeFixture], "${1}2.1.999") + flag + "\n"}
@@ -68,14 +72,14 @@ func TestProviderRefreshTree(t *testing.T) {
 	gone[providerPolicyGenPath] = render(gone)
 	// command denies a new claude command, as the reconcile writes it.
 	command := func(name string, manifest func(string) string) map[string]string {
-		out := option("--zz-cmd-opt", true, false)
+		out := option(testOption, true, false)
 		out[claudeManifest] = manifest(edit(out[claudeManifest], "deny_commands", nil, []string{name}))
 		out[providerPolicyGenPath] = render(out)
 		return out
 	}
 	keep := func(text string) string { return text }
-	// The base denies zz-old before the refresh.
-	oldDenied := map[string]string{claudeManifest: edit(files[claudeManifest], "deny_commands", nil, []string{"zz-old"})}
+	// The base denies testOldCommand before the refresh.
+	oldDenied := map[string]string{claudeManifest: edit(files[claudeManifest], "deny_commands", nil, []string{testOldCommand})}
 	oldDenied[providerPolicyGenPath] = render(oldDenied)
 	// The base classifies --zz-allowed before the help shows it.
 	allowedBase := map[string]string{claudeManifest: edit(files[claudeManifest], "allow", nil, []string{"--zz-allowed"})}
@@ -120,23 +124,23 @@ func TestProviderRefreshTree(t *testing.T) {
 		"passes a short new option that it denies":       {change: option("-Z", true, true)},
 		"passes an option that left allow":               {change: gone},
 		"passes an Amp pin move":                         {change: npm(nil)},
-		"passes a new command that the reconcile denies": {change: command("accept-program", keep)},
-		"passes a gone subcommand moved to deny":         {change: command("ultrareview", func(text string) string { return edit(text, "subcommands", []string{"ultrareview"}, nil) })},
-		"holds a new command in subcommands": {change: command("accept-program", func(text string) string {
-			return edit(edit(text, "deny_commands", []string{"accept-program"}, nil), "subcommands", nil, []string{"accept-program"})
+		"passes a new command that the reconcile denies": {change: command(testNewCommand, keep)},
+		"passes a gone subcommand moved to deny":         {change: command(testGoneCommand, func(text string) string { return edit(text, "subcommands", []string{testGoneCommand}, nil) })},
+		"holds a new command in subcommands": {change: command(testNewCommand, func(text string) string {
+			return edit(edit(text, "deny_commands", []string{testNewCommand}, nil), "subcommands", nil, []string{testNewCommand})
 		}), want: "not the flag reconcile"},
-		"holds a new command in other_commands": {change: command("accept-program", func(text string) string {
-			return strings.Replace(edit(text, "deny_commands", []string{"accept-program"}, nil), "other_commands = [\n", "other_commands = [\n  \"accept-program\",\n", 1)
+		"holds a new command in other_commands": {change: command(testNewCommand, func(text string) string {
+			return edit(edit(text, "deny_commands", []string{testNewCommand}, nil), "other_commands", nil, []string{testNewCommand})
 		}), want: "not the flag reconcile"},
-		"holds a dropped subcommand": {change: command("accept-program", func(text string) string { return edit(text, "subcommands", []string{"ultrareview"}, nil) }), want: "does not join deny_commands"},
+		"holds a dropped subcommand": {change: command(testNewCommand, func(text string) string { return edit(text, "subcommands", []string{testGoneCommand}, nil) }), want: "does not join deny_commands"},
 		"holds a dropped deny_commands entry": {start: oldDenied, change: func() map[string]string {
-			out := option("--zz-cmd-opt", false, false)
-			out[claudeManifest] = edit(edit(oldDenied[claudeManifest], "deny", nil, []string{"--zz-cmd-opt"}), "deny_commands", []string{"zz-old"}, []string{"accept-program"})
+			out := option(testOption, false, false)
+			out[claudeManifest] = edit(edit(oldDenied[claudeManifest], "deny", nil, []string{testOption}), "deny_commands", []string{testOldCommand}, []string{testNewCommand})
 			out[providerPolicyGenPath] = render(out)
 			return out
 		}(), want: "not the flag reconcile"},
 		"holds a new command with no pin move": {change: func() map[string]string {
-			out := map[string]string{claudeManifest: edit(files[claudeManifest], "deny_commands", nil, []string{"accept-program"})}
+			out := map[string]string{claudeManifest: edit(files[claudeManifest], "deny_commands", nil, []string{testNewCommand})}
 			out[providerPolicyGenPath] = render(out)
 			return out
 		}(), want: "not the flag reconcile"},

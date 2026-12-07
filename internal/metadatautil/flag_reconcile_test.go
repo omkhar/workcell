@@ -17,8 +17,77 @@ import (
 	"github.com/omkhar/workcell/internal/providerpolicy"
 )
 
+// Command names that no real CLI ships. A provider refresh edits the live
+// manifests, so the tests add these names themselves and never read a real
+// command from the live lists (TestLiveAdaptersListNoTestName).
+const (
+	// testKeptCommand and testGoneCommand are claude subcommands that
+	// copyReconcileRepo adds.
+	testKeptCommand = "zz-workcell-test-kept"
+	testGoneCommand = "zz-workcell-test-gone"
+	// testNewCommand is a command that a test adds to the help.
+	testNewCommand = "zz-workcell-test-new"
+	// testOldCommand is a deny_commands entry that a test adds to a base.
+	testOldCommand = "zz-workcell-test-old"
+	// testOption is an option that a test adds to the help.
+	testOption = "--zz-workcell-test-option"
+)
+
+// testNames lists every synthetic name of the tests.
+var testNames = []string{testKeptCommand, testGoneCommand, testNewCommand, testOldCommand, testOption}
+
+// TestLiveAdaptersListNoTestName guards the synthetic names: if a real CLI
+// ever ships one, the tests that add it would read a live entry instead.
+func TestLiveAdaptersListNoTestName(t *testing.T) {
+	t.Parallel()
+	manifests, err := adapters.LoadManifests(filepath.Join("..", "..", "adapters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range manifests {
+		_, fixture, err := readFlagFixture(FlagFixturePath(filepath.Join("..", ".."), m.ID), m.ID)
+		if err != nil && m.Tier == "certified" {
+			t.Fatal(err)
+		}
+		for _, list := range [][]string{m.Flags.Subcommands, m.Flags.OtherCommands, m.Flags.DenyCommands, m.Flags.Allow, m.Flags.Deny, fixture} {
+			for _, name := range testNames {
+				if slices.Contains(list, name) {
+					t.Errorf("adapter %s lists the test name %s: rename the test name", m.ID, name)
+				}
+			}
+		}
+	}
+}
+
+// withTestSubcommands adds testKeptCommand and testGoneCommand to the claude
+// subcommands under root and renders the policy data again, as a reviewed
+// change would. A test then reads these two subcommands, never a real one.
+func withTestSubcommands(t *testing.T, root string) {
+	t.Helper()
+	path := filepath.Join(root, "adapters", "claude", "adapter.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := editFlagsArray(string(data), "subcommands", nil, []string{testKeptCommand, testGoneCommand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, path, text)
+	manifests, err := adapters.LoadManifests(filepath.Join(root, "adapters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, err := adapters.RenderProviderPolicyGo(manifests)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteText(t, filepath.Join(root, providerPolicyGenPath), string(gen))
+}
+
 // copyReconcileRepo copies the adapters, the flag fixtures, the pin owners
-// and the policy data of the checkout into a temporary root.
+// and the policy data of the checkout into a temporary root, and adds the
+// test subcommands (withTestSubcommands).
 func copyReconcileRepo(t *testing.T) string {
 	t.Helper()
 	src, dst := filepath.Join("..", ".."), t.TempDir()
@@ -38,6 +107,7 @@ func copyReconcileRepo(t *testing.T) string {
 		}
 		mustWriteText(t, filepath.Join(dst, rel), string(data))
 	}
+	withTestSubcommands(t, dst)
 	return dst
 }
 
@@ -200,24 +270,25 @@ func TestReconcileFlagInventoryDeniesNewAndGoneCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	marker := flagProbeMarker + " " + filepath.Base(helpDir) + " "
-	help := strings.Replace(strings.Replace(string(data), "Commands:\n", "Commands:\n  zz-new  New\n", 1), "  ultrareview  Run ultrareview\n", "", 1)
+	help := strings.Replace(strings.Replace(string(data), "Commands:\n", "Commands:\n  "+testNewCommand+"  New\n", 1), "  "+testGoneCommand+"  Run "+testGoneCommand+"\n", "", 1)
 	for _, sub := range old.Flags.Subcommands {
 		help += marker + "begin " + sub + "\nUsage: claude " + sub + " [options]\n"
 		switch sub {
-		case "ultrareview":
-			help += "error: unknown command 'ultrareview'\n" + marker + "gone ultrareview\n"
-		case "auth":
-			help += flagProbeMarker + " forged gone auth\n"
+		case testGoneCommand:
+			help += "error: unknown command '" + sub + "'\n" + marker + "gone " + sub + "\n"
+		case testKeptCommand:
+			help += flagProbeMarker + " forged gone " + sub + "\n"
 		}
 	}
 	mustWriteText(t, path, help)
 	log, err := ReconcileFlagInventory(root, helpDir)
-	if want := "claude: subcommand left the help, moved to deny_commands: ultrareview\nclaude: new command, denied: zz-new\n"; err != nil || log != want {
+	if want := "claude: subcommand left the help, moved to deny_commands: " + testGoneCommand + "\nclaude: new command, denied: " + testNewCommand + "\n"; err != nil || log != want {
 		t.Fatalf("ReconcileFlagInventory() = %q, %v, want %q", log, err, want)
 	}
 	now := loadReconciled(t, root)
-	wantSubs := slices.DeleteFunc(slices.Clone(old.Flags.Subcommands), func(s string) bool { return s == "ultrareview" })
-	if got := now["claude"].Flags; !slices.Equal(got.Subcommands, wantSubs) || !slices.Equal(got.DenyCommands, []string{"ultrareview", "zz-new"}) ||
+	wantSubs := slices.DeleteFunc(slices.Clone(old.Flags.Subcommands), func(s string) bool { return s == testGoneCommand })
+	wantDenied := append(slices.Clone(old.Flags.DenyCommands), testGoneCommand, testNewCommand)
+	if got := now["claude"].Flags; !slices.Equal(got.Subcommands, wantSubs) || !slices.Equal(got.DenyCommands, wantDenied) ||
 		!slices.Equal(got.OtherCommands, old.Flags.OtherCommands) || !slices.Equal(got.Allow, old.Flags.Allow) || !slices.Equal(got.Deny, old.Flags.Deny) {
 		t.Fatalf("reconciled claude flags = %+v", got)
 	}
@@ -229,7 +300,7 @@ func TestReconcileFlagInventoryDeniesNewAndGoneCommands(t *testing.T) {
 	if err != nil || string(gen) != snapshotTree(t, root)[providerPolicyGenPath] {
 		t.Fatalf("adapters_gen.go is not the rendered policy data: %v", err)
 	}
-	for _, argv := range [][]string{{"zz-new"}, {"ultrareview"}, {"--model", "opus", "zz-new"}, {"--", "ultrareview"}} {
+	for _, argv := range [][]string{{testNewCommand}, {testGoneCommand}, {"--model", "opus", testNewCommand}, {"--", testGoneCommand}} {
 		if providerpolicy.Check("claude", argv, providerpolicy.Session{}, policyAdapters(manifests)) == nil {
 			t.Errorf("claude %q passed the reconciled policy", argv)
 		}
@@ -239,7 +310,7 @@ func TestReconcileFlagInventoryDeniesNewAndGoneCommands(t *testing.T) {
 	helpDir = writeHelpFromFixtures(t, root, nil)
 	path = filepath.Join(helpDir, "claude.help")
 	data, _ = os.ReadFile(path)
-	mustWriteText(t, path, strings.Replace(string(data), "Commands:\n", "Commands:\n  zz-new  New\n", 1))
+	mustWriteText(t, path, strings.Replace(string(data), "Commands:\n", "Commands:\n  "+testNewCommand+"  New\n", 1))
 	if again, err := ReconcileFlagInventory(root, helpDir); err != nil || again != "" || !maps.Equal(after, snapshotTree(t, root)) {
 		t.Fatalf("second ReconcileFlagInventory() = %q, %v, want no change", again, err)
 	}
@@ -284,18 +355,18 @@ func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 		"too many new commands": {edit: editHelp("claude", func(s string) string {
 			var b strings.Builder
 			for i := range flagReconcileMaxCommands + 1 {
-				fmt.Fprintf(&b, "  zz-new-%d  New\n", i)
+				fmt.Fprintf(&b, "  %s-%d  New\n", testNewCommand, i)
 			}
 			return strings.Replace(s, "Commands:\n", "Commands:\n"+b.String(), 1)
 		}), want: "more than the 10"},
 		"long command name": {edit: editHelp("claude", func(s string) string {
-			return strings.Replace(s, "Commands:\n", "Commands:\n  zz-"+strings.Repeat("a", 70)+"  New\n", 1)
+			return strings.Replace(s, "Commands:\n", "Commands:\n  "+testNewCommand+strings.Repeat("a", 70)+"  New\n", 1)
 		}), want: "longer than 64 bytes"},
-		"failed subcommand still listed": {edit: probe("", "@ begin auth\nerror\n@ gone auth\n"), want: "still lists auth"},
-		"unknown probe verb":             {edit: probe("", "@ skip auth\n"), want: "does not read"},
-		"probe of an unknown command":    {edit: probe("", "@ begin zz-new\n"), want: "does not read"},
-		"gone with no begin":             {edit: probe("ultrareview", "@ begin auth\n@ gone ultrareview\n"), want: "does not read"},
-		"subcommand probed twice":        {edit: probe("", "@ begin auth\n@ begin auth\n"), want: "probes auth twice"},
+		"failed subcommand still listed": {edit: probe("", "@ begin "+testKeptCommand+"\nerror\n@ gone "+testKeptCommand+"\n"), want: "still lists " + testKeptCommand},
+		"unknown probe verb":             {edit: probe("", "@ skip "+testKeptCommand+"\n"), want: "does not read"},
+		"probe of an unknown command":    {edit: probe("", "@ begin "+testNewCommand+"\n"), want: "does not read"},
+		"gone with no begin":             {edit: probe(testGoneCommand, "@ begin "+testKeptCommand+"\n@ gone "+testGoneCommand+"\n"), want: "does not read"},
+		"subcommand probed twice":        {edit: probe("", "@ begin "+testKeptCommand+"\n@ begin "+testKeptCommand+"\n"), want: "probes " + testKeptCommand + " twice"},
 		"unread help layout":             {edit: editHelp("gemini", func(s string) string { return s + "  --[no-]zz  Negatable\n" }), want: "syntax the inventory does not read"},
 		"huge help": {edit: func(t *testing.T, _, helpDir string) {
 			if err := os.Truncate(filepath.Join(helpDir, "codex.help"), flagHelpMaxBytes+1); err != nil {
