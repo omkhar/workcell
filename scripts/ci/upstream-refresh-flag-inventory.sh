@@ -7,7 +7,7 @@ workcell_entry_root="$(shopt -s nullglob && f="${BASH_SOURCE[0]}" r=scripts/ci/u
 # Usage: upstream-refresh-flag-inventory.sh, after update-provider-pins.sh --apply
 # stamps the flag and env fixtures. If a certified stamp moved, it builds the
 # runtime image as container smoke does and runs check-flag-inventory.sh
-# --reconcile, which denies each new option (internal/metadatautil/
+# --reconcile, which denies each new option and command (internal/metadatautil/
 # flag_reconcile.go). If the Gemini stamp moved, check-env-inventory.sh
 # --reconcile classifies each new env entry and pins each new name that it can
 # in the provider wrapper, and the manifest takes the new wrapper digest.

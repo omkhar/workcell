@@ -10,7 +10,8 @@
 # tests/fixtures/flags/<id>.txt differs from the rendered inventory, or when a
 # fixture flag is in neither [flags] allow nor deny. --write updates the
 # fixtures instead of comparing them, and --reconcile also denies each new
-# option. Container smoke runs it after the build.
+# option and each new top-level command. Container smoke runs it after the
+# build.
 workcell_entry_root="$(shopt -s nullglob && f="${BASH_SOURCE[0]}" r=scripts/check-flag-inventory.sh && y=/usr/bin/find && { [[ -x "${y}" ]] || y=/bin/find; } && i=/usr/bin/id && { [[ -x "${i}" ]] || i=/bin/id; } && l=/bin/ls && { [[ -x "${l}" ]] || l=/usr/bin/ls; } && e=/usr/bin/getent && { [[ -x "${e}" ]] || e=/bin/getent; } && { [[ "${f}" == /* ]] || f="${PWD}/${f}"; } && cd -P -- "${f%/*}/" && d="${PWD}" && p="${d%/}/${f##*/}" && root="${p%/"${r}"}" && [[ -n "${root}" && "${root}/${r}" == "${p}" ]] && set -- "${p}" && f="${f%/*}" && while ((${#d} >= ${#root})); do cd -L -- "${f}/" && cd -P . && [[ "${PWD}" == "${d}" ]] && set -- "$@" "${d}" && d="${d%/*}" f="${f}/.." || exit 1; done && for h in scripts scripts/ci scripts/ci/lib scripts/lib scripts/lib/launcher runtime/container; do [[ ! -e "${root}/${h}" && ! -L "${root}/${h}" ]] || set -- "$@" "${root}/${h}" "${root}/${h}"/*; done && q="${root%/*}" && a=(/) && while [[ -n "${q}" ]]; do a+=("${q}") && q="${q%/*}"; done && { u="$(LC_ALL=C "${i}")" || u=""; } && g=(-perm -020) && { [[ "${u}" =~ ^uid=[0-9]+\(([^\)]+)\)\ gid=([0-9]+)\( ]] && n="${BASH_REMATCH[1]}" k="${BASH_REMATCH[2]}" && w="$(LC_ALL=C "${e}" group "${k}")" && [[ "${w}" == "${n}:"*":${k}:" ]] && j=$'\n' && o="${j}$(LC_ALL=C "${e}" passwd)" && o="${o//"${j}${n}:"/${j}#:#:#:#:}" && x=$'\n[^:\n]*:[^:\n]*:[^:\n]*:'"${k}:" && [[ ! "${o}" =~ ${x} ]] && g+=(! -gid "${k}") || :; } && { [[ "${OSTYPE}" != darwin* ]] || g+=(! -gid 80); } && bad="$("${y}" "$@" -maxdepth 0 \( ! -type d ! -type f -o ! -uid "${EUID}" ! -uid 0 -o "${g[@]}" -o -perm -002 \) -print)" && [[ -z "${bad}" ]] && bad="$("${y}" "${a[@]}" -maxdepth 0 \( ! -type d -o ! -uid "${EUID}" ! -uid 0 -o \( "${g[@]}" -o -perm -002 \) ! -perm -1000 \) -print)" && [[ -z "${bad}" ]] && if [[ "${OSTYPE}" == darwin* ]]; then z="$(LC_ALL=C "${l}" -lde -- "$@" "${a[@]}")" && x=$' allow ([^\n]*,)?(write|append|add_file|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown)(,|\n|$)' && [[ ! "${z}" =~ ${x} ]]; else z="$(LC_ALL=C "${l}" -ld -- "$@" "${a[@]}")" && [[ $'\n'"${z}" != *$'\n'?????w????+* ]]; fi && printf '%s\n' "${root}")" || workcell_entry_root="" # fail-closed: an empty root stops the script below
 [[ -n "${workcell_entry_root}" ]] || {
   echo "Run ${BASH_SOURCE[0]} from its own place in a Workcell tree that no other user can write, not through a symlink or a copy: it loads helpers from that tree. A filesystem without Unix permissions, such as WSL /mnt/c or exFAT, cannot hold such a tree." >&2
@@ -59,12 +60,27 @@ citools() {
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/workcell-flag-inventory.XXXXXX")"
 trap 'rm -rf "${work_dir}"' EXIT
+# With --reconcile, the probe writes "<marker> begin <subcommand>" before the
+# help of each subcommand, and "<marker> gone <subcommand>" when that help
+# fails, in place of a failure. The marker holds the base name of work_dir.
+# The reconcile moves each gone subcommand to [flags] deny_commands if the
+# top-level help no longer lists it. In the other modes a failed help fails.
+probe_marker=""
+[[ "${reconcile}" -eq 0 ]] || probe_marker="workcell-flag-probe ${work_dir##*/}"
 cat >"${work_dir}/probe.sh" <<'EOF'
-binary="$1"
-shift
+marker="$1"
+binary="$2"
+shift 2
 "${binary}" --help
 for subcommand in "$@"; do
-  "${binary}" "${subcommand}" --help
+  if [[ -z "${marker}" ]]; then
+    "${binary}" "${subcommand}" --help
+    continue
+  fi
+  printf '%s begin %s\n' "${marker}" "${subcommand}"
+  if ! "${binary}" "${subcommand}" --help; then
+    printf '%s gone %s\n' "${marker}" "${subcommand}"
+  fi
 done
 EOF
 plan="$(citools plan "${ROOT_DIR}")"
@@ -79,7 +95,7 @@ while read -r -a fields; do
   if ! docker_cmd run --rm -i --network none \
     -e WORKCELL_COPILOT_AUTH_REQUIRED=0 \
     --entrypoint /bin/bash "${IMAGE_TAG}" \
-    -eus -- "${fields[@]:1}" <"${work_dir}/probe.sh" >"${help_path}" 2>&1; then
+    -eus -- "${probe_marker}" "${fields[@]:1}" <"${work_dir}/probe.sh" >"${help_path}" 2>&1; then
     echo "Flag inventory: ${binary} --help failed in ${IMAGE_TAG}:" >&2
     cat "${help_path}" >&2
     exit 1

@@ -45,6 +45,11 @@ other_commands = [
   "login", "help", "init", "update", "plugin", "mcp", "skill", "config",
   "sandbox",
 ]
+# The provider refresh adds each new top-level command of the help here. The
+# policy refuses each one. A person moves a reviewed command to subcommands or
+# other_commands.
+deny_commands = [
+]
 allow = [
   "--auto-tier", "--banner", "--context",
   "--enable-mcp-server", "--fleet", "-h", "--help", "--log-level",

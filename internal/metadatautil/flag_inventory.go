@@ -92,12 +92,13 @@ func ParseHelpCommands(help, binary string) ([]string, error) {
 		case line != "" && line[0] != ' ':
 			return commands, nil
 		default:
-			// "gemini [query..]" is the default command, not a subcommand.
+			// "gemini [query..]  ...  [default]" is the default command, not a
+			// subcommand. A command that only shares the binary name is one.
 			match := pattern.FindStringSubmatch(line)
 			switch {
 			case match == nil && len(line) > 2 && line[1] == ' ' && line[2] != ' ':
 				return nil, fmt.Errorf("help command line %q uses syntax the inventory does not read", line)
-			case match != nil && match[1] != binary:
+			case match != nil && (match[1] != binary || !strings.HasSuffix(line, "[default]")):
 				commands = append(commands, strings.Split(match[1], "|")...)
 			}
 			// clap and yargs print aliases at the end of the first or a later
@@ -159,11 +160,6 @@ func RenderFlagFixtureFromHelp(root, id string, helpPaths []string) ([]byte, err
 	if i < 0 {
 		return nil, fmt.Errorf("no certified or uncertified adapter %q", id)
 	}
-	m := manifests[i]
-	version, err := adapterPin(root, m)
-	if err != nil {
-		return nil, err
-	}
 	var help strings.Builder
 	for _, path := range helpPaths {
 		data, err := rootio.ReadFileNoFollow(path, "CLI help output", flagHelpMaxBytes)
@@ -173,26 +169,43 @@ func RenderFlagFixtureFromHelp(root, id string, helpPaths []string) ([]byte, err
 		help.Write(data)
 		help.WriteByte('\n')
 	}
-	commands, err := ParseHelpCommands(help.String(), m.Binary)
+	fixture, unclassified, err := renderFlagFixtureFromHelpText(root, manifests[i], help.String())
+	if err == nil && len(unclassified) > 0 {
+		err = fmt.Errorf("%s help lists command %q; add it to [flags] subcommands, other_commands or deny_commands in adapters/%s/adapter.toml", id, unclassified[0], id)
+	}
+	return fixture, err
+}
+
+// renderFlagFixtureFromHelpText renders the fixture of adapter m from its
+// help text. It also returns each command of the help, in help order and
+// once, that m does not list in subcommands, other_commands or deny_commands.
+func renderFlagFixtureFromHelpText(root string, m adapters.Manifest, help string) ([]byte, []string, error) {
+	version, err := adapterPin(root, m)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", id, err)
+		return nil, nil, err
 	}
-	if len(commands) == 0 && len(m.Flags.Subcommands)+len(m.Flags.OtherCommands) > 0 {
-		return nil, fmt.Errorf("%s help lists no commands; the help layout changed", id)
+	commands, err := ParseHelpCommands(help, m.Binary)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", m.ID, err)
 	}
+	if len(commands) == 0 && len(m.Flags.Subcommands)+len(m.Flags.OtherCommands)+len(m.Flags.DenyCommands) > 0 {
+		return nil, nil, fmt.Errorf("%s help lists no commands; the help layout changed", m.ID)
+	}
+	var unclassified []string
 	for _, command := range commands {
-		if !slices.Contains(m.Flags.Subcommands, command) && !slices.Contains(m.Flags.OtherCommands, command) {
-			return nil, fmt.Errorf("%s help lists command %q; add it to [flags] subcommands or other_commands in adapters/%s/adapter.toml", id, command, id)
+		if !slices.Contains(m.Flags.Subcommands, command) && !slices.Contains(m.Flags.OtherCommands, command) &&
+			!slices.Contains(m.Flags.DenyCommands, command) && !slices.Contains(unclassified, command) {
+			unclassified = append(unclassified, command)
 		}
 	}
-	flags, err := ParseHelpFlags(help.String())
+	flags, err := ParseHelpFlags(help)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", id, err)
+		return nil, nil, fmt.Errorf("%s: %w", m.ID, err)
 	}
 	if len(flags) == 0 {
-		return nil, fmt.Errorf("%s help declares no flags", id)
+		return nil, nil, fmt.Errorf("%s help declares no flags", m.ID)
 	}
-	return RenderFlagFixture(m, version, flags), nil
+	return RenderFlagFixture(m, version, flags), unclassified, nil
 }
 
 // WriteFlagFixture renders adapter id's fixture and replaces it through a

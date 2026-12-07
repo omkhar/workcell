@@ -54,7 +54,10 @@ func TestCodexPolicy(t *testing.T) {
 		{[]string{"features", "--json", "list"}, ""},
 		{[]string{"--", "plugin"}, ""},
 		{[]string{"--", "--yolo"}, ""},
-		{[]string{"plugin-like prompt", "plugin"}, ""},
+		// clap reads one [PROMPT] word and then dispatches a subcommand:
+		// the pinned `codex "plugin-like prompt" plugin --help` prints the
+		// plugin help.
+		{[]string{"plugin-like prompt", "plugin"}, "Workcell blocked unsupported Codex CLI subcommand: plugin"},
 		// A passing profile or config check allows the call. Under errexit
 		// the shell policy stopped these calls with exit 1 and no message.
 		{[]string{"--profile", "strict"}, ""},

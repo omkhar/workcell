@@ -20,18 +20,26 @@ import (
 const (
 	flagHelpMaxBytes          = 4 << 20 // the pinned CLIs print under 100 KiB of help
 	flagReconcileMaxNew       = 50      // more new options is not a routine release
+	flagReconcileMaxCommands  = 10      // more new commands is not a routine release
 	flagReconcileMaxNameBytes = 64      // keeps long help words out of the manifest
 	providerPolicyGenPath     = "internal/providerpolicy/adapters_gen.go"
+	// flagProbeMarker starts each line that scripts/check-flag-inventory.sh
+	// --reconcile adds to a help file, followed by the base name of the help
+	// directory, which the CLI cannot know: "<marker> <dir> begin|gone <sub>".
+	flagProbeMarker = "workcell-flag-probe"
 )
 
 // flagArrayElementLineRE matches one line of a [flags] array that the
 // reconcile edits: two spaces, then quoted options, each with a comma.
 var flagArrayElementLineRE = regexp.MustCompile(`^  "[^"\\ ]+",(?: "[^"\\ ]+",)*$`)
 
-// flagChange is the [flags] deny and allow change of one certified adapter.
+// flagChange is the [flags] change of one certified adapter. gone are the
+// subcommands that left the CLI; commands are the new deny_commands entries:
+// gone, then each new command of the help.
 type flagChange struct {
 	id                string
 	denied, unallowed []string
+	gone, commands    []string
 }
 
 type pendingWrite struct {
@@ -41,11 +49,15 @@ type pendingWrite struct {
 
 // ReconcileFlagInventory renders the flag fixture of each certified adapter
 // from helpDir/<id>.help and returns one log line for each change. It never
-// allows an option: a new option that the manifest does not classify goes to
-// [flags] deny, which each certified policy refuses (manifestDenied). An
-// option that left the help leaves [flags] allow. It checks each change
-// before it writes a file. It runs CheckFlagInventory after the writes, so on
-// that error the tree holds them, and the refresh step fails.
+// allows an option or a command. A new option that the manifest does not
+// classify goes to [flags] deny, which each certified policy refuses
+// (manifestDenied). A new top-level command of the help goes to [flags]
+// deny_commands, which each policy refuses (providerpolicy checkCommand). A
+// subcommand whose help fails and that left the command list moves from
+// [flags] subcommands to deny_commands. An option that left the help leaves
+// [flags] allow. It checks each change before it writes a file. It runs
+// CheckFlagInventory after the writes, so on that error the tree holds them,
+// and the refresh step fails.
 func ReconcileFlagInventory(root, helpDir string) (string, error) {
 	manifests, err := adapters.LoadManifests(filepath.Join(root, "adapters"))
 	if err != nil {
@@ -64,15 +76,35 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		rendered, err := RenderFlagFixtureFromHelp(root, m.ID, []string{filepath.Join(helpDir, m.ID+".help")})
+		helpPath := filepath.Join(helpDir, m.ID+".help")
+		raw, err := rootio.ReadFileNoFollow(helpPath, "CLI help output", flagHelpMaxBytes)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", helpPath, err)
+		}
+		help, gone, err := splitFlagProbeHelp(m, string(raw)+"\n", filepath.Base(helpDir))
 		if err != nil {
 			return "", err
+		}
+		probed := m
+		probed.Flags.Subcommands = slices.DeleteFunc(slices.Clone(m.Flags.Subcommands), func(sub string) bool { return slices.Contains(gone, sub) })
+		probed.Flags.DenyCommands = append(slices.Clone(m.Flags.DenyCommands), gone...)
+		rendered, newCommands, err := renderFlagFixtureFromHelpText(root, probed, help)
+		if err != nil {
+			return "", err
+		}
+		if len(newCommands) > flagReconcileMaxCommands {
+			return "", fmt.Errorf("%s help adds %d commands, more than the %d a refresh classifies; classify them in adapters/%s/adapter.toml [flags]", m.ID, len(newCommands), flagReconcileMaxCommands, m.ID)
+		}
+		for _, command := range newCommands {
+			if len(command) > flagReconcileMaxNameBytes {
+				return "", fmt.Errorf("%s help adds command %.64s... longer than %d bytes", m.ID, command, flagReconcileMaxNameBytes)
+			}
 		}
 		_, newFlags, err := parseFlagFixture(fixturePath, m.ID, rendered)
 		if err != nil {
 			return "", err
 		}
-		change, added := flagChange{id: m.ID}, 0
+		change, added := flagChange{id: m.ID, gone: gone, commands: append(slices.Clone(gone), newCommands...)}, 0
 		for _, flag := range newFlags {
 			if slices.Contains(oldFlags, flag) {
 				continue
@@ -94,7 +126,7 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 			}
 		}
 		writes = append(writes, pendingWrite{fixturePath, rendered})
-		if len(change.denied)+len(change.unallowed) == 0 {
+		if len(change.denied)+len(change.unallowed)+len(change.commands) == 0 {
 			continue
 		}
 		next, content, err := reconcileManifest(root, m, change)
@@ -109,6 +141,12 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 		}
 		for _, flag := range change.unallowed {
 			fmt.Fprintf(&log, "%s: option left the help, removed from allow: %s\n", m.ID, flag)
+		}
+		for _, sub := range gone {
+			fmt.Fprintf(&log, "%s: subcommand left the help, moved to deny_commands: %s\n", m.ID, sub)
+		}
+		for _, command := range newCommands {
+			fmt.Fprintf(&log, "%s: new command, denied: %s\n", m.ID, command)
 		}
 	}
 	if err := checkReconciledVerdicts(manifests, updated, changes); err != nil {
@@ -133,19 +171,73 @@ func ReconcileFlagInventory(root, helpDir string) (string, error) {
 	return log.String(), CheckFlagInventory(root)
 }
 
-// reconcileManifest edits the [flags] allow and deny arrays of adapter m in
-// place and proves, by parsing the edited text, that the edit changed only
-// those two lists and only as change says.
+// splitFlagProbeHelp reads the marker lines that check-flag-inventory.sh
+// --reconcile writes to the help of adapter m: "<marker> <dir> begin <sub>"
+// before the help of each subcommand, and "<marker> <dir> gone <sub>" when
+// that help failed. It returns the help without the marker lines and without
+// the output of each failed subcommand, and the failed subcommands. A failed
+// subcommand that the top-level help still lists is an error: the probe, not
+// the CLI, failed.
+func splitFlagProbeHelp(m adapters.Manifest, help, dir string) (string, []string, error) {
+	prefix := flagProbeMarker + " " + dir + " "
+	var top, out strings.Builder
+	var gone []string
+	section, sections := "", map[string]string{}
+	var order []string
+	for _, line := range strings.SplitAfter(help, "\n") {
+		rest, ok := strings.CutPrefix(line, prefix)
+		if !ok {
+			if section == "" {
+				top.WriteString(line)
+			} else {
+				sections[section] += line
+			}
+			continue
+		}
+		verb, sub, _ := strings.Cut(strings.TrimSuffix(rest, "\n"), " ")
+		if !slices.Contains(m.Flags.Subcommands, sub) || verb != "begin" && verb != "gone" || verb == "gone" && sub != section {
+			return "", nil, fmt.Errorf("%s help has a probe marker line that the reconcile does not read: %q", m.ID, strings.TrimSuffix(line, "\n"))
+		}
+		if verb == "begin" {
+			if slices.Contains(order, sub) {
+				return "", nil, fmt.Errorf("%s help probes %s twice", m.ID, sub)
+			}
+			section = sub
+			order = append(order, sub)
+		} else if !slices.Contains(gone, sub) {
+			gone = append(gone, sub)
+		}
+	}
+	if len(gone) > 0 {
+		listed, err := ParseHelpCommands(top.String(), m.Binary)
+		if err != nil {
+			return "", nil, fmt.Errorf("%s: %w", m.ID, err)
+		}
+		for _, sub := range gone {
+			if slices.Contains(listed, sub) {
+				return "", nil, fmt.Errorf("%s %s --help failed, but the %s help still lists %s", m.Binary, sub, m.ID, sub)
+			}
+		}
+	}
+	out.WriteString(top.String())
+	for _, sub := range order {
+		if !slices.Contains(gone, sub) {
+			out.WriteString(sections[sub])
+		}
+	}
+	return out.String(), gone, nil
+}
+
+// reconcileManifest edits the [flags] arrays of adapter m in place
+// (reconcileFlagsText) and proves, by parsing the edited text, that the edit
+// changed only those lists and only as change says.
 func reconcileManifest(root string, m adapters.Manifest, change flagChange) (adapters.Manifest, []byte, error) {
 	path := filepath.Join(root, "adapters", m.ID, "adapter.toml")
 	content, err := rootio.ReadFileNoFollow(path, "adapter manifest", 1<<20)
 	if err != nil {
 		return adapters.Manifest{}, nil, err
 	}
-	text := string(content)
-	if text, err = editFlagsArray(text, "allow", change.unallowed, nil); err == nil {
-		text, err = editFlagsArray(text, "deny", nil, change.denied)
-	}
+	text, err := reconcileFlagsText(string(content), change)
 	if err != nil {
 		return adapters.Manifest{}, nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -153,14 +245,44 @@ func reconcileManifest(root string, m adapters.Manifest, change flagChange) (ada
 	if err != nil {
 		return adapters.Manifest{}, nil, fmt.Errorf("reconciled %w", err)
 	}
-	wantAllow := slices.DeleteFunc(slices.Clone(m.Flags.Allow), func(flag string) bool { return slices.Contains(change.unallowed, flag) })
-	wantDeny := append(slices.Clone(m.Flags.Deny), change.denied...)
-	rest, wantRest := next, m
-	rest.Flags.Allow, rest.Flags.Deny, wantRest.Flags.Allow, wantRest.Flags.Deny = nil, nil, nil, nil
-	if !slices.Equal(next.Flags.Allow, wantAllow) || !slices.Equal(next.Flags.Deny, wantDeny) || !reflect.DeepEqual(rest, wantRest) {
-		return adapters.Manifest{}, nil, fmt.Errorf("%s: the reconciled manifest changes more than [flags] allow and deny", path)
+	want := m
+	want.Flags.Allow = slices.DeleteFunc(slices.Clone(m.Flags.Allow), func(flag string) bool { return slices.Contains(change.unallowed, flag) })
+	want.Flags.Deny = append(slices.Clone(m.Flags.Deny), change.denied...)
+	want.Flags.Subcommands = slices.DeleteFunc(slices.Clone(m.Flags.Subcommands), func(sub string) bool { return slices.Contains(change.gone, sub) })
+	want.Flags.DenyCommands = append(slices.Clone(m.Flags.DenyCommands), change.commands...)
+	if !reflect.DeepEqual(normalizedFlags(next), normalizedFlags(want)) {
+		return adapters.Manifest{}, nil, fmt.Errorf("%s: the reconciled manifest changes more than the [flags] reconcile", path)
 	}
 	return next, []byte(text), nil
+}
+
+// reconcileFlagsText is the text edit of the flag reconcile, which the
+// provider tree check makes again: gone options leave allow, new options join
+// deny, gone subcommands leave subcommands, and new commands join
+// deny_commands. It never adds to allow, subcommands or other_commands.
+func reconcileFlagsText(text string, change flagChange) (string, error) {
+	text, err := editFlagsArray(text, "allow", change.unallowed, nil)
+	if err == nil {
+		text, err = editFlagsArray(text, "deny", nil, change.denied)
+	}
+	if err == nil {
+		text, err = editFlagsArray(text, "subcommands", change.gone, nil)
+	}
+	if err == nil {
+		text, err = editFlagsArray(text, "deny_commands", nil, change.commands)
+	}
+	return text, err
+}
+
+// normalizedFlags is m with each empty [flags] list nil, so an empty
+// multi-line array and an absent key compare equal.
+func normalizedFlags(m adapters.Manifest) adapters.Manifest {
+	for _, list := range []*[]string{&m.Flags.Subcommands, &m.Flags.OtherCommands, &m.Flags.DenyCommands, &m.Flags.Allow, &m.Flags.Deny} {
+		if len(*list) == 0 {
+			*list = nil
+		}
+	}
+	return m
 }
 
 // editFlagsArray removes each option in remove from the multi-line array key
@@ -225,8 +347,9 @@ func editFlagsArray(content, key string, remove, add []string) (string, error) {
 }
 
 // checkReconciledVerdicts runs the provider policies on the old and the
-// reconciled manifests. Each new deny entry must be refused in each form, and
-// no allowed option that passed may be refused now (a case or yargs-key twin).
+// reconciled manifests. Each new deny and deny_commands entry must be refused
+// in each form, and no allowed option or subcommand that passed may be refused
+// now (a case or yargs-key twin).
 func checkReconciledVerdicts(before, after []adapters.Manifest, changes []flagChange) error {
 	oldPolicy, newPolicy := policyAdapters(before), policyAdapters(after)
 	var problems []string
@@ -237,6 +360,30 @@ func checkReconciledVerdicts(before, after []adapters.Manifest, changes []flagCh
 				if providerpolicy.Check(change.id, argv, providerpolicy.Session{}, oldPolicy) == nil &&
 					providerpolicy.Check(change.id, argv, providerpolicy.Session{}, newPolicy) != nil {
 					problems = append(problems, fmt.Sprintf("%s: the new deny entries refuse the allowed option %s", change.id, flag))
+				}
+			}
+		}
+		for _, sub := range after[i].Flags.Subcommands {
+			for _, argv := range [][]string{{sub}, {sub, "x"}} {
+				if providerpolicy.Check(change.id, argv, providerpolicy.Session{}, oldPolicy) == nil &&
+					providerpolicy.Check(change.id, argv, providerpolicy.Session{}, newPolicy) != nil {
+					problems = append(problems, fmt.Sprintf("%s: the new deny_commands entries refuse the subcommand %s", change.id, sub))
+				}
+			}
+		}
+		for _, command := range change.commands {
+			// Each form is one in which the pinned CLI dispatches the command:
+			// first, after an option value, and the provider-specific forms.
+			forms := [][]string{{command}, {command, "x"}, {"--model", "x", command}}
+			switch change.id {
+			case "claude": // commander dispatches the operand after a bare --
+				forms = append(forms, []string{"--", command})
+			case "codex": // clap dispatches a subcommand after one [PROMPT] word
+				forms = append(forms, []string{"x", command})
+			}
+			for _, argv := range forms {
+				if providerpolicy.Check(change.id, argv, providerpolicy.Session{}, newPolicy) == nil {
+					problems = append(problems, fmt.Sprintf("%s: the policy does not refuse the new deny_commands entry in %q", change.id, argv))
 				}
 			}
 		}
@@ -266,9 +413,9 @@ func policyAdapters(manifests []adapters.Manifest) map[string]providerpolicy.Ada
 	for _, m := range manifests {
 		switch m.Tier {
 		case "certified":
-			out[m.ID] = providerpolicy.Adapter{Tier: m.Tier, Deny: m.Flags.Deny}
+			out[m.ID] = providerpolicy.Adapter{Tier: m.Tier, Deny: m.Flags.Deny, DenyCommands: normalizedFlags(m).Flags.DenyCommands}
 		case "uncertified":
-			out[m.ID] = providerpolicy.Adapter{Tier: m.Tier, Allow: m.Flags.Allow, Deny: m.Flags.Deny, OtherCommands: m.Flags.OtherCommands}
+			out[m.ID] = providerpolicy.Adapter{Tier: m.Tier, Allow: m.Flags.Allow, Deny: m.Flags.Deny, OtherCommands: m.Flags.OtherCommands, DenyCommands: normalizedFlags(m).Flags.DenyCommands}
 		}
 	}
 	return out

@@ -232,13 +232,19 @@ When a certified provider pin moves, the `provider` step of `.github/workflows/u
 Then it runs `workcell-citools flag-inventory reconcile` (`internal/metadatautil/flag_reconcile.go`):
 
 - It adds each new option that the manifest does not classify to `deny`. It never adds an option to `allow`.
+- It adds each new top-level command of the help to `deny_commands`. It never adds a command to `subcommands` or `other_commands`.
+  Each provider policy refuses a `deny_commands` word in each position where the CLI runs a command (`internal/providerpolicy/commands.go`).
+- A listed subcommand whose `--help` fails and that the help no longer lists moves from `subcommands` to `deny_commands`.
+  The probe writes a marker line with the name of its private help directory before each subcommand help (`internal/metadatautil/flag_reconcile.go`).
 - It removes each option that left the help from `allow`, and writes the fixture and the policy data again.
-- It writes no file if the policy accepts a new denied option or refuses an option that it accepted before (`internal/metadatautil/flag_reconcile.go`).
-- It also writes no file for a new command, a help layout it cannot read, over 50 new options, or a name over 64 bytes.
+- It writes no file if the policy accepts a new denied option or command, or refuses an option or subcommand that it accepted before (`internal/metadatautil/flag_reconcile.go`).
+- It also writes no file for a help layout it cannot read, or a name over 64 bytes.
+  Over 50 new options or over 10 new commands also stop it.
 - If a write or the final inventory check fails, the step fails, and the provider candidate is not published (`.github/workflows/upstream-refresh.yml`).
 
 The reconcile sees only the options that the help lists.
 It misses each option that the help hides or that a command below a listed subcommand or in `other_commands` takes.
+It also misses a new command below a listed subcommand, and a subcommand that left the CLI but whose `--help` still works.
 No person classifies such an option, and the certified policy passes it to the CLI (`internal/providerpolicy/manifestdeny.go`).
 `scripts/ci/upstream-refresh-publish.sh` lists each new or removed option and its class in the PR body and the audit comment.
 
@@ -381,7 +387,9 @@ The guard applies the patch to the base commit in a private index, and compares 
 
 - Each adapter manifest must equal the reconcile edit of its base text.
   That edit adds each new option to `deny`, and removes each option that left the help from `allow`.
+  It also adds each new command to the end of `deny_commands`, and removes from `subcommands` only a command that it adds there.
 - The new policy must refuse each new option of a fixture in each form.
+  It must refuse each new command in each command position.
   It must not refuse an option that it accepted before.
   An option that the manifest lists in `allow` before the help shows it holds the PR.
 - `internal/providerpolicy/adapters_gen.go` must be the rendering of the new manifests.
@@ -389,7 +397,7 @@ The guard applies the patch to the base commit in a private index, and compares 
   A moved entry changes only its version, its registry tarball, its `sha512` integrity, and the versions that it names.
   Each pin moves to a newer release.
 
-A new option is thus safe by default: the provider policy refuses it until a person allows it.
+A new option or command is thus safe by default: the provider policy refuses it until a person allows it.
 
 `publish` arms no auto-merge (`scripts/ci/upstream-refresh-publish.sh`).
 If the guard passes, it leaves the PR for `bot-merge.yml`, which runs the guard again.

@@ -185,6 +185,66 @@ func TestReconcileFlagInventoryDeniesNewAndDropsGoneOptions(t *testing.T) {
 	}
 }
 
+// TestReconcileFlagInventoryDeniesNewAndGoneCommands covers the command
+// reconcile: a new top-level command of the help and a subcommand whose help
+// failed and that left the command list both join deny_commands, and the
+// policy refuses each. A marker line with another directory is help text.
+func TestReconcileFlagInventoryDeniesNewAndGoneCommands(t *testing.T) {
+	t.Parallel()
+	root := copyReconcileRepo(t)
+	old := loadReconciled(t, root)["claude"]
+	helpDir := writeHelpFromFixtures(t, root, nil)
+	path := filepath.Join(helpDir, "claude.help")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := flagProbeMarker + " " + filepath.Base(helpDir) + " "
+	help := strings.Replace(strings.Replace(string(data), "Commands:\n", "Commands:\n  zz-new  New\n", 1), "  ultrareview  Run ultrareview\n", "", 1)
+	for _, sub := range old.Flags.Subcommands {
+		help += marker + "begin " + sub + "\nUsage: claude " + sub + " [options]\n"
+		switch sub {
+		case "ultrareview":
+			help += "error: unknown command 'ultrareview'\n" + marker + "gone ultrareview\n"
+		case "auth":
+			help += flagProbeMarker + " forged gone auth\n"
+		}
+	}
+	mustWriteText(t, path, help)
+	log, err := ReconcileFlagInventory(root, helpDir)
+	if want := "claude: subcommand left the help, moved to deny_commands: ultrareview\nclaude: new command, denied: zz-new\n"; err != nil || log != want {
+		t.Fatalf("ReconcileFlagInventory() = %q, %v, want %q", log, err, want)
+	}
+	now := loadReconciled(t, root)
+	wantSubs := slices.DeleteFunc(slices.Clone(old.Flags.Subcommands), func(s string) bool { return s == "ultrareview" })
+	if got := now["claude"].Flags; !slices.Equal(got.Subcommands, wantSubs) || !slices.Equal(got.DenyCommands, []string{"ultrareview", "zz-new"}) ||
+		!slices.Equal(got.OtherCommands, old.Flags.OtherCommands) || !slices.Equal(got.Allow, old.Flags.Allow) || !slices.Equal(got.Deny, old.Flags.Deny) {
+		t.Fatalf("reconciled claude flags = %+v", got)
+	}
+	manifests, err := adapters.LoadManifests(filepath.Join(root, "adapters"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, err := adapters.RenderProviderPolicyGo(manifests)
+	if err != nil || string(gen) != snapshotTree(t, root)[providerPolicyGenPath] {
+		t.Fatalf("adapters_gen.go is not the rendered policy data: %v", err)
+	}
+	for _, argv := range [][]string{{"zz-new"}, {"ultrareview"}, {"--model", "opus", "zz-new"}, {"--", "ultrareview"}} {
+		if providerpolicy.Check("claude", argv, providerpolicy.Session{}, policyAdapters(manifests)) == nil {
+			t.Errorf("claude %q passed the reconciled policy", argv)
+		}
+	}
+	// A second run on the help of the reconciled plan changes nothing.
+	after := snapshotTree(t, root)
+	helpDir = writeHelpFromFixtures(t, root, nil)
+	path = filepath.Join(helpDir, "claude.help")
+	data, _ = os.ReadFile(path)
+	mustWriteText(t, path, strings.Replace(string(data), "Commands:\n", "Commands:\n  zz-new  New\n", 1))
+	if again, err := ReconcileFlagInventory(root, helpDir); err != nil || again != "" || !maps.Equal(after, snapshotTree(t, root)) {
+		t.Fatalf("second ReconcileFlagInventory() = %q, %v, want no change", again, err)
+	}
+}
+
 func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 	t.Parallel()
 	many := make([]string, flagReconcileMaxNew+1)
@@ -198,6 +258,26 @@ func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 			mustWriteText(t, path, edit(string(data)))
 		}
 	}
+	// probe appends probe marker lines of the help directory to the claude
+	// help and drops the unlisted command from its command list.
+	probe := func(unlisted string, lines ...string) func(*testing.T, string, string) {
+		return func(t *testing.T, root, helpDir string) {
+			editHelp("claude", func(s string) string {
+				if unlisted != "" {
+					s = strings.Replace(s, "  "+unlisted+"  Run "+unlisted+"\n", "", 1)
+				}
+				for _, line := range lines {
+					for _, l := range strings.SplitAfter(line, "\n") {
+						if strings.HasPrefix(l, "begin ") || strings.HasPrefix(l, "gone ") || strings.HasPrefix(l, "skip ") {
+							l = flagProbeMarker + " " + filepath.Base(helpDir) + " " + l
+						}
+						s += l
+					}
+				}
+				return s
+			})(t, root, helpDir)
+		}
+	}
 	for name, tc := range map[string]struct {
 		change map[string]func([]string) []string
 		edit   func(t *testing.T, root, helpDir string)
@@ -208,10 +288,22 @@ func TestReconcileFlagInventoryFailsClosed(t *testing.T) {
 		"gemini camel collision": {change: map[string]func([]string) []string{"gemini": plus("--outputFormat")}, want: "refuse the allowed option --output-format"},
 		"too many new options":   {change: map[string]func([]string) []string{"codex": plus(many...)}, want: "more than the 50"},
 		"long option name":       {change: map[string]func([]string) []string{"claude": plus("--" + strings.Repeat("a", 70))}, want: "longer than 64 bytes"},
-		"new command": {edit: editHelp("claude", func(s string) string {
-			return strings.Replace(s, "Commands:\n", "Commands:\n  zz-new  New\n", 1)
-		}), want: `command "zz-new"`},
-		"unread help layout": {edit: editHelp("gemini", func(s string) string { return s + "  --[no-]zz  Negatable\n" }), want: "syntax the inventory does not read"},
+		"too many new commands": {edit: editHelp("claude", func(s string) string {
+			var b strings.Builder
+			for i := range flagReconcileMaxCommands + 1 {
+				fmt.Fprintf(&b, "  zz-new-%d  New\n", i)
+			}
+			return strings.Replace(s, "Commands:\n", "Commands:\n"+b.String(), 1)
+		}), want: "more than the 10"},
+		"long command name": {edit: editHelp("claude", func(s string) string {
+			return strings.Replace(s, "Commands:\n", "Commands:\n  zz-"+strings.Repeat("a", 70)+"  New\n", 1)
+		}), want: "longer than 64 bytes"},
+		"failed subcommand still listed": {edit: probe("", "begin auth\nerror\n", "gone auth\n"), want: "still lists auth"},
+		"unknown probe verb":             {edit: probe("", "skip auth\n"), want: "does not read"},
+		"probe of an unknown command":    {edit: probe("", "begin zz-new\n"), want: "does not read"},
+		"gone with no begin":             {edit: probe("ultrareview", "begin auth\n", "gone ultrareview\n"), want: "does not read"},
+		"subcommand probed twice":        {edit: probe("", "begin auth\n", "begin auth\n"), want: "probes auth twice"},
+		"unread help layout":             {edit: editHelp("gemini", func(s string) string { return s + "  --[no-]zz  Negatable\n" }), want: "syntax the inventory does not read"},
 		"huge help": {edit: func(t *testing.T, _, helpDir string) {
 			if err := os.Truncate(filepath.Join(helpDir, "codex.help"), flagHelpMaxBytes+1); err != nil {
 				t.Fatal(err)

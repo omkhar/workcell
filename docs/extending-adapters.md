@@ -154,7 +154,7 @@ unsafe-argument exception in a `breakglass` session.
 
 Put each option of the CLI help in the manifest `[flags]` `allow` or `deny`
 list (see `adapters/README.md`). Put each other top-level command in
-`other_commands`. Run `scripts/check-flag-inventory.sh --write` to create
+`other_commands`, or in `deny_commands` if the policy must refuse it. Run `scripts/check-flag-inventory.sh --write` to create
 `tests/fixtures/flags/<provider>.txt`.
 
 An uncertified adapter (`tier = "uncertified"`) has no reviewed policy
@@ -164,8 +164,8 @@ function. For this adapter, `ManifestArgs` in
 - The manifest must have a `[flags]` `allow` list that is not empty.
 - An option passes only when `allow` contains it. The policy compares the text
   before the first `=`.
-- The policy refuses an option in `deny` and a word in `other_commands`
-  (`internal/adapters/uncertified_test.go`).
+- The policy refuses an option in `deny` and a word in `other_commands` or
+  `deny_commands` (`internal/adapters/uncertified_test.go`).
 - The policy applies in every mode, `breakglass` included.
 - A provider without a reviewed function and without the uncertified tier
   fails closed (`internal/adapters/uncertified_test.go`).

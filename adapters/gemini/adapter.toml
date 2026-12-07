@@ -47,6 +47,11 @@ subcommands = [
   "mcp", "extensions", "skills", "hooks", "gemma", "models",
 ]
 other_commands = ["extension", "skill", "hook"]
+# The provider refresh adds each new top-level command of the help here. The
+# policy refuses each one. A person moves a reviewed command to subcommands or
+# other_commands.
+deny_commands = [
+]
 allow = [
   "--accept-raw-output-risk", "--acp", "--allowed-mcp-server-names", "-d",
   "--debug", "--delete-session", "-e", "--experimental-acp", "--extensions",

@@ -969,8 +969,8 @@ An adapter with the manifest tier `uncertified` runs only with
 the `runtime-uncertified` image stage for it, so the runtime image of a
 certified adapter does not include an uncertified agent. A provider option
 passes only when it is on the manifest `[flags]` `allow` list and not on
-`deny`. A word that names one of `[flags]` `other_commands` is refused, and
-other words, such as a prompt, pass. The tests are in
+`deny`. A word that names one of `[flags]` `other_commands` or `deny_commands`
+is refused, and other words, such as a prompt, pass. The tests are in
 `internal/adapters/uncertified_test.go`.
 
 ## 7. Autonomous runs remain auditable

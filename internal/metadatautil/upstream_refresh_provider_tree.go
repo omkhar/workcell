@@ -144,20 +144,38 @@ func checkProviderRefreshTree(git toolchainScopeGit, base, head string) ([]strin
 					change.denied = append(change.denied, flag)
 				}
 			}
-			// The reconcile edits only a certified manifest, as editFlagsArray does.
-			if old.m.Tier == "certified" {
-				if want, err = editFlagsArray(want, "allow", change.unallowed, nil); err == nil {
-					want, err = editFlagsArray(want, "deny", nil, change.denied)
+			// The help is not in the patch, so the guard takes the new
+			// deny_commands entries from the new manifest: each refuses one
+			// more command. A subcommand may only leave subcommands for
+			// deny_commands. The text compare below holds every other edit.
+			news, olds := normalizedFlags(after[i].m).Flags, normalizedFlags(old.m).Flags
+			if len(news.DenyCommands) >= len(olds.DenyCommands) && slices.Equal(news.DenyCommands[:len(olds.DenyCommands)], olds.DenyCommands) {
+				change.commands = news.DenyCommands[len(olds.DenyCommands):]
+			}
+			for _, sub := range olds.Subcommands {
+				if !slices.Contains(news.Subcommands, sub) {
+					change.gone = append(change.gone, sub)
 				}
-				if err != nil {
+			}
+			if len(change.commands) > flagReconcileMaxCommands {
+				fail("%s: %d new deny_commands entries, more than the %d a refresh classifies", manifestPath, len(change.commands), flagReconcileMaxCommands)
+			}
+			for _, sub := range change.gone {
+				if !slices.Contains(change.commands, sub) {
+					fail("%s: the subcommand %s leaves subcommands but does not join deny_commands", manifestPath, sub)
+				}
+			}
+			// The reconcile edits only a certified manifest (reconcileFlagsText).
+			if old.m.Tier == "certified" {
+				if want, err = reconcileFlagsText(want, change); err != nil {
 					fail("%s: %v", manifestPath, err)
 				}
 			}
 			// The new policy must refuse every new option, not only the new deny entries.
-			changes = append(changes, flagChange{id: id, denied: added})
+			changes = append(changes, flagChange{id: id, denied: added, commands: change.commands})
 		}
 		if after[i].text != want {
-			fail("%s: the change is not the flag reconcile of its fixture (new options to deny, gone options out of allow)", manifestPath)
+			fail("%s: the change is not the flag reconcile of its fixture (new options to deny, gone options out of allow, new commands to deny_commands)", manifestPath)
 		}
 	}
 	if len(problems) > 0 {

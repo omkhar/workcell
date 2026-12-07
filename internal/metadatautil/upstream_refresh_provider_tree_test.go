@@ -66,6 +66,17 @@ func TestProviderRefreshTree(t *testing.T) {
 		claudeManifest: edit(files[claudeManifest], "allow", []string{"--bare"}, nil),
 	}
 	gone[providerPolicyGenPath] = render(gone)
+	// command denies a new claude command, as the reconcile writes it.
+	command := func(name string, manifest func(string) string) map[string]string {
+		out := option("--zz-cmd-opt", true, false)
+		out[claudeManifest] = manifest(edit(out[claudeManifest], "deny_commands", nil, []string{name}))
+		out[providerPolicyGenPath] = render(out)
+		return out
+	}
+	keep := func(text string) string { return text }
+	// The base denies zz-old before the refresh.
+	oldDenied := map[string]string{claudeManifest: edit(files[claudeManifest], "deny_commands", nil, []string{"zz-old"})}
+	oldDenied[providerPolicyGenPath] = render(oldDenied)
 	// The base classifies --zz-allowed before the help shows it.
 	allowedBase := map[string]string{claudeManifest: edit(files[claudeManifest], "allow", nil, []string{"--zz-allowed"})}
 	allowedBase[providerPolicyGenPath] = render(allowedBase)
@@ -105,15 +116,35 @@ func TestProviderRefreshTree(t *testing.T) {
 		start, change map[string]string
 		want          string
 	}{
-		"passes a new option that the reconcile denies": {change: option("--zz-new", true, true)},
-		"passes a short new option that it denies":      {change: option("-Z", true, true)},
-		"passes an option that left allow":              {change: gone},
-		"passes an Amp pin move":                        {change: npm(nil)},
-		"passes a goose pin move":                       {change: map[string]string{"runtime/container/Dockerfile": gooseBump}},
-		"holds a new option with no deny entry":         {change: option("--zz-new", false, false), want: "not the flag reconcile"},
-		"holds a new option that the manifest allows":   {start: allowedBase, change: option("--zz-allowed", false, false), want: "not refused by default"},
-		"holds a stale policy rendering":                {change: option("--zz-new", true, false), want: "is not the rendering"},
-		"holds a policy rendering edited by hand":       {change: map[string]string{providerPolicyGenPath: strings.Replace(files[providerPolicyGenPath], `"--add-dir", `, "", 1)}, want: "is not the rendering"},
+		"passes a new option that the reconcile denies":  {change: option("--zz-new", true, true)},
+		"passes a short new option that it denies":       {change: option("-Z", true, true)},
+		"passes an option that left allow":               {change: gone},
+		"passes an Amp pin move":                         {change: npm(nil)},
+		"passes a new command that the reconcile denies": {change: command("accept-program", keep)},
+		"passes a gone subcommand moved to deny":         {change: command("ultrareview", func(text string) string { return edit(text, "subcommands", []string{"ultrareview"}, nil) })},
+		"holds a new command in subcommands": {change: command("accept-program", func(text string) string {
+			return edit(edit(text, "deny_commands", []string{"accept-program"}, nil), "subcommands", nil, []string{"accept-program"})
+		}), want: "not the flag reconcile"},
+		"holds a new command in other_commands": {change: command("accept-program", func(text string) string {
+			return strings.Replace(edit(text, "deny_commands", []string{"accept-program"}, nil), "other_commands = [\n", "other_commands = [\n  \"accept-program\",\n", 1)
+		}), want: "not the flag reconcile"},
+		"holds a dropped subcommand": {change: command("accept-program", func(text string) string { return edit(text, "subcommands", []string{"ultrareview"}, nil) }), want: "does not join deny_commands"},
+		"holds a dropped deny_commands entry": {start: oldDenied, change: func() map[string]string {
+			out := option("--zz-cmd-opt", false, false)
+			out[claudeManifest] = edit(edit(oldDenied[claudeManifest], "deny", nil, []string{"--zz-cmd-opt"}), "deny_commands", []string{"zz-old"}, []string{"accept-program"})
+			out[providerPolicyGenPath] = render(out)
+			return out
+		}(), want: "not the flag reconcile"},
+		"holds a new command with no pin move": {change: func() map[string]string {
+			out := map[string]string{claudeManifest: edit(files[claudeManifest], "deny_commands", nil, []string{"accept-program"})}
+			out[providerPolicyGenPath] = render(out)
+			return out
+		}(), want: "not the flag reconcile"},
+		"passes a goose pin move":                     {change: map[string]string{"runtime/container/Dockerfile": gooseBump}},
+		"holds a new option with no deny entry":       {change: option("--zz-new", false, false), want: "not the flag reconcile"},
+		"holds a new option that the manifest allows": {start: allowedBase, change: option("--zz-allowed", false, false), want: "not refused by default"},
+		"holds a stale policy rendering":              {change: option("--zz-new", true, false), want: "is not the rendering"},
+		"holds a policy rendering edited by hand":     {change: map[string]string{providerPolicyGenPath: strings.Replace(files[providerPolicyGenPath], `"--add-dir", `, "", 1)}, want: "is not the rendering"},
 		"holds a dropped deny entry": {change: func() map[string]string {
 			out := option("--zz-new", true, false)
 			out[claudeManifest] = edit(out[claudeManifest], "deny", []string{"--add-dir"}, nil)
