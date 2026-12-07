@@ -274,6 +274,7 @@ shell_files=(
   "${ROOT_DIR}/scripts/ci/upstream-refresh-publish.sh"
   "${ROOT_DIR}/scripts/ci/upstream-refresh-rederive.sh"
   "${ROOT_DIR}/scripts/ci/upstream-refresh-scope-guard.sh"
+  "${ROOT_DIR}/scripts/ci/upstream-refresh-supersede.sh"
   "${ROOT_DIR}/scripts/run-hosted-controls-audit.sh"
   "${ROOT_DIR}/scripts/run-mutation-tests.sh"
   "${ROOT_DIR}/scripts/update-upstream-pins.sh"

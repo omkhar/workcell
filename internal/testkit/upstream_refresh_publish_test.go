@@ -144,6 +144,7 @@ func writePublishFakeGH(t *testing.T, root string) string {
 		"case \"$*\" in\n" +
 		"  *git/ref/heads/main*) echo \"${FAKE_MAIN_SHA}\"; exit 0 ;;\n" +
 		"  \"pr list\"*) echo \"${FAKE_EXISTING_PR}\"; exit 0 ;;\n" +
+		"  \"api repos/o/r/pulls/\"[0-9]* | \"api repos/o/r/issues/\"*/events* | \"api graphql -f owner\"*) exec \"${FAKE_STATUS_GH}\" \"$@\" ;;\n" +
 		"esac\n" +
 		"[ \"${FAKE_ALLOW_WRITES}\" = 1 ] || { echo \"unexpected gh call: $*\" >&2; exit 97; }\n" +
 		"case \"$*\" in\n" +
@@ -152,6 +153,8 @@ func writePublishFakeGH(t *testing.T, root string) string {
 		"  *git/commits/*) printf '{\"tree\":{\"sha\":\"%s\"},\"parents\":[{\"sha\":\"%s\"}],\"verification\":{\"verified\":true}}\\n' \"${FAKE_TREE:-$(cat \"${FAKE_GH_LOG}.tree\")}\" \"${FAKE_PARENT}\" ;;\n" +
 		"  \"pr create\"*) [ -z \"${FAKE_PR_CREATE_FAIL}\" ] || exit 1; for a; do [ \"${p}\" = --body-file ] && cat \"${a}\" >>\"${FAKE_GH_LOG}.bodies\"; p=\"${a}\"; done; echo https://example.invalid/pr/1 ;;\n" +
 		"  \"api -X DELETE\"*) ;;\n" +
+		"  \"api repos/o/r/issues/\"*/comments*) [ -z \"${FAKE_CLOSE_FAIL}\" ] || exit 1 ;;\n" +
+		"  \"api -X PATCH repos/o/r/pulls/\"*) ;;\n" +
 		"  *git/ref/heads/codex*) [ -n \"${FAKE_ORPHAN}\" ] || { echo \"${FAKE_REF_ERROR:-gh: Not Found (HTTP 404)}\" >&2; exit 1; } ;;\n" +
 		"  \"pr merge\"* | \"pr edit\"*) ;;\n" +
 		"  *) echo \"unexpected gh call: $*\" >&2; exit 97 ;;\n" +

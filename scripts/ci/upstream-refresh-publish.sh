@@ -122,19 +122,28 @@ else
   title="Refresh pinned upstreams (toolchain)"
 fi
 branch="codex/upstream-refresh-${kind}-${GITHUB_RUN_ID}"
+# The refresh job lists each open App PR of this kind that the candidate
+# supersedes (scripts/ci/upstream-refresh-supersede.sh). Any other open PR of
+# this kind stops publication. The script checks each listed PR again here.
+supersedes="[]"
+if [[ -e "${candidate_dir}/supersedes.json" ]]; then
+  supersedes="$(jq -ce 'if type == "array" and all(.[]; (.number | type) == "number" and (.head | test("^[0-9a-f]{40}$")) and (.reason | IN("differs", "conflict", "checks", "duplicate"))) then . else error("bad supersede list") end' "${candidate_dir}/supersedes.json")" || die "the supersede list is not valid"
+fi
 # A legacy mixed refresh PR blocks both kinds.
-existing_pr="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base main --limit 1000 --json title,url,headRefName,headRefOid,isCrossRepository |
-  jq -L "${workcell_entry_root}/scripts/ci" -c --arg kind "${kind}" 'include "upstream-refresh-overlap"; overlap($kind) // empty')"
+open_prs="$(gh pr list --repo "${GITHUB_REPOSITORY}" --state open --base main --limit 1000 --json number,title,url,headRefName,headRefOid,isCrossRepository |
+  jq -L "${workcell_entry_root}/scripts/ci" -c --arg kind "${kind}" 'include "upstream-refresh-overlap"; overlaps($kind)')"
+existing_pr="$(jq -c --arg branch "${branch}" 'map(select(.headRefName == $branch))[0] // empty' <<<"${open_prs}")"
 # A PR from this run means an earlier attempt stopped after it opened the PR.
 # Resume its disposition. The commit checks below still run against its head.
 resume=0
 if [[ -n "${existing_pr}" ]]; then
-  if [[ "$(jq -r .headRefName <<<"${existing_pr}")" == "${branch}" ]]; then
-    resume=1
-    pr_url="$(jq -r .url <<<"${existing_pr}")"
-    commit_oid="$(jq -r .headRefOid <<<"${existing_pr}")"
-  else
-    echo "- ${kind}: skipped, refresh PR already open: $(jq -r .url <<<"${existing_pr}")" >>"${audit_file}"
+  resume=1
+  pr_url="$(jq -r .url <<<"${existing_pr}")"
+  commit_oid="$(jq -r .headRefOid <<<"${existing_pr}")"
+else
+  other_pr="$(jq -c --argjson listed "${supersedes}" '[.[] | select(.number as $n | $listed | map(.number) | index($n) | not)][0] // empty' <<<"${open_prs}")"
+  if [[ -n "${other_pr}" ]]; then
+    echo "- ${kind}: skipped, refresh PR already open: $(jq -r .url <<<"${other_pr}")" >>"${audit_file}"
     exit 0
   fi
 fi
@@ -150,12 +159,49 @@ if [[ "${resume}" == 0 ]]; then
   fi
 fi
 
+# supersede_check NUMBER RECORDED_HEAD REASON prints the PR URL when the PR
+# may still be closed, and the reason to leave it open on stderr. A failed
+# read leaves it open. A branch update keeps a stale tree stale, but it runs
+# the checks again, so a PR superseded for its checks must keep its head.
+supersede_check() {
+  local status
+  status="$("${workcell_entry_root}/scripts/ci/upstream-refresh-supersede.sh" status "${kind}" "$1")" || {
+    echo "its state cannot be read" >&2
+    return 1
+  }
+  if [[ "$(jq -r .state <<<"${status}")" != open ]]; then
+    echo "it is no longer open" >&2
+  elif [[ -n "$(jq -r .stop <<<"${status}")" ]]; then
+    jq -r .stop <<<"${status}" >&2
+  elif [[ "$3" == checks && "$(jq -r .head <<<"${status}")" != "$2" ]]; then
+    echo "its head changed since the refresh, so its checks run again" >&2
+  else
+    jq -r .url <<<"${status}"
+    return 0
+  fi
+  return 1
+}
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+# Each listed PR must still be one to supersede, or nothing is published. A PR
+# that closed since the refresh needs nothing. A resumed run closes what it can.
+own_number="$(jq -r '.number // ""' <<<"${existing_pr:-null}")"
+rows="$(jq -r '.[] | [.number, .head, .reason] | @tsv' <<<"${supersedes}")"
+targets=()
+while IFS=$'\t' read -r number head reason; do
+  [[ -n "${number}" && "${number}" != "${own_number}" ]] || continue
+  if supersede_check "${number}" "${head}" "${reason}" >/dev/null 2>"${work}/why"; then
+    targets+=("${number}"$'\t'"${head}"$'\t'"${reason}")
+  elif [[ "${resume}" == 0 && "$(cat "${work}/why")" != "it is no longer open" ]]; then
+    echo "- ${kind}: skipped, refresh PR #${number} is no longer one to supersede: $(cat "${work}/why")" >>"${audit_file}"
+    exit 0
+  fi
+done <<<"${rows}"
+
 # Apply the patch and prove it is the candidate tree.
 git apply --index --binary "${patch}"
 [[ "$(git write-tree)" == "${tree_oid}" ]] || die "applied tree does not match candidate tree ${tree_oid}"
-
-work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
 
 # Reject symlinks, submodules, and any mode change. createCommitOnBranch
 # writes regular files only. Capture each git listing and its exit status
@@ -378,4 +424,32 @@ cooloff_hours="$(awk -F= '/^cooloff_hours[[:space:]]*=/ {gsub(/[[:space:]]/, "",
     echo '```'
   fi
 } >>"${audit_file}"
+
+# Close each superseded PR only now that its successor is open. The check
+# runs once more, so that a stop a person set in the meantime holds.
+close_status=0
+for target in "${targets[@]}"; do
+  IFS=$'\t' read -r number head reason <<<"${target}"
+  if ! old_url="$(supersede_check "${number}" "${head}" "${reason}" 2>"${work}/why")"; then
+    echo "- left #${number} open: $(cat "${work}/why")" >>"${audit_file}"
+    continue
+  fi
+  case "${reason}" in
+    differs) why="merged into main, it no longer gives the tree that this run built" ;;
+    conflict) why="it no longer merges cleanly into main" ;;
+    checks) why="it gives the same tree, but its checks failed" ;;
+    *) why="another open ${kind} refresh PR replaces it too" ;;
+  esac
+  body="Superseded by ${pr_url}, which run ${run_url} built from main \`${base_sha}\`: ${why}.
+
+To keep a refresh PR open, mark it draft, request changes, or open a review thread. The refresh then leaves it alone."
+  if gh api "repos/${GITHUB_REPOSITORY}/issues/${number}/comments" -f body="${body}" >/dev/null &&
+    gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" -f state=closed >/dev/null; then
+    echo "- closed ${old_url}: ${why}" >>"${audit_file}"
+  else
+    echo "- could not close ${old_url}; the next run supersedes it" >>"${audit_file}"
+    close_status=1
+  fi
+done
 echo "${merge_line}: ${pr_url}"
+exit "${close_status}"

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/omkhar/workcell/internal/metadatautil"
+	"gopkg.in/yaml.v3"
 )
 
 // splitFixtureFiles are the repository files a mixed refresh changes.
@@ -309,61 +310,71 @@ func TestUpstreamRefreshSplitDryRun(t *testing.T) {
 	}
 }
 
-// TestUpstreamRefreshOverlapStep runs the exact run script of the workflow
-// step "Detect overlapping upstream refresh PRs" against a fake gh.
+// TestUpstreamRefreshOverlapStep runs the exact run line of the workflow step
+// "Detect overlapping upstream refresh PRs" against a fake gh. A fork PR never
+// counts, an open App PR of a kind goes to the supersede check, and any other
+// open refresh PR blocks a new candidate of its kind only.
 func TestUpstreamRefreshOverlapStep(t *testing.T) {
 	root := repoRoot(t)
 	workflow, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "upstream-refresh.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(string(workflow), "\n")
-	var script []string
-	state := 0
-	for _, line := range lines {
-		switch {
-		case state == 0 && strings.Contains(line, "name: Detect overlapping upstream refresh PRs"):
-			state = 1
-		case state == 1 && strings.TrimSpace(line) == "run: |":
-			state = 2
-		case state == 2 && (line == "" || strings.HasPrefix(line, "          ")):
-			if line == "" {
-				state = 3
-				break
-			}
-			script = append(script, strings.TrimPrefix(line, "          "))
-		case state == 2:
-			state = 3
+	var decoded struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name string `yaml:"name"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(workflow, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	var runs []string
+	for _, step := range decoded.Jobs["refresh"].Steps {
+		if step.Name == "Detect overlapping upstream refresh PRs" {
+			runs = append(runs, step.Run)
 		}
 	}
-	if len(script) == 0 {
-		t.Fatal("overlap step run script not found")
+	const script = `./scripts/ci/upstream-refresh-supersede.sh classify "${RUNNER_TEMP}/upstream-refresh-supersede"`
+	if len(runs) != 1 || runs[0] != script {
+		t.Fatalf("overlap step runs = %q, want exactly %q", runs, script)
 	}
-	const (
-		sameRepo = `{"title":"Refresh pinned upstreams (provider)","url":"https://example.invalid/pr/1","headRefName":"codex/upstream-refresh-provider-5","isCrossRepository":false}`
-		forkLeg  = `{"title":"Refresh pinned upstreams","url":"https://example.invalid/pr/2","headRefName":"x","isCrossRepository":true}`
-		forkProv = `{"title":"other","url":"https://example.invalid/pr/3","headRefName":"codex/upstream-refresh-provider-6","isCrossRepository":true}`
-	)
+	head := strings.Repeat("b", 40)
+	app := supersedePR(1, "provider", "5", head)
+	person := supersedePR(4, "provider", "6", head)
+	person["user"] = map[string]any{"id": 5}
+	forkLegacy := supersedePR(2, "provider", "7", head)
+	forkLegacy["title"], forkLegacy["head"].(map[string]any)["ref"] = "Refresh pinned upstreams", "x"
+	forkLegacy["head"].(map[string]any)["repo"] = map[string]any{"full_name": "evil/r"}
+	forkProvider := supersedePR(3, "provider", "8", head)
+	forkProvider["head"].(map[string]any)["repo"] = map[string]any{"full_name": "evil/r"}
 	cases := []struct {
-		name, prs, want string
+		name string
+		prs  []any
+		want string
 	}{
-		{"empty list", `[]`, "provider=\ntoolchain=\n"},
-		{"fork PRs never match", `[` + forkLeg + `,` + forkProv + `]`, "provider=\ntoolchain=\n"},
-		{"same-repo provider PR blocks only provider", `[` + forkLeg + `,` + sameRepo + `]`, "provider=https://example.invalid/pr/1\ntoolchain=\n"},
+		{"empty list", []any{}, "provider=\ntoolchain=\n"},
+		{"fork PRs never match", []any{forkLegacy, forkProvider}, "provider=\ntoolchain=\n"},
+		{"an open App PR goes to the supersede check", []any{forkLegacy, app}, "provider=\ntoolchain=\n"},
+		{"a same-repo PR of a person blocks only provider", []any{forkLegacy, person}, "provider=https://github.com/o/r/pull/4\ntoolchain=\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			fake := "#!/usr/bin/env bash\n" +
-				"[[ \"$*\" == *'--base main'* && \"$*\" == *'--limit 1000'* && \"$*\" == *isCrossRepository* ]] || { echo \"bad gh args: $*\" >&2; exit 97; }\n" +
-				"printf '%s' \"${FAKE_PRS}\"\n"
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(fake), 0o755); err != nil {
-				t.Fatal(err)
+			bin := writeSupersedeFakeGH(t, dir)
+			writeJSON(t, filepath.Join(dir, "list.json"), tc.prs)
+			for _, pr := range tc.prs {
+				number := pr.(map[string]any)["number"].(int)
+				writeJSON(t, filepath.Join(dir, "pr-"+itoa(number)+".json"), pr)
+				writeJSON(t, filepath.Join(dir, "commits-"+itoa(number)+".json"), supersedeCommits(head))
 			}
 			out := filepath.Join(dir, "out")
-			cmd := exec.Command("bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", strings.Join(script, "\n"))
+			cmd := exec.Command("bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", script)
 			cmd.Dir = root
-			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE_PRS="+tc.prs, "GITHUB_OUTPUT="+out)
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GITHUB_OUTPUT="+out, "RUNNER_TEMP="+dir,
+				"GITHUB_REPOSITORY=o/r", "FAKE_DIR="+dir, "FAKE_GH_LOG="+filepath.Join(dir, "gh.log"))
 			if combined, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("step failed: %v\n%s", err, combined)
 			}

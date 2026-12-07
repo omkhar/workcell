@@ -1101,8 +1101,10 @@ func validateUpstreamRefreshJobs(workflowText string) error {
 		}
 	}
 	refresh := document.Jobs["refresh"]
-	if !maps.Equal(refresh.Permissions, map[string]string{"contents": "read", "issues": "write", "pull-requests": "read"}) {
-		return fmt.Errorf("%s refresh job must grant exactly contents: read, issues: write, pull-requests: read", path)
+	// The read scopes let the supersede check read the stops and the checks
+	// of an open refresh PR; the App token closes a superseded PR in publish.
+	if !maps.Equal(refresh.Permissions, map[string]string{"contents": "read", "issues": "write", "pull-requests": "read", "checks": "read", "statuses": "read"}) {
+		return fmt.Errorf("%s refresh job must grant exactly contents: read, issues: write, pull-requests: read, checks: read, statuses: read", path)
 	}
 	// The provider updater owns the provider pins. A full upstream refresh
 	// would put them in the toolchain candidate too, and the two candidates

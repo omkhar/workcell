@@ -1354,6 +1354,8 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
+      checks: read
+      statuses: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -1549,6 +1551,8 @@ func TestValidateUpstreamRefreshWorkflowRejectsMutations(t *testing.T) {
 	}{
 		{"refresh job PR creation", `gh issue create --title "Upstream refresh candidate" --body "metadata.json"`, "gh issue create --title x\n          gh pr create --draft", "refresh job must not contain"},
 		{"refresh job contents write", "      contents: read\n      issues: write", "      contents: write\n      issues: write", "refresh job must grant exactly"},
+		{"refresh job checks write", "      checks: read\n      statuses: read\n    steps:", "      checks: write\n      statuses: read\n    steps:", "refresh job must grant exactly"},
+		{"refresh job pull-requests write", "      pull-requests: read\n      checks: read", "      pull-requests: write\n      checks: read", "must contain \"pull-requests: read\""},
 		{"publish pull-requests write", "      contents: read\n      issues: write\n    steps:\n      - id: secrets", "      contents: read\n      pull-requests: write\n      issues: write\n    steps:\n      - id: secrets", "publish job must grant exactly"},
 		{"refresh job environment", "  refresh:\n", "  refresh:\n    environment:\n      name: upstream-refresh\n", "refresh job must not bind an environment"},
 		{"refresh job mints App token", "      - run: |\n          jq -n", "      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1\n      - run: |\n          jq -n", "must not mint the GitHub App token"},
