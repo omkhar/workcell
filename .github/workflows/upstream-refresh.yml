@@ -31,7 +31,9 @@ jobs:
     permissions:
       contents: read # Read the reviewed tree to compute the candidate bundle.
       issues: write # Update the rolling tracking issue with the latest candidate status.
-      pull-requests: read # Detect overlapping refresh PRs before generating a candidate.
+      pull-requests: read # Detect overlapping refresh PRs and the stops a person set on them.
+      checks: read # Read whether the checks of an open refresh PR failed.
+      statuses: read # Read the commit statuses of an open refresh PR.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,18 +66,14 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/upstream-refresh-candidate"
           WORKCELL_GITHUB_API_TOKEN_FILE="${token_file}" ./scripts/update-provider-pins.sh >"${RUNNER_TEMP}/upstream-refresh-candidate/provider-summary"
 
-      # One open refresh PR of a kind blocks only a new candidate of that kind.
+      # An open refresh PR of a kind that a person stopped, or that the App did
+      # not open, blocks a new candidate of that kind. An open App PR of a kind
+      # does not: the supersede step below compares it with the new candidate.
       - id: existing_pr
         name: Detect overlapping upstream refresh PRs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          prs="$(gh pr list --state open --base main --limit 1000 --json title,url,headRefName,isCrossRepository)"
-          for kind in provider toolchain; do
-            url="$(jq -L scripts/ci -r --arg kind "${kind}" 'include "upstream-refresh-overlap"; overlap($kind).url // ""' <<<"${prs}")"
-            echo "${kind}=${url}" >> "${GITHUB_OUTPUT}"
-            [[ -z "${url}" ]] || echo "Upstream ${kind} refresh PR already open: ${url}"
-          done
+        run: ./scripts/ci/upstream-refresh-supersede.sh classify "${RUNNER_TEMP}/upstream-refresh-supersede"
 
       # The provider candidate holds only provider pins, so the scope guard can
       # pass it. The toolchain candidate holds every other pin.
@@ -119,6 +117,12 @@ jobs:
           ./scripts/check-pinned-inputs.sh
           ./scripts/ci/upstream-refresh-candidate.sh toolchain "${RUNNER_TEMP}/upstream-refresh-candidate"
 
+      # Keeps an open App PR that gives the new candidate tree and whose checks
+      # did not fail, and removes that candidate. Otherwise the candidate lists
+      # the open App PRs that the publish job closes once the new PR is open.
+      - name: Compare open refresh PRs with the candidates
+        run: ./scripts/ci/upstream-refresh-supersede.sh decide "${RUNNER_TEMP}/upstream-refresh-candidate" "${RUNNER_TEMP}/upstream-refresh-supersede" "${RUNNER_TEMP}/upstream-refresh-provider-apply.log" "${RUNNER_TEMP}/upstream-refresh-apply.log"
+
       - id: candidate
         name: Collect candidates
         env:
@@ -155,6 +159,7 @@ jobs:
             ${{ steps.candidate.outputs.dir }}/*/patch
             ${{ steps.candidate.outputs.dir }}/*/diffstat
             ${{ steps.candidate.outputs.dir }}/*/metadata.json
+            ${{ steps.candidate.outputs.dir }}/*/supersedes.json
             ${{ steps.candidate.outputs.dir }}/provider-summary
           retention-days: 7
 
@@ -191,6 +196,7 @@ jobs:
                 toolchain) existing_pr="${REFRESH_TOOLCHAIN_PR-}" ;;
               esac
               metadata_path="${CANDIDATE_DIR}/${kind}/metadata.json"
+              note_path="${RUNNER_TEMP}/upstream-refresh-supersede/note-${kind}.md"
               echo
               echo "## ${kind^} candidate"
               echo
@@ -203,8 +209,16 @@ jobs:
                 continue
               fi
               if [[ ! -f "${metadata_path}" ]]; then
-                echo "No ${kind} refresh changes were detected."
+                if [[ -s "${note_path}" ]]; then
+                  cat "${note_path}"
+                else
+                  echo "No ${kind} refresh changes were detected."
+                fi
                 continue
+              fi
+              if [[ -s "${note_path}" ]]; then
+                cat "${note_path}"
+                echo
               fi
               echo "- patch sha256: \`$(jq -r '.patch_sha256' "${metadata_path}")\`"
               echo "- tree oid: \`$(jq -r '.tree_oid' "${metadata_path}")\`"
