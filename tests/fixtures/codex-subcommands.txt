@@ -19,15 +19,18 @@
 #
 # The completeness check asserts EVERY name below is classified by
 # the Codex policy (internal/providerpolicy/codex.go) as ALLOW, GUI-gated
-# (app-server, AGENT_UI=gui only), or DENY. A pin bump MUST regenerate this list from
-# the new clap Subcommand enum (unit variants, aliases, hidden tokens), classify any
-# new name in internal/providerpolicy/codex.go, AND bump the stamp above, or the build stays red.
-# The reviewed provider updater advances the stamp automatically only when the exact
-# authoritative token set is unchanged; any addition or removal fails before pin
-# mutation and requires an explicit classification change.
+# (app-server, AGENT_UI=gui only), or DENY, or is in the codex [flags]
+# deny_commands of adapters/codex/adapter.toml. A pin bump MUST regenerate this list
+# from the new clap Subcommand enum (unit variants, aliases, hidden tokens) AND bump
+# the stamp above, or the build stays red.
+# The reviewed provider updater advances the stamp and adds each new authoritative
+# name, at most 10 names of at most 64 bytes each. The provider refresh then adds
+# each new name that codex.go does not classify to deny_commands, so the policy
+# refuses it; a person moves a reviewed name into a codex.go set. A removal, or more
+# or longer new names, fails before pin mutation and needs a person.
 # A reviewed classification may land ahead of the pin: a name that the next
 # release adds is listed here once internal/providerpolicy/codex.go classifies
-# it, so the updater's exact-set check passes for that release and advances the
+# it, so the updater's check passes for that release and advances the
 # stamp. A removal lands the same way: Codex 0.171.0 removed the hidden
 # stdio-to-uds bridge, so it is not listed here, and the Codex policy still
 # denies the name for any older pinned binary.

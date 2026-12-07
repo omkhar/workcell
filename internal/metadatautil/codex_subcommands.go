@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -43,11 +44,14 @@ type githubContentsFile struct {
 }
 
 // PrepareCodexSubcommandFixture fetches the authoritative CLI source at the
-// exact pinned release tag and prepares a replacement fixture. It only advances
-// the version stamp when the complete command namespace is unchanged. A new or
-// removed command therefore stops the apply step before any pin is applied and
-// requires an explicit policy classification review. Provider bump planning
-// normally holds Codex back first (holdCodexOnUnclassifiedCLISurface).
+// exact pinned release tag and prepares a replacement fixture. It advances the
+// version stamp and adds each new command name, as many as the flag reconcile
+// denies (flagReconcileMaxCommands names of at most flagReconcileMaxNameBytes
+// bytes). The flag reconcile then adds each new name that no Codex policy set
+// classifies to [flags] deny_commands. A removed command, or more or longer new
+// names, stops the apply step before any pin is applied and needs a person.
+// Provider bump planning normally holds Codex back first
+// (holdCodexOnUnclassifiedCLISurface).
 func PrepareCodexSubcommandFixture(version, fixturePath, outputPath string) error {
 	if !stableVersionPattern.MatchString(version) {
 		return fmt.Errorf("Codex fixture version must be an exact stable version, got %q", version)
@@ -498,7 +502,8 @@ func updateCodexSubcommandFixture(version string, fixture []byte, authoritative 
 		return nil, errors.New("Codex subcommand fixture contains no tokens")
 	}
 	added, removed := stringSetDifference(authoritative, existing), stringSetDifference(existing, authoritative)
-	if len(added) != 0 || len(removed) != 0 {
+	tooLong := func(name string) bool { return len(name) > flagReconcileMaxNameBytes }
+	if len(removed) != 0 || len(added) > flagReconcileMaxCommands || slices.ContainsFunc(added, tooLong) {
 		return nil, &codexNamespaceChangeError{version: version, added: added, removed: removed}
 	}
 	header := strings.Join(lines[:firstToken], "\n")
@@ -508,15 +513,54 @@ func updateCodexSubcommandFixture(version string, fixture []byte, authoritative 
 }
 
 // codexNamespaceChangeError reports an authoritative Codex command namespace
-// that differs from the classified fixture. Provider bump planning holds back
-// only Codex on this error; every other fixture error stays fatal.
+// that removes a command of the fixture, or adds more or longer names than the
+// flag reconcile denies. Provider bump planning holds back only Codex on this
+// error; every other fixture error stays fatal.
 type codexNamespaceChangeError struct {
 	version        string
 	added, removed []string
 }
 
 func (e *codexNamespaceChangeError) Error() string {
-	return fmt.Sprintf("Codex %s changes the classified subcommand namespace (added=%v removed=%v); review and classify the new authoritative enum before updating the fixture", e.version, e.added, e.removed)
+	return fmt.Sprintf("Codex %s changes the classified subcommand namespace more than a refresh denies (added=%v removed=%v); review and classify the new authoritative enum before updating the fixture", e.version, e.added, e.removed)
+}
+
+// codexFixtureNames parses the command names of a Codex subcommand fixture
+// as updateCodexSubcommandFixture reads them: comment and blank lines, then
+// one name a line, each name once.
+func codexFixtureNames(text string) ([]string, error) {
+	var names []string
+	for _, line := range strings.Split(text, "\n") {
+		switch line = strings.TrimSpace(line); {
+		case line == "":
+		case line[0] == '#':
+			if len(names) > 0 {
+				return nil, errors.New("Codex subcommand fixture comments must precede every token")
+			}
+		case !isCodexCommandName(line):
+			return nil, fmt.Errorf("Codex subcommand fixture contains invalid token %q", line)
+		case slices.Contains(names, line):
+			return nil, fmt.Errorf("Codex subcommand fixture contains duplicate token %q", line)
+		default:
+			names = append(names, line)
+		}
+	}
+	if len(names) == 0 {
+		return nil, errors.New("Codex subcommand fixture contains no tokens")
+	}
+	return names, nil
+}
+
+// isCodexCommandName reports whether name is a lower-case ASCII letter or
+// digit, then letters, digits and dashes, as codexSubcommandTokenPattern says.
+func isCodexCommandName(name string) bool {
+	for i := range len(name) {
+		c := name[i]
+		if !('a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '-' && i > 0) {
+			return false
+		}
+	}
+	return name != ""
 }
 
 func stringSetDifference(left, right []string) []string {

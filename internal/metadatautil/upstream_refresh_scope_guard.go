@@ -50,9 +50,10 @@ var (
 	// package.json may change only the pinned Gemini CLI version, because
 	// npm ci installs every dependency that file declares.
 	scopeGuardPackageJSONLineRE = regexp.MustCompile(`^[-+]\s+"@google/gemini-cli": "[A-Za-z0-9._+-]+",?$`)
-	// The Codex fixture may change only its comment header, which carries the
-	// version stamp and source tag. A bump that needs new subcommand tokens is
-	// held for human review.
+	// The Codex fixture may change its comment header, which carries the
+	// version stamp and source tag, and may add command names, as the pin
+	// updater does. The tree check judges each new name. A removed name holds
+	// the bump for a person.
 	scopeGuardCodexStampLineRE = regexp.MustCompile(`^[-+](# codex-version: |#.*openai/codex tag rust-v)[0-9]+\.[0-9]+\.[0-9]+(\D|$)`)
 	scopeGuardSemverRE         = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+`)
 	scopeGuardPathRE           = regexp.MustCompile(
@@ -177,6 +178,10 @@ func checkUpstreamRefreshScopePatch(data []byte) (treeCheck bool, err error) {
 			prevLine = line
 			changed := strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+")
 			stamp, option := flagFixture && scopeGuardFlagStampOf(file, line), false
+			// A new Codex command name: the tree check judges it.
+			codexName := file == scopeGuardCodexFixture && changed && line[0] == '+' &&
+				len(line) <= flagReconcileMaxNameBytes+1 && isCodexCommandName(line[1:])
+			treeCheck = treeCheck || codexName
 			envFile := file == scopeGuardEnvFixture || file == scopeGuardWrapperPath || file == scopeGuardManifestPath
 			if flagFixture && file != scopeGuardEnvFixture && changed && !stamp {
 				// A new or dropped option: the tree check judges it.
@@ -186,7 +191,7 @@ func checkUpstreamRefreshScopePatch(data []byte) (treeCheck bool, err error) {
 			if changed &&
 				(file == scopeGuardDockerfilePath && !scopeGuardDockerfileLineRE.MatchString(line) ||
 					file == scopeGuardPackageJSONPath && !scopeGuardPackageJSONLineRE.MatchString(line) ||
-					file == scopeGuardCodexFixture && !scopeGuardCodexStampLineRE.MatchString(line) ||
+					file == scopeGuardCodexFixture && !codexName && !scopeGuardCodexStampLineRE.MatchString(line) ||
 					flagFixture && !stamp && !option && file != scopeGuardEnvFixture ||
 					envFile && !env.line(file, line, before, stamp)) {
 				fail("%s: line %s", file, line)
@@ -198,7 +203,7 @@ func checkUpstreamRefreshScopePatch(data []byte) (treeCheck bool, err error) {
 				} else {
 					addedKeys, addedVersions = append(addedKeys, "stamp"), append(addedVersions, line)
 				}
-			} else if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture || file == scopeGuardPackageJSONPath {
+			} else if file == scopeGuardDockerfilePath || file == scopeGuardCodexFixture && !codexName || file == scopeGuardPackageJSONPath {
 				key, _, _ := strings.Cut(strings.TrimSpace(line[1:]), "=")
 				if file == scopeGuardPackageJSONPath {
 					key = "gemini pin" // the line regexp admits only that pin

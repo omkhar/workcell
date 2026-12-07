@@ -867,8 +867,10 @@ func selectCodexStable(currentVersion string, cutoff time.Time, maxVersion strin
 }
 
 // holdCodexOnUnclassifiedCLISurface keeps the current Codex pin when the
-// target release changes the classified command namespace. Other providers and
-// upstream pins still refresh. Fetch, provenance, and fixture errors stay fatal.
+// target release removes a command of the classified namespace, or adds more
+// or longer names than the flag reconcile denies (updateCodexSubcommandFixture).
+// Other providers and upstream pins still refresh. Fetch, provenance, and
+// fixture errors stay fatal.
 func holdCodexOnUnclassifiedCLISurface(selection ProviderBumpSelection, sources ProviderBumpSources, client *http.Client) (ProviderBumpSelection, error) {
 	subcommands, err := fetchCodexSubcommands(selection.TargetVersion, fmt.Sprintf(sources.CodexCLISourceURLFmt, selection.TargetVersion), client)
 	if err != nil {

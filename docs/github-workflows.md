@@ -204,8 +204,9 @@ It checks these pin groups:
 - Debian snapshot data
 - Go, Rust, Hadolint, and release tools
 
-A Codex change also checks the classified command inventory.
-If the command set changes, the updater holds that Codex release.
+A Codex change also checks the classified command inventory in `tests/fixtures/codex-subcommands.txt`.
+The updater adds each new command of the Codex CLI source to it, and the reconcile below denies each one.
+If the release removes a command, or adds more than 10 commands or a name over 64 bytes, the updater holds that Codex release (`internal/metadatautil/codex_subcommands.go`).
 
 The workflow makes two candidates. Each candidate starts from the same `main` commit, and each one applies to `main` alone:
 
@@ -234,12 +235,14 @@ Then it runs `workcell-citools flag-inventory reconcile` (`internal/metadatautil
 - It adds each new option that the manifest does not classify to `deny`. It never adds an option to `allow`.
 - It adds each new top-level command of the help to `deny_commands`. It never adds a command to `subcommands` or `other_commands`.
   Each provider policy refuses a `deny_commands` word in each position where the CLI runs a command (`internal/providerpolicy/commands.go`).
+- For Codex, it also adds to `deny_commands` each name of `tests/fixtures/codex-subcommands.txt` that no set in `internal/providerpolicy/codex.go` classifies.
+  The Codex CLI also runs hidden commands and aliases, which its help does not show.
 - A listed subcommand whose `--help` fails and that the help no longer lists moves from `subcommands` to `deny_commands`.
   The probe writes a marker line with the name of its private help directory before each subcommand help (`internal/metadatautil/flag_reconcile.go`).
 - It removes each option that left the help from `allow`, and writes the fixture and the policy data again.
 - It writes no file if the policy accepts a new denied option or command, or refuses an option or subcommand that it accepted before (`internal/metadatautil/flag_reconcile.go`).
 - It also writes no file for a help layout it cannot read, or a name over 64 bytes.
-  Over 50 new options or over 10 new commands also stop it.
+  Over 50 new options or over 10 new commands also stop it. The Codex count includes the new names of the source fixture.
 - If a write or the final inventory check fails, the step fails, and the provider candidate is not published (`.github/workflows/upstream-refresh.yml`).
 
 The reconcile sees only the options that the help lists.
@@ -400,7 +403,7 @@ The provider scope guard allows only these changes:
 - Provider version `ARG` lines and SHA-256 assignments in `runtime/container/Dockerfile`, goose included
 - The pinned Gemini CLI version line in `runtime/container/providers/package.json`
 - The Gemini CLI entry in `runtime/container/providers/package-lock.json`
-- The version stamp and source tag in the header of `tests/fixtures/codex-subcommands.txt`
+- The version stamp and source tag in the header of `tests/fixtures/codex-subcommands.txt`, and its new command names
 - The version stamp of each `tests/fixtures/flags/<id>.txt`, and its option lines
 - The `[flags]` lists in `adapters/<id>/adapter.toml`, and `internal/providerpolicy/adapters_gen.go`
 - The pins in `runtime/container/providers-uncertified/package.json` and `package-lock.json`
@@ -409,12 +412,14 @@ A change to any other Gemini lockfile package, for example a new transitive depe
 
 ### Provider tree check
 
-The last three items need the tree check (`internal/metadatautil/upstream_refresh_provider_tree.go`).
+The last three items and the new Codex command names need the tree check (`internal/metadatautil/upstream_refresh_provider_tree.go`).
 The guard applies the patch to the base commit in a private index, and compares the two trees:
 
 - Each adapter manifest must equal the reconcile edit of its base text.
   That edit adds each new option to `deny`, and removes each option that left the help from `allow`.
   It also adds each new command to the end of `deny_commands`, and removes from `subcommands` only a command that it adds there.
+- The Codex command fixture must keep each name, and can add at most 10 names of at most 64 bytes.
+  A set in `internal/providerpolicy/codex.go` or the new `deny_commands` must name each new name.
 - The new policy must refuse each new option of a fixture in each form.
   It must refuse each new command in each command position.
   It must not refuse an option that it accepted before.

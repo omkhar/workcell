@@ -86,9 +86,10 @@ func withScratchIndex(kind string, fn func(index string) error) error {
 }
 
 // checkProviderRefreshTree judges the files of a provider refresh that a line
-// rule cannot: the flag reconcile and the uncertified npm pins. It returns a
-// problem for each change that the reconcile or a pin move does not explain,
-// and for each new CLI option that the new policy does not refuse.
+// rule cannot: the flag reconcile, the new names of the Codex subcommand
+// fixture, and the uncertified npm pins. It returns a problem for each change
+// that the reconcile or a pin move does not explain, and for each new CLI
+// option or command that the new policy does not refuse.
 func checkProviderRefreshTree(git toolchainScopeGit, base, head string) ([]string, error) {
 	var problems []string
 	fail := func(format string, args ...any) {
@@ -124,11 +125,17 @@ func checkProviderRefreshTree(git toolchainScopeGit, base, head string) ([]strin
 	for i, old := range before {
 		id, manifestPath := old.m.ID, "adapters/"+old.m.ID+"/adapter.toml"
 		want := old.text
-		if fixture := "tests/fixtures/flags/" + id + ".txt"; changed[fixture] {
-			added, removed, err := providerTreeFlagChange(git, base, head, fixture, id)
-			if err != nil {
-				fail("%s: %v", fixture, err)
-				continue
+		fixture := "tests/fixtures/flags/" + id + ".txt"
+		// The pin updater adds the new commands of the Codex source to the
+		// Codex subcommand fixture, and the reconcile denies them.
+		source := id == "codex" && changed[scopeGuardCodexFixture]
+		if changed[fixture] || source {
+			var added, removed []string
+			if changed[fixture] {
+				if added, removed, err = providerTreeFlagChange(git, base, head, fixture, id); err != nil {
+					fail("%s: %v", fixture, err)
+					continue
+				}
 			}
 			if len(added) > flagReconcileMaxNew {
 				fail("%s: %d new options, more than the %d a refresh classifies", fixture, len(added), flagReconcileMaxNew)
@@ -163,6 +170,13 @@ func checkProviderRefreshTree(git toolchainScopeGit, base, head string) ([]strin
 			for _, sub := range change.gone {
 				if !slices.Contains(change.commands, sub) {
 					fail("%s: the subcommand %s leaves subcommands but does not join deny_commands", manifestPath, sub)
+				}
+			}
+			if source {
+				if hold, err := providerTreeCodexSource(git, base, head, news.DenyCommands); err != nil {
+					return nil, err
+				} else if hold != "" {
+					fail("%s", hold)
 				}
 			}
 			// The reconcile edits only a certified manifest (reconcileFlagsText).
@@ -283,6 +297,43 @@ func providerTreeFlagChange(git toolchainScopeGit, base, head, path, id string) 
 		}
 	}
 	return added, removed, nil
+}
+
+// providerTreeCodexSource checks the Codex subcommand fixture as the pin
+// updater writes it (updateCodexSubcommandFixture). The fixture keeps each
+// name and adds at most flagReconcileMaxCommands names, each of at most
+// flagReconcileMaxNameBytes bytes. A Codex policy set or deny, the new
+// deny_commands list, must name each new name. checkReconciledVerdicts
+// proves that the policy refuses each new deny_commands entry.
+func providerTreeCodexSource(git toolchainScopeGit, base, head string, deny []string) (string, error) {
+	var names [2][]string
+	for i, rev := range []string{base, head} {
+		data, err := providerTreeFile(git, rev, scopeGuardCodexFixture)
+		if err != nil {
+			return "", err
+		}
+		if names[i], err = codexFixtureNames(string(data)); err != nil {
+			return fmt.Sprintf("%s: %v", scopeGuardCodexFixture, err), nil
+		}
+	}
+	for _, name := range names[0] {
+		if !slices.Contains(names[1], name) {
+			return fmt.Sprintf("%s: the command %s leaves the fixture, which needs a person", scopeGuardCodexFixture, name), nil
+		}
+	}
+	added := slices.DeleteFunc(slices.Clone(names[1]), func(name string) bool { return slices.Contains(names[0], name) })
+	if len(added) > flagReconcileMaxCommands {
+		return fmt.Sprintf("%s: %d new commands, more than the %d a refresh classifies", scopeGuardCodexFixture, len(added), flagReconcileMaxCommands), nil
+	}
+	for _, name := range added {
+		switch {
+		case len(name) > flagReconcileMaxNameBytes:
+			return fmt.Sprintf("%s: the new command %.64s... is longer than %d bytes", scopeGuardCodexFixture, name, flagReconcileMaxNameBytes), nil
+		case !codexPolicyClassifies(name) && !slices.Contains(deny, name):
+			return fmt.Sprintf("%s: the new command %s is in no Codex policy set and not in deny_commands", scopeGuardCodexFixture, name), nil
+		}
+	}
+	return "", nil
 }
 
 // providerRefreshNPMPins checks the uncertified provider npm tree as data. The

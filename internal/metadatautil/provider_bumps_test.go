@@ -212,7 +212,8 @@ func TestPlanProviderBumpsHoldsBackOnlyCodexOnUnclassifiedCLISurface(t *testing.
 	mustWriteText(t, policyPath, "version = 1\ncooloff_hours = 72\n[provider.codex]\nchannel = \"stable\"\n[provider.copilot]\nchannel = \"stable\"\n[provider.claude]\nchannel = \"stable\"\n[provider.gemini]\nchannel = \"stable\"\n")
 	mustWriteText(t, fixturePath, codexFixtureText("0.144.1", []string{"update", "exec", "e", "app", "cloud", "cloud-tasks", "stdio-to-uds", "help"}))
 
-	driftedSource := strings.Replace(codexSubcommandSourceFixture, "    Update,\n", "    Update,\n    Danger(DangerCli),\n", 1)
+	// A removed command holds the bump; a new one does not (see below).
+	driftedSource := strings.Replace(codexSubcommandSourceFixture, "    /// Update Codex.\n    Update,\n", "", 1)
 	sourceSHA := codexGitBlobObjectID([]byte(driftedSource))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -258,7 +259,7 @@ func TestPlanProviderBumpsHoldsBackOnlyCodexOnUnclassifiedCLISurface(t *testing.
 	if codex.Changed || codex.TargetVersion != "0.144.1" || codex.Checksums != nil {
 		t.Fatalf("Codex selection = %#v, want held at 0.144.1", codex)
 	}
-	wantHeld := ProviderBumpSkippedRelease{Version: "0.145.0", PublishedAt: "2026-04-01T00:00:00Z", Reason: "unclassified-cli-surface added=[danger] removed=[]"}
+	wantHeld := ProviderBumpSkippedRelease{Version: "0.145.0", PublishedAt: "2026-04-01T00:00:00Z", Reason: "unclassified-cli-surface added=[] removed=[update]"}
 	if len(codex.SkippedReleases) != 1 || codex.SkippedReleases[0] != wantHeld {
 		t.Fatalf("Codex skipped releases = %#v, want [%#v]", codex.SkippedReleases, wantHeld)
 	}
@@ -267,6 +268,17 @@ func TestPlanProviderBumpsHoldsBackOnlyCodexOnUnclassifiedCLISurface(t *testing.
 	}
 	if !plan.HasChanges {
 		t.Fatal("PlanProviderBumps() should still report the Claude change")
+	}
+
+	// A new command moves the pin: the updater adds it to the fixture, and
+	// the flag reconcile denies it.
+	driftedSource = strings.Replace(codexSubcommandSourceFixture, "    Update,\n", "    Update,\n    ZzWorkcellTestNew(ZzWorkcellTestCli),\n", 1)
+	sourceSHA = codexGitBlobObjectID([]byte(driftedSource))
+	if plan, err = PlanProviderBumps(policyPath, dockerfilePath, packageJSONPath, now, sources, server.Client()); err != nil {
+		t.Fatalf("PlanProviderBumps() error = %v", err)
+	}
+	if codex := plan.Providers["codex"]; !codex.Changed || codex.TargetVersion != "0.145.0" || len(codex.SkippedReleases) != 0 {
+		t.Fatalf("Codex selection = %#v, want bump to 0.145.0", codex)
 	}
 
 	// A provenance failure is not a classification result: it stays fatal.

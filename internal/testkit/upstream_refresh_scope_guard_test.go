@@ -456,9 +456,14 @@ func TestUpstreamRefreshScopeGuard(t *testing.T) {
 			wantErr: `line +    "evil-pkg": "1.0.0"`,
 		},
 		{
-			name:    "codex fixture token added",
+			name:    "codex fixture token replaces the stamp",
 			patch:   scopeGuardFilePatch("tests/fixtures/codex-subcommands.txt", "# codex-version: 0.153.2", "newsubcommand"),
-			wantErr: "line +newsubcommand",
+			wantErr: "both change to the same version",
+		},
+		{
+			name:    "codex fixture token removed",
+			patch:   inScope + scopeGuardFilePatch("tests/fixtures/codex-subcommands.txt", "exec", "newsubcommand"),
+			wantErr: "line -exec",
 		},
 		{
 			name: "four-field index header",

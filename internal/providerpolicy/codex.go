@@ -159,8 +159,9 @@ func codex(args []string, s Session, deny, denyCommands []string) error {
 			commandSlots--
 			// Codex dispatches on a known subcommand name; any other word
 			// is prompt text. The fixture check keeps every real subcommand
-			// in one of the three sets, and the provider refresh adds each
-			// new help command to deny_commands.
+			// in one of the three sets or in deny_commands, where the
+			// provider refresh adds each new command of the help or of the
+			// CLI source.
 			switch {
 			case arg == "features":
 				expectFeaturesAction, commandSlots = true, 0

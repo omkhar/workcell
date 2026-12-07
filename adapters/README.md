@@ -76,7 +76,8 @@ has reviewed: each provider policy refuses them in each position where the CLI
 runs a command (`internal/providerpolicy/commands.go`). The inventory
 (`internal/metadatautil/flag_inventory.go`) fails when the CLI help lists a
 command that is in none of the three lists. The provider refresh adds each new
-command to `deny_commands`. To allow a command, move it to `subcommands` or
+command to `deny_commands`. For Codex, it also adds each new name of the CLI
+source in `tests/fixtures/codex-subcommands.txt`. To allow a command, move it to `subcommands` or
 `other_commands` and change the provider policy if it must refuse the command.
 Container smoke runs `scripts/check-flag-inventory.sh`. This script reads the CLI help in the runtime
 image with `--network none` and compares the result with
