@@ -1111,8 +1111,14 @@ jobs:
             linux/arm64 "${ARM64_IMAGE_DIGEST}" "${arm64_digest}" "${arm64_config}"
           tar -xf dist/image-amd64/workcell-amd64.oci.tar -C "${amd64_layout}"
           tar -xf dist/image-arm64/workcell-arm64.oci.tar -C "${arm64_layout}"
-          oras cp --recursive --from-oci-layout "${amd64_layout}@${amd64_digest}" --to-oci-layout "${release_layout}:amd64"
-          oras cp --recursive --from-oci-layout "${arm64_layout}@${arm64_digest}" --to-oci-layout "${release_layout}:arm64"
+          # ORAS finds only the image index of the build in index.json of each
+          # layout. It takes a digest of the nested platform manifest as a
+          # plain blob and stops. --platform selects that manifest from the
+          # index, and the test binds the result to the preflight digest.
+          oras cp --recursive --from-oci-layout "${amd64_layout}@${AMD64_IMAGE_DIGEST}" --platform linux/amd64 --to-oci-layout "${release_layout}:amd64"
+          oras cp --recursive --from-oci-layout "${arm64_layout}@${ARM64_IMAGE_DIGEST}" --platform linux/arm64 --to-oci-layout "${release_layout}:arm64"
+          test "$(oras resolve --oci-layout "${release_layout}:amd64")" = "${amd64_digest}"
+          test "$(oras resolve --oci-layout "${release_layout}:arm64")" = "${arm64_digest}"
           oras manifest index create --oci-layout "${release_layout}:${RELEASE_TAG}" amd64 arm64 >/dev/null
           mkdir -p "${bound}"
           cp "dist/preflight-install/${bundle}" "${bound}/${bundle}"
@@ -1494,15 +1500,25 @@ jobs:
           AMD64_DIGEST: ${{ needs.preflight-amd64-repro.outputs.image_manifest_digest }}
           ARM64_DIGEST: ${{ needs.preflight-arm64-repro.outputs.image_manifest_digest }}
         run: |
+          # ORAS finds only the image index of the build in index.json of each
+          # layout. It takes a digest of the nested platform manifest as a
+          # plain blob and stops. --platform selects that manifest from the
+          # index, and the test binds the result to the preflight digest.
+          amd64_index="$(jq -r '.image_digest' dist/image-amd64/workcell-amd64-handoff.json)"
+          arm64_index="$(jq -r '.image_digest' dist/image-arm64/workcell-arm64-handoff.json)"
           oras cp --recursive --from-oci-layout \
-            "dist/image-amd64/layout@${AMD64_DIGEST}" \
+            "dist/image-amd64/layout@${amd64_index}" \
+            --platform linux/amd64 \
             --to-oci-layout dist/release-image:amd64
           oras cp --recursive --from-oci-layout \
-            "dist/image-arm64/layout@${ARM64_DIGEST}" \
+            "dist/image-arm64/layout@${arm64_index}" \
+            --platform linux/arm64 \
             --to-oci-layout dist/release-image:arm64
           oras manifest index create --oci-layout \
             "dist/release-image:${RELEASE_TAG}" \
             amd64 arm64 >/dev/null
+          test "$(oras resolve --oci-layout dist/release-image:amd64)" = "${AMD64_DIGEST}"
+          test "$(oras resolve --oci-layout dist/release-image:arm64)" = "${ARM64_DIGEST}"
           manifest_json="$(oras manifest fetch --oci-layout "dist/release-image:${RELEASE_TAG}")"
           image_manifests_json="$(jq -c '.manifests' <<<"${manifest_json}")"
           platform_arches="$(jq -r '[.[].platform.architecture] | @json' <<<"${image_manifests_json}")"

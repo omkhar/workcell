@@ -24,6 +24,12 @@ The GitHub Releases page contains old details that are not in this file.
   `workcell-build-inputs.json.sigstore.json` and thus refused five of the nine
   signature files. The test fixture now must equal the asset list of the
   publisher (`internal/testkit/release_outputs_verify_test.go`).
+- The Release workflow now copies each platform image into the release layout
+  with `oras cp --platform` from the image index of the build. It then
+  compares the result with the preflight manifest digest. ORAS 1.3.3 refused the old
+  source, the digest of the nested platform manifest: `the descriptor is not
+  a manifest`. A local run of the same commands with ORAS 1.3.3 shows the
+  failure before and the same index digest after.
 
 ## v1.0.3 - 2026-12-08
 
