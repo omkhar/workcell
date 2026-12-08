@@ -331,9 +331,11 @@ EOF
         ;;
     esac
     test -d "${DETACHED_SESSION_WORKSPACE}"
-    if ! run_workcell_verify session show --id "${DETACHED_SESSION_ID}" >"${DETACHED_SESSION_SHOW_RUNNING_OUT}" 2>&1; then
+    # jq reads this file below, so stderr goes to its own file: a launcher
+    # diagnostic must not make the JSON unreadable.
+    if ! run_workcell_verify session show --id "${DETACHED_SESSION_ID}" >"${DETACHED_SESSION_SHOW_RUNNING_OUT}" 2>"${DETACHED_SESSION_SHOW_RUNNING_OUT}.err"; then
       echo "Expected session show to succeed for a running detached session" >&2
-      cat "${DETACHED_SESSION_SHOW_RUNNING_OUT}" >&2
+      cat "${DETACHED_SESSION_SHOW_RUNNING_OUT}" "${DETACHED_SESSION_SHOW_RUNNING_OUT}.err" >&2
       exit 1
     fi
     grep -q "\"session_id\": \"${DETACHED_SESSION_ID}\"" "${DETACHED_SESSION_SHOW_RUNNING_OUT}"
