@@ -299,9 +299,9 @@ RUN install-provider-packages.sh /opt/workcell/providers-uncertified \
 # second RUN is one set -eu command list, so the pinned-input check reads the
 # commands it runs. scripts/verify-upstream-goose-release.sh checks these pins
 # against the GitHub release digests.
-ARG GOOSE_VERSION=1.61.1
-ARG GOOSE_SHA256_ARM64=fdfe76b53d8aae72753328fe83fef6431b7b1e5847f18e796c989758f7883355
-ARG GOOSE_SHA256_AMD64=d7e11ce10a3b0ff51ae4d5aacd9e5dd9f874f9cafddee651374b20ed310c7c00
+ARG GOOSE_VERSION=1.62.0
+ARG GOOSE_SHA256_ARM64=b82209c4400afb6b0ae325e224224e83317e54e8981891dccc877f05152a3582
+ARG GOOSE_SHA256_AMD64=5ecc265257a7e8d032d6b46ddca654e42b57051bb9da7ea0e821bfae89c2108c
 RUN case "${TARGETARCH}" in \
     arm64) echo aarch64-unknown-linux-musl ;; \
     amd64) echo x86_64-unknown-linux-musl ;; \
