@@ -14,6 +14,16 @@ The GitHub Releases page contains old details that are not in this file.
   had its own container command with no passwd record for the validator UID.
   The tests that run `ssh-keygen` or look up the user failed there, and the
   `v1.0.3` Release run stopped in preflight. The `v1.0.3` tag has no release.
+- The Rust coverage step of the Release preflight now uses the `llvm-tools` of
+  the Rust toolchain. The validator image had only the Debian LLVM 19 tools,
+  which cannot read the profiles that Rust 1.100.1 writes
+  (`scripts/verify-coverage.sh`, `tools/validator/Dockerfile`).
+- `scripts/verify-release-outputs.sh` now expects the signature names that the
+  signing job and the publisher use, such as
+  `workcell-build-inputs.sigstore.json`. It expected
+  `workcell-build-inputs.json.sigstore.json` and thus refused five of the nine
+  signature files. The test fixture now must equal the asset list of the
+  publisher (`internal/testkit/release_outputs_verify_test.go`).
 
 ## v1.0.3 - 2026-12-08
 
