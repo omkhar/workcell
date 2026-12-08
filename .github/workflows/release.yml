@@ -567,31 +567,12 @@ jobs:
           driver-opts: image=${{ steps.pins.outputs.buildkit }}
           version: ${{ steps.pins.outputs.buildx }}
 
+      # The shared lane gives the validator uid a passwd record. The tests need
+      # one for ssh-keygen and for the user lookup of the entry guard.
       - name: Validate repository
-        run: |
-          set -euo pipefail
-          validator_uid="$(id -u)"
-          validator_gid="$(id -g)"
-          validator_home="/tmp/workcell-home-${validator_uid}"
-          validator_cache="${validator_home}/.cache"
-          validator_tmp="${validator_home}/.tmp"
-          docker run --rm \
-            --user "${validator_uid}:${validator_gid}" \
-            --entrypoint /bin/bash \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            -e HOME="${validator_home}" \
-            -e XDG_CACHE_HOME="${validator_cache}" \
-            -e GOCACHE="${validator_cache}/go-build" \
-            -e GOMODCACHE="${validator_cache}/go-mod" \
-            -e CARGO_TARGET_DIR="${validator_cache}/cargo-target" \
-            -e TMPDIR="${validator_tmp}" \
-            "workcell-validator:${RELEASE_COMMIT}" \
-            -lc '
-              set -euo pipefail
-              mkdir -p "${HOME}" "${XDG_CACHE_HOME}" "${GOCACHE}" "${GOMODCACHE}" "${CARGO_TARGET_DIR}" "${TMPDIR}"
-              ./scripts/validate-repo.sh
-            '
+        env:
+          WORKCELL_VALIDATOR_IMAGE: workcell-validator:${{ needs.tag-policy.outputs.release_commit }}
+        run: ./scripts/ci/run-validate-in-validator.sh
 
       - name: Verify host launcher invariants
         run: ./scripts/verify-invariants.sh

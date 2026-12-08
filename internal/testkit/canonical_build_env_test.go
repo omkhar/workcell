@@ -952,7 +952,7 @@ func TestCanonicalBuildEnvironmentScopeAndReachability(t *testing.T) {
 
 	root := repoRoot(t)
 	checks := map[string][]string{
-		".github/workflows/release.yml": {"./scripts/validate-repo.sh"},
+		".github/workflows/release.yml": {"./scripts/ci/run-validate-in-validator.sh"},
 		"scripts/bootstrap-dev.sh":      {`"${ROOT_DIR}/scripts/dev-quick-check.sh"`},
 		"scripts/run-hosted-controls-audit.sh": {
 			`"${ROOT_DIR}/scripts/verify-github-hosted-controls.sh"`,

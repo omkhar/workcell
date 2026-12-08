@@ -5,6 +5,16 @@ This project uses a simple Keep a Changelog format.
 
 The GitHub Releases page contains old details that are not in this file.
 
+## Unreleased
+
+### Fixed
+
+- The `Validate repository` step of the Release preflight now runs
+  `scripts/ci/run-validate-in-validator.sh`, the lane that CI uses. The step
+  had its own container command with no passwd record for the validator UID.
+  The tests that run `ssh-keygen` or look up the user failed there, and the
+  `v1.0.3` Release run stopped in preflight. The `v1.0.3` tag has no release.
+
 ## v1.0.3 - 2026-12-08
 
 ### Added
