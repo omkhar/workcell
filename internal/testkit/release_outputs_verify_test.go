@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	hostrelease "github.com/omkhar/workcell/internal/host/release"
 )
 
 func verifyReleaseOutputsScript(t *testing.T) string {
@@ -107,6 +109,34 @@ func requireSHA256Sum(t *testing.T) {
 	t.Skip("sha256sum is not on the release verifier's trusted path")
 }
 
+// signatureAsset names the signature file of a data asset as the signing job
+// and the publisher do: a .json suffix goes before .sigstore.json is added.
+func signatureAsset(asset string) string {
+	return strings.TrimSuffix(asset, ".json") + ".sigstore.json"
+}
+
+// The verifier once wanted workcell-build-inputs.json.sigstore.json, and this
+// fixture agreed with it, while the publisher uploads
+// workcell-build-inputs.sigstore.json. The fixture must hold exactly the
+// inventory of the publisher.
+func TestReleaseOutputFixtureMatchesPublisherInventory(t *testing.T) {
+	release := defaultRelease()
+	entries, err := os.ReadDir(releaseOutputFixtureFor(t, release))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		got = append(got, entry.Name())
+	}
+	want := hostrelease.ExpectedWorkcellAssetNames(release.tag)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("fixture assets = %q, want the publisher inventory %q", got, want)
+	}
+}
+
 func releaseOutputFixture(t *testing.T) string {
 	t.Helper()
 	return releaseOutputFixtureFor(t, defaultRelease())
@@ -141,7 +171,7 @@ func releaseOutputFixtureFor(t *testing.T, release releaseIdentity) string {
 		}
 		digest := sha256.Sum256(content)
 		lines = append(lines, hex.EncodeToString(digest[:])+"  "+asset)
-		if err := os.WriteFile(path+".sigstore.json", []byte(`{"fixture":true}`), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, signatureAsset(asset)), []byte(`{"fixture":true}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -763,7 +793,7 @@ func assertVerifiedRelease(t *testing.T, release releaseIdentity, assets, cosign
 	wantCosign := make([]string, 0, 12)
 	for _, asset := range release.assets() {
 		path := filepath.Join(assets, asset)
-		wantCosign = append(wantCosign, "verify-blob "+path+" bundle="+path+".sigstore.json")
+		wantCosign = append(wantCosign, "verify-blob "+path+" bundle="+filepath.Join(assets, signatureAsset(asset)))
 	}
 	wantCosign = append(wantCosign,
 		"verify "+release.imageRef(),
