@@ -5,7 +5,7 @@ This project uses a simple Keep a Changelog format.
 
 The GitHub Releases page contains old details that are not in this file.
 
-## Unreleased
+## v1.0.3 - 2026-12-08
 
 ### Added
 
@@ -315,6 +315,13 @@ The fixes are below.
   absolute or has a `..` component. Such a path no longer makes a mask remove
   or replace a host path outside the workspace
   (`internal/testkit/security_boundary_test.go`).
+- Workcell now refuses the Vault CLI token file (`~/.vault-token`) as a
+  credential source. `workcell auth set --source` stops with an error and
+  copies nothing, and an injection policy that names the file is not valid
+  (`internal/host/authstate/authstate_test.go`).
+  `policy/forbidden-host-paths.toml` lists the path, and
+  `scripts/verify-invariants.sh` now requires that file and the conflict-free
+  subset in `AGENTS.md` to name the same entries.
 - The host `git status`, `git add`, `git switch`, `git fetch` and `git push`
   that `publish-pr` runs on a workspace no longer start a second git in a
   nested repository. Thus a program that the Git config of a nested repository
@@ -413,6 +420,12 @@ The fixes are below.
 - The provider pin updater no longer moves a pin back to an older release when
   the cool-off window grows. It keeps the current pin and reports the older
   candidate as held (`current-newer-than-cooled-candidate`).
+
+### Known issues
+
+- On macOS, each `workcell` command prints
+  `/bin/getent: No such file or directory` on stderr, because macOS has no
+  `getent` program. The command continues, and its stdout does not change.
 
 ## v1.0.2 - 2026-08-05
 

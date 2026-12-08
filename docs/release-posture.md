@@ -1,8 +1,10 @@
 # Release posture
 
-The latest release is [`v1.0.2`](https://github.com/omkhar/workcell/releases/tag/v1.0.2).
-It is the first published release in the 1.0 series.
-GitHub reports this release as immutable.
+The [latest release page](https://github.com/omkhar/workcell/releases/latest)
+shows the current release tag.
+[`v1.0.2`](https://github.com/omkhar/workcell/releases/tag/v1.0.2) is the
+first published release in the 1.0 series.
+GitHub reports that release as immutable.
 GitHub also provides a SHA-256 digest for each release asset.
 
 The release workflow rebuilds and verifies each tagged release before publication.
