@@ -105,7 +105,7 @@ func validateTagBinding(tag string, expected TagExpectation, observed GitHubTagB
 	return nil
 }
 
-func expectedWorkcellAssetNames(tag string) []string {
+func ExpectedWorkcellAssetNames(tag string) []string {
 	bundle := "workcell-" + tag + ".tar.gz"
 	return []string{
 		bundle,
@@ -133,7 +133,7 @@ func orderWorkcellAssetPaths(tag string, paths []string) ([]string, error) {
 	if _, err := ClassifyTag(tag); err != nil {
 		return nil, err
 	}
-	expectedNames := expectedWorkcellAssetNames(tag)
+	expectedNames := ExpectedWorkcellAssetNames(tag)
 	if len(expectedNames) != maxReleaseAssetCount {
 		return nil, fmt.Errorf("release asset inventory %s contains %d names, want %d", WorkcellAssetManifestSchemaV1, len(expectedNames), maxReleaseAssetCount)
 	}

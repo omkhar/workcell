@@ -4853,8 +4853,8 @@ func TestCheckValidatorDispatchLoopsRealRepo(t *testing.T) {
 	}
 }
 
-// callerRequiredContractsHappyFiles returns the five-file fixture map that
-// satisfies all fifty caller-required invariants: every caller file carries all
+// callerRequiredContractsHappyFiles returns the four-file fixture map that
+// satisfies all forty caller-required invariants: every caller file carries all
 // ten required needles (joined by newlines so grep-style containment holds).
 // Needle bodies are built from the exported slices so the fixture stays in
 // lockstep with the migration.
@@ -4899,13 +4899,13 @@ func TestCheckCallerRequiredContracts(t *testing.T) {
 			wantErr: "Expected " + root + "/" + runMutationInValidatorRelPath + " to launch validator work under an explicit caller UID/GID with isolated writable state (-e GOCACHE=\"${validator_cache}/go-build\")",
 		},
 		{
-			// The last caller (release.yml) missing the last needle (mkdir -p):
+			// The last caller (job-validate.sh) missing the last needle (mkdir -p):
 			// the final (caller, required) pair fires, proving the full traversal.
-			name: "release workflow missing mkdir needle",
+			name: "last caller missing mkdir needle",
 			mutate: func(files map[string]string) {
-				files[releaseWorkflowRelPath] = strings.Replace(files[releaseWorkflowRelPath], `mkdir -p "${HOME}" "${XDG_CACHE_HOME}" "${GOCACHE}" "${GOMODCACHE}" "${CARGO_TARGET_DIR}" "${TMPDIR}"`+"\n", "", 1)
+				files[jobValidateRelPath] = strings.Replace(files[jobValidateRelPath], `mkdir -p "${HOME}" "${XDG_CACHE_HOME}" "${GOCACHE}" "${GOMODCACHE}" "${CARGO_TARGET_DIR}" "${TMPDIR}"`+"\n", "", 1)
 			},
-			wantErr: "Expected " + root + "/" + releaseWorkflowRelPath + " to launch validator work under an explicit caller UID/GID with isolated writable state (mkdir -p \"${HOME}\" \"${XDG_CACHE_HOME}\" \"${GOCACHE}\" \"${GOMODCACHE}\" \"${CARGO_TARGET_DIR}\" \"${TMPDIR}\")",
+			wantErr: "Expected " + root + "/" + jobValidateRelPath + " to launch validator work under an explicit caller UID/GID with isolated writable state (mkdir -p \"${HOME}\" \"${XDG_CACHE_HOME}\" \"${GOCACHE}\" \"${GOMODCACHE}\" \"${CARGO_TARGET_DIR}\" \"${TMPDIR}\")",
 		},
 		{
 			// caller-outer ordering: when the FIRST caller is entirely missing
@@ -4965,17 +4965,17 @@ func TestCheckCallerRequiredContracts(t *testing.T) {
 }
 
 // TestCheckCallerRequiredContractsCount asserts the generated check list contains
-// exactly fifty invariants: five caller files × ten required needles.
+// exactly forty invariants: four caller files × ten required needles.
 func TestCheckCallerRequiredContractsCount(t *testing.T) {
 	got := len(callerRequiredContractsChecks("/repo"))
-	const want = 50
+	const want = 40
 	if got != want {
 		t.Fatalf("callerRequiredContractsChecks(...) has %d checks, want %d", got, want)
 	}
 }
 
-// TestCheckCallerRequiredContractsRealRepo asserts that the five real caller
-// files in this repository satisfy all fifty caller-required invariants.  This is
+// TestCheckCallerRequiredContractsRealRepo asserts that the four real caller
+// files in this repository satisfy all forty caller-required invariants.  This is
 // the key guard against a mis-transcribed needle or a wrong target file: if any
 // Go needle diverges from the actual file contents, this test fails with the
 // guard's stderr message.

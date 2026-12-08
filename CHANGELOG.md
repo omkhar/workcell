@@ -5,6 +5,36 @@ This project uses a simple Keep a Changelog format.
 
 The GitHub Releases page contains old details that are not in this file.
 
+## Unreleased
+
+### Fixed
+
+- The `Validate repository` step of the Release preflight now runs
+  `scripts/ci/run-validate-in-validator.sh`, the lane that CI uses. The step
+  had its own container command with no passwd record for the validator UID.
+  The tests that run `ssh-keygen` or look up the user failed there, and the
+  `v1.0.3` Release run stopped in preflight. The `v1.0.3` tag has no release.
+- The Rust coverage step of the Release preflight now uses the `llvm-tools` of
+  the Rust toolchain. The validator image had only the Debian LLVM 19 tools,
+  which cannot read the profiles that Rust 1.100.1 writes
+  (`scripts/verify-coverage.sh`, `tools/validator/Dockerfile`).
+- `scripts/verify-release-outputs.sh` now expects the signature names that the
+  signing job and the publisher use, such as
+  `workcell-build-inputs.sigstore.json`. It expected
+  `workcell-build-inputs.json.sigstore.json` and thus refused five of the nine
+  signature files. The test fixture now must equal the asset list of the
+  publisher (`internal/testkit/release_outputs_verify_test.go`).
+- The Release workflow now copies each platform image into the release layout
+  with `oras cp --platform` from the image index of the build. It then
+  compares the result with the preflight manifest digest. ORAS 1.3.3 refused the old
+  source, the digest of the nested platform manifest: `the descriptor is not
+  a manifest`. A local run of the same commands with ORAS 1.3.3 shows the
+  failure before and the same index digest after.
+- The Release workflow now removes the empty `ingest` directory that ORAS
+  leaves in the release layout before it makes the handoff archive. The
+  signing job accepts only `oci-layout`, `index.json` and `blobs` in that
+  archive, and thus refused it.
+
 ## v1.0.3 - 2026-12-08
 
 ### Added

@@ -179,7 +179,7 @@ func writeAssets(t *testing.T, tag string) ([]string, map[string][]byte) {
 	t.Helper()
 	paths, content := make([]string, 0, maxReleaseAssetCount), make(map[string][]byte, maxReleaseAssetCount)
 	root := t.TempDir()
-	for index, name := range expectedWorkcellAssetNames(tag) {
+	for index, name := range ExpectedWorkcellAssetNames(tag) {
 		value := []byte(fmt.Sprintf("sealed asset %02d: %s\n", index, name))
 		path := filepath.Join(root, name)
 		if err := os.WriteFile(path, value, 0o600); err != nil {
@@ -327,7 +327,7 @@ func TestPublisherDoesNotMaskOtherImmutablePermissionDenialsAfterHostedControlsP
 func TestPublisherReplacesExpectedStaleDraftAsset(t *testing.T) {
 	const tag, repository = "v1.0.0", "example/workcell"
 	paths, _ := writeAssets(t, tag)
-	id, name, size, state := int64(99), expectedWorkcellAssetNames(tag)[0], int64(0), "starter"
+	id, name, size, state := int64(99), ExpectedWorkcellAssetNames(tag)[0], int64(0), "starter"
 	client := &publisherClient{
 		t: t, tag: tag, repository: repository, token: "token", releaseID: 42, draft: true, existing: true,
 		assets: []githubReleaseAsset{{ID: &id, Name: &name, Size: &size, State: &state}}, uploaded: make(map[string][]byte),

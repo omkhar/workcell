@@ -177,7 +177,7 @@ RUN mapfile -t debian_bootstrap_pins < /usr/local/share/workcell/debian-bootstra
     -o /tmp/rustup-init \
   && echo "${rustup_sha256}  /tmp/rustup-init" | sha256sum -c - \
   && chmod 0755 /tmp/rustup-init \
-  && /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_VERSION}" --component rustfmt --component clippy --no-modify-path \
+  && /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_VERSION}" --component rustfmt --component clippy --component llvm-tools --no-modify-path \
   && ln -sf /usr/local/go/bin/go /usr/local/bin/go \
   && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
   && ln -sf /usr/local/cargo/bin/cargo /usr/local/bin/cargo \

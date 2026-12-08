@@ -102,9 +102,16 @@ run_cosign() {
   )
 }
 
+# The signing job and the publisher drop a .json suffix before .sigstore.json:
+# workcell-build-inputs.json has workcell-build-inputs.sigstore.json.
+signature_asset_name() {
+  printf '%s.sigstore.json\n' "${1%.json}"
+}
+
 verify_blob_signature() {
   local asset="$1"
-  local signature="${asset}.sigstore.json"
+  local signature=""
+  signature="$(signature_asset_name "${asset}")"
 
   run_cosign verify-blob "${ASSETS_DIR}/${asset}" \
     --bundle "${ASSETS_DIR}/${signature}" \
@@ -270,7 +277,7 @@ main() {
   SIGNATURE_ASSETS=()
   CHECKSUM_ASSETS=()
   for asset in "${DATA_ASSETS[@]}"; do
-    SIGNATURE_ASSETS+=("${asset}.sigstore.json")
+    SIGNATURE_ASSETS+=("$(signature_asset_name "${asset}")")
     [[ "${asset}" == "SHA256SUMS" ]] || CHECKSUM_ASSETS+=("${asset}")
   done
 
