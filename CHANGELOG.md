@@ -30,6 +30,10 @@ The GitHub Releases page contains old details that are not in this file.
   source, the digest of the nested platform manifest: `the descriptor is not
   a manifest`. A local run of the same commands with ORAS 1.3.3 shows the
   failure before and the same index digest after.
+- The Release workflow now removes the empty `ingest` directory that ORAS
+  leaves in the release layout before it makes the handoff archive. The
+  signing job accepts only `oci-layout`, `index.json` and `blobs` in that
+  archive, and thus refused it.
 
 ## v1.0.3 - 2026-12-08
 

@@ -1532,6 +1532,9 @@ jobs:
 
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
           printf '%s@%s\n' "${IMAGE_NAME}" "${digest}" > dist/workcell-image.digest
+          # ORAS leaves an empty ingest directory in a layout that it writes.
+          # The signing job accepts only oci-layout, index.json and blobs.
+          [[ ! -d dist/release-image/ingest ]] || rmdir dist/release-image/ingest
           tar -cf dist/workcell-release-image.oci.tar -C dist/release-image .
 
       - name: Select independently bound release subjects
