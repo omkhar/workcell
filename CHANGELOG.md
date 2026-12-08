@@ -5,7 +5,11 @@ This project uses a simple Keep a Changelog format.
 
 The GitHub Releases page contains old details that are not in this file.
 
-## Unreleased
+## v1.0.4 - 2026-12-09
+
+The `v1.0.3` tag did not produce a published release. This release replaces
+it and has all changes of the `v1.0.3` section. Workcell preserves the failed
+tag.
 
 ### Fixed
 
@@ -36,6 +40,9 @@ The GitHub Releases page contains old details that are not in this file.
   archive, and thus refused it.
 
 ## v1.0.3 - 2026-12-08
+
+The `v1.0.3` attempt did not produce a published release. The Release run
+stopped in preflight, before a build job or a publish job started.
 
 ### Added
 
