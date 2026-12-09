@@ -5,7 +5,7 @@
   "description": "Pinned npm Gemini CLI dependency for Workcell runtime builds",
   "license": "Apache-2.0",
   "dependencies": {
-    "@google/gemini-cli": "0.72.0"
+    "@google/gemini-cli": "0.72.1"
   },
   "overrides": {
     "@tootallnate/once": "3.0.1",

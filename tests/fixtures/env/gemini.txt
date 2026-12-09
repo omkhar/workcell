@@ -1,5 +1,5 @@
 # Environment variables that the PINNED Gemini CLI bundle reads. The stamp must equal the pin.
-# gemini-version: 0.72.0
+# gemini-version: 0.72.1
 # Regenerate: workcell-citools env-inventory write. A new line is "unclassified" until classified.
 # Lines are tab-separated. KIND is name, family ("*" marks a computed part) or dynamic (a
 # use that names no variable, then its count of uses). CLASS is pinned (the provider wrapper
@@ -595,7 +595,7 @@ dynamic	prototype written	recorded	59	665e5ba6b41d
 dynamic	r.env	object-env	1	9815c40eef89
 dynamic	r.i handed out	recorded	1	55986cbaf3d7
 dynamic	req.env	object-env	3	4982d6439421
-dynamic	require(...)	recorded	108	2c60976d8368
+dynamic	require(...)	recorded	109	4fe2c804982a
 dynamic	return env ;	recorded	5	382f2d51a15d
 dynamic	return npmRunPathEnv() ;	recorded	1	24fdc2be2d42
 dynamic	s.i handed out	recorded	1	b8160cd0b0b9
