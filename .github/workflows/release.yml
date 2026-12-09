@@ -1289,6 +1289,15 @@ jobs:
           echo "RELEASE_SOURCE_ROOT=dist/release-source" >> "${GITHUB_ENV}"
           ./scripts/generate-build-input-manifest.sh dist/workcell-build-inputs.json
 
+      # verify-upstream-codex-release.sh checks the upstream signature with
+      # cosign. Its trusted PATH has /usr/local/bin, not the installer path.
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: ${{ steps.pins.outputs.cosign }}
+
+      - name: Expose cosign in trusted system path
+        run: sudo install -m 0755 "$(command -v cosign)" /usr/local/bin/cosign
+
       - name: Re-verify pinned upstreams from archived source tree
         env:
           GITHUB_TOKEN: ${{ github.token }}

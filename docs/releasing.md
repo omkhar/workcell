@@ -492,7 +492,8 @@ you will tag:
 CI runs the `pr-parity` profile only. The release-preflight profile also runs
 the pin check, the coverage check, the mutation score, and the release bundle
 check. A fault in one of them stops the `Release` workflow after the tag is
-pushed, and the tag is then lost. The `v1.0.3` tag was lost in that way.
+pushed, and the tag is then lost. The `v1.0.3` tag and the `v1.0.4` tag were
+lost in that way.
 The profile makes many GitHub API requests. If it stops at the API rate limit,
 set `WORKCELL_GITHUB_API_TOKEN_FILE` to a private file that holds a token.
 

@@ -5,11 +5,26 @@ This project uses a simple Keep a Changelog format.
 
 The GitHub Releases page contains old details that are not in this file.
 
+## v1.0.5 - 2026-12-09
+
+The `v1.0.3` and `v1.0.4` tags did not produce a published release. This
+release replaces them and has all changes of the `v1.0.3` and `v1.0.4`
+sections. Workcell preserves the failed tags.
+
+### Fixed
+
+- The assembly job of the Release workflow now installs cosign and puts it in
+  `/usr/local/bin` before it verifies the pinned upstreams again.
+  `scripts/verify-upstream-codex-release.sh` needs cosign on its trusted PATH.
+  The job had no cosign, and the `v1.0.4` Release run stopped there. A test now
+  fails if a release job runs that script before it installs cosign
+  (`internal/host/release/output_verification_workflow_test.go`).
+
 ## v1.0.4 - 2026-12-09
 
-The `v1.0.3` tag did not produce a published release. This release replaces
-it and has all changes of the `v1.0.3` section. Workcell preserves the failed
-tag.
+The `v1.0.4` attempt did not produce a published release. The Release run
+stopped in the assembly job, before the signing job or a publish job started.
+It replaced the `v1.0.3` tag, which has no release.
 
 ### Fixed
 
