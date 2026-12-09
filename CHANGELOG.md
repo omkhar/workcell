@@ -5,6 +5,18 @@ This project uses a simple Keep a Changelog format.
 
 The GitHub Releases page contains old details that are not in this file.
 
+## Unreleased
+
+### Added
+
+- Bot merge waits until each Go module and npm package that a Dependabot PR
+  moves to is 7 days old, the `cooldown` of `.github/dependabot.yml`.
+  Dependabot opens a security update at once, so it skips that cooldown
+  (`internal/metadatautil/bot_merge_cooloff_test.go`).
+- Bot merge checks a PR opened before its branch ruleset changed. The bot that
+  opened it must force-push the branch after that change, as
+  `@dependabot recreate` does (`internal/metadatautil/bot_merge_test.go`).
+
 ## v1.0.5 - 2026-12-09
 
 The `v1.0.3` and `v1.0.4` tags did not produce a published release. This
@@ -89,13 +101,6 @@ stopped in preflight, before a build job or a publish job started.
 - `bot_merge_rulesets` pins the `upstream-refresh-writers` and
   `dependabot-writers` rulesets, so bot merge can merge green bot PRs
   (`policy/github-hosted-controls.toml`).
-- Bot merge waits until each Go module and npm package that a Dependabot PR
-  moves to is 7 days old, the `cooldown` of `.github/dependabot.yml`.
-  Dependabot opens a security update at once, so it skips that cooldown
-  (`internal/metadatautil/bot_merge_cooloff_test.go`).
-- Bot merge checks a PR opened before its branch ruleset changed. The bot that
-  opened it must force-push the branch after that change, as
-  `@dependabot recreate` does (`internal/metadatautil/bot_merge_test.go`).
 - `--target apple-container` selects the preview-only
   `local_vm/apple-container/per-session-vm` target. On Apple Silicon macOS 27
   or later, `--dry-run` prints a reviewed plan and `--doctor` prints
