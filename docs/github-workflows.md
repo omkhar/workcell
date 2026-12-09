@@ -776,11 +776,14 @@ It merges a PR of `dependabot[bot]` (user 49699333) or `workcell-upstream-refres
 - The PR is open, ready, based on `main`, from a branch of this repository named for its bot, and not labeled `needs-human-review`.
   A refresh PR can carry that label when each label event of it came from the App, because the scope check below runs again.
 - A ruleset pinned in `bot_merge_rulesets` of `policy/github-hosted-controls.toml` guards the branch, since GitHub signs writers' API commits too.
-  It is active, older than the PR, and its update rule refuses fetch and merge (`internal/metadatautil/bot_merge.go`).
+  It is active and its update rule refuses fetch and merge (`internal/metadatautil/bot_merge.go`).
+  It is older than the PR, or older than the last force push of the bot that opened the PR.
   The latest completed audit of `main` passed on its head since that ruleset changed (`internal/metadatautil/hostedcontrols_audit_gate.go`).
 - Each commit has a `valid` signature. A one-parent commit has the bot as author and `web-flow` (user 19864447) as committer.
   Each merge is the clean `git merge-tree` result of a parent and a commit of `main`.
 - The change from the merge base passes the provider or toolchain scope guard, or the Dependabot rules.
+- Each release that a Dependabot PR moves to is older than the cool-off of 7 days.
+  This is the `cooldown` of `.github/dependabot.yml`, and a test keeps the two equal.
 - No latest review requests changes, no review thread is open, and the checks pass, when read and again before the merge.
 - Each required check is a job that passed, and no job, other check run, or status failed or still runs.
   A job counts in the latest run of a `pull_request` or `pull_request_target` workflow on `main` for this PR alone.
@@ -792,6 +795,18 @@ The Dependabot rules allow a newer module release in a `require` of `go.mod`, it
 They also allow a bump of the `tools/markdownlint` npm tree.
 A PR that changes `.github/workflows/`, such as an action bump, waits for a person, as the App lacks the Workflows permission.
 A PR behind `main` gets a branch update; otherwise the job merges the checked head, one PR a run.
+
+Dependabot opens a version update only after its cooldown, but it opens a security update at once.
+So bot merge reads the release time of each moved Go module and npm package (`internal/metadatautil/bot_merge_cooloff.go`).
+It reads the Go module proxy and the npm registry.
+A PR waits until its newest release is 7 days old, and then merges with no person.
+A PR also waits when a release time cannot be read.
+
+The npm registry sets the release time at publication.
+The Go module proxy gives the commit time, which the module author sets.
+Dependabot reads the same time for its own cooldown.
+Dependabot has no security updates for images, so an image bump comes only on its schedule.
+Bot merge does not read the age of an image.
 
 Bot merge reads the markdownlint tree as JSON (`internal/metadatautil/bot_merge_npm.go`).
 Its `package.json` may move only its exact direct pins, and only up.
@@ -810,7 +825,6 @@ The validator image and the dev-tools installer read the version from that tree.
 ### Bot merge administrator steps
 
 Bot merge holds each PR until steps 2 and 3, and GitHub refuses App merges until step 1 (`internal/metadatautil/bot_merge.go`).
-It also holds a PR opened before the last change of its branch ruleset, so a person closes or recreates that PR.
 
 1. On `main-review` (14248109), add this bypass actor:
    `{"actor_id": 5150266, "actor_type": "Integration", "bypass_mode": "pull_request"}`.
@@ -818,6 +832,11 @@ It also holds a PR opened before the last change of its branch ruleset, so a per
 2. Create the rulesets that `bot_merge_rulesets` in `policy/github-hosted-controls.toml` describes.
 3. Pin their IDs there in a PR; the hosted-controls audit then checks each one.
    Bot merge waits until that audit passes on the head of `main`.
+
+Bot merge also holds a PR opened before the last change of its branch ruleset.
+To release that PR, comment `@dependabot recreate` on it.
+The force push of Dependabot then comes after the ruleset change, so bot merge checks the PR again.
+The push must come at least 10 minutes after that change.
 
 ## Validator identity
 

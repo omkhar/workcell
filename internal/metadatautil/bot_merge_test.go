@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 )
 
 var (
+	bmNow        = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	bmDependabot = botMergeUser{"dependabot[bot]", botMergeDependabotID}
 	bmApp        = botMergeUser{"workcell-upstream-refresh[bot]", botMergeRefreshBotID}
 	bmBumped     = strings.Replace(bmGoMod, "a v1.0.0", "a v1.1.0", 1)
@@ -110,7 +112,7 @@ func TestBotMergeScope(t *testing.T) {
 	r, base := newBMRepo(t, nil)
 	r.git("update-index", "--chmod=+x", "go.mod")
 	r.git("commit", "-q", "-m", "x")
-	if hold, err := (BotMerge{Root: r.root}).scope("dependabot", base, r.git("rev-parse", "HEAD")); err != nil || !strings.Contains(hold, "go.mod is out") {
+	if hold, _, err := (BotMerge{Root: r.root}).scope("dependabot", base, r.git("rev-parse", "HEAD")); err != nil || !strings.Contains(hold, "go.mod is out") {
 		t.Errorf("a mode change: scope() = (%q, %v)", hold, err)
 	}
 	files := map[string]string{}
@@ -123,7 +125,7 @@ func TestBotMergeScope(t *testing.T) {
 	}
 	r, base = newBMRepo(t, files)
 	bump := map[string]string{"go.mod": regexp.MustCompile(`(?m)^toolchain go.*$`).ReplaceAllString(files["go.mod"], "toolchain go1.99.1")}
-	if hold, err := (BotMerge{Root: r.root}).scope("toolchain", base, r.commit(base, bump)); hold != "" || err != nil {
+	if hold, _, err := (BotMerge{Root: r.root}).scope("toolchain", base, r.commit(base, bump)); hold != "" || err != nil {
 		t.Errorf("a toolchain bump: scope() = (%q, %v)", hold, err)
 	}
 }
@@ -181,10 +183,11 @@ func TestBotMergeNPMScope(t *testing.T) {
     },
     "node_modules/markdownlint-cli": {`
 	for name, tc := range map[string]struct {
-		change map[string]string
-		want   string
+		change  map[string]string
+		want    string
+		release botMergeRelease // a release that the cool-off must check
 	}{
-		"merges a direct bump": {change: good},
+		"merges a direct bump": {change: good, release: botMergeRelease{"npm", "markdownlint-cli", to}},
 		"holds a lock that disagrees with the pin": {change: map[string]string{"tools/markdownlint/package-lock.json": entry.ReplaceAllString(lock, `"node_modules/markdownlint-cli": {
       "version": "`+to+`",
       "resolved": "https://registry.npmjs.org/markdownlint-cli/-/markdownlint-cli-`+to+`.tgz",
@@ -192,8 +195,8 @@ func TestBotMergeNPMScope(t *testing.T) {
 		"merges a transitive bump alone": {change: map[string]string{"tools/markdownlint/package-lock.json": transitive.ReplaceAllString(lock, `"node_modules/ignore": {
       "version": "99.0.0",
       "resolved": "https://registry.npmjs.org/ignore/-/ignore-99.0.0.tgz",
-      "integrity": "`+integrity+`",`)}},
-		"merges a new transitive package":    {change: with("tools/markdownlint/package-lock.json", `"node_modules/markdownlint-cli": {`, newEntry)},
+      "integrity": "`+integrity+`",`)}, release: botMergeRelease{"npm", "ignore", "99.0.0"}},
+		"merges a new transitive package":    {change: with("tools/markdownlint/package-lock.json", `"node_modules/markdownlint-cli": {`, newEntry), release: botMergeRelease{"npm", "zz-new", "1.0.0"}},
 		"holds another registry":             {change: with("tools/markdownlint/package-lock.json", "https://registry.npmjs.org/markdownlint-cli/", "https://evil.example/markdownlint-cli/"), want: "not its npm registry tarball"},
 		"holds a tarball of another package": {change: with("tools/markdownlint/package-lock.json", "markdownlint-cli/-/markdownlint-cli-"+to, "markdownlint-cli/-/evil-"+to), want: "not its npm registry tarball"},
 		"holds an install script": {change: with("tools/markdownlint/package-lock.json", `"integrity": "`+integrity+`",`, `"integrity": "`+integrity+`",
@@ -214,9 +217,12 @@ func TestBotMergeNPMScope(t *testing.T) {
 			start := maps.Clone(files)
 			start["runtime/container/providers/package-lock.json"] = "{\"a\": 1}\n"
 			r, base := newBMRepo(t, start)
-			hold, err := (BotMerge{Root: r.root}).scope("dependabot", base, r.commit(base, tc.change))
+			hold, releases, err := (BotMerge{Root: r.root}).scope("dependabot", base, r.commit(base, tc.change))
 			if err != nil || (tc.want == "") != (hold == "") || !strings.Contains(hold, tc.want) {
 				t.Errorf("scope() = (%q, %v), want a hold with %q", hold, err, tc.want)
+			}
+			if tc.release != (botMergeRelease{}) && !slices.Contains(releases, tc.release) {
+				t.Errorf("scope() releases = %v, want %v in them", releases, tc.release)
 			}
 		})
 	}
@@ -246,11 +252,20 @@ type bmHub struct {
 	same       []botMergePR     // every PR of the branch
 	bodies     map[string]string
 	reads      map[string]int
+	released   time.Time // the release time that the module proxy gives
+	proxy      int       // a status of the module proxy other than 200
 }
 
 func (h *bmHub) serve(w http.ResponseWriter, req *http.Request) {
 	body, _ := io.ReadAll(req.Body)
 	call, sha, pull := req.Method+" "+req.URL.Path, h.pr.Head.SHA, "/repos/o/r/pulls/7"
+	if version, ok := map[string]string{"/proxy/example.com/a/@v/v1.1.0.info": "v1.1.0", "/proxy/example.com/b/@v/v1.2.0.info": "v1.2.0"}[req.URL.Path]; ok {
+		if h.proxy != 0 {
+			w.WriteHeader(h.proxy)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Version": version, "Time": h.released})
+		return
+	}
 	h.bodies[call] += string(body)
 	h.reads[call]++
 	pr, list := h.pr, []botMergePR{h.pr}
@@ -307,13 +322,15 @@ func (h *bmHub) start(root string) (BotMerge, *bytes.Buffer) {
 	server := httptest.NewServer(http.HandlerFunc(h.serve))
 	h.t.Cleanup(server.Close)
 	h.bodies, h.reads, h.node, h.same, h.pinned = map[string]string{}, map[string]int{}, bmNode(7, "", ""), []botMergePR{h.pr}, map[string][]int64{"dependabot-writers": {3}, "upstream-refresh-writers": {3}}
+	h.released = bmNow.Add(-botMergeCoolOff - time.Second)
 	h.rules = []map[string]any{{"type": "deletion", "ruleset_id": 5}, {"type": "creation", "ruleset_id": 3}, {"type": "update", "ruleset_id": 3}} // 5 is never read
 	h.rulesets = map[string]map[string]any{bmSet: {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{5, "RepositoryRole"}, {botMergeRefreshAppID, "Integration"}}},
 		"GET /repos/o/r/rulesets/4": {"enforcement": "active", "updated_at": "2026-01-01T00:00:00Z", "bypass_actors": []botMergeActor{{1, "Team"}}}}
 	h.audits = []hostedAuditRun{{Path: hostedAuditWorkflow, Event: "push", Branch: "main", SHA: h.main, Status: "completed", Conclusion: "success", Started: time.Unix(19e8, 0)}}
 	var out bytes.Buffer
 	client := BotMergeClient{server.URL, "token", server.Client()}
-	return BotMerge{Repo: "o/r", Root: root, Required: []string{"Validate repository"}, Rulesets: h.pinned, Read: client, Write: client, Out: &out}, &out
+	return BotMerge{Repo: "o/r", Root: root, Required: []string{"Validate repository"}, Rulesets: h.pinned, Read: client, Write: client, Out: &out,
+		NPM: server.URL + "/npm", GoProxy: server.URL + "/proxy", Registry: server.Client(), Now: func() time.Time { return bmNow }}, &out
 }
 
 // bmNode is the GraphQL answer on the reviews and threads of PR number.
@@ -351,6 +368,16 @@ func bmCommit(sha string, author botMergeUser, parents ...string) botMergeCommit
 		c.Parents = append(c.Parents, struct{ SHA string }{parent})
 	}
 	return c
+}
+
+// bmForcePush makes the ruleset newer than the PR and the audit newer than the
+// ruleset, and adds a force push of actor at the time at.
+func bmForcePush(actor botMergeUser, at string) func(*bmHub) {
+	return func(h *bmHub) {
+		h.rulesets[bmSet]["updated_at"] = "2034-01-01T00:00:00Z"
+		h.audits[0].Started = time.Date(2034, 6, 1, 0, 0, 0, 0, time.UTC)
+		h.events = append(h.events, map[string]any{"event": "head_ref_force_pushed", "actor": actor, "created_at": at})
+	}
 }
 
 func TestBotMergeMerge(t *testing.T) {
@@ -429,10 +456,28 @@ func TestBotMergeMerge(t *testing.T) {
 			h.rules[2]["ruleset_id"], h.pinned["dependabot-writers"], h.rulesets["GET /repos/o/r/rulesets/4"] = 4, []int64{3, 4}, maps.Clone(h.rulesets[bmSet])
 			h.rulesets["GET /repos/o/r/rulesets/4"]["updated_at"] = "2031-01-01T00:00:00Z"
 		}, want: "no hosted-controls audit has run since"},
-		"holds an audit of another commit":                   {edit: func(h *bmHub) { h.audits[0].SHA = strings.Repeat("e", 40) }, want: "did not run on the head of main"},
-		"holds a long audit list":                            {edit: func(h *bmHub) { h.hidden["audits"] = 1 }, want: "more than one page"},
-		"holds a failed audit":                               {edit: func(h *bmHub) { h.audits[0].Conclusion = "failure" }, want: "audit of main did not pass"},
-		"holds a ruleset newer than the PR":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["updated_at"] = "2034-01-01T00:00:00Z" }, want: "no pinned, active ruleset"},
+		"holds an audit of another commit":                          {edit: func(h *bmHub) { h.audits[0].SHA = strings.Repeat("e", 40) }, want: "did not run on the head of main"},
+		"holds a long audit list":                                   {edit: func(h *bmHub) { h.hidden["audits"] = 1 }, want: "more than one page"},
+		"holds a failed audit":                                      {edit: func(h *bmHub) { h.audits[0].Conclusion = "failure" }, want: "audit of main did not pass"},
+		"holds a ruleset newer than the PR":                         {edit: func(h *bmHub) { h.rulesets[bmSet]["updated_at"] = "2034-01-01T00:00:00Z" }, want: "no pinned, active ruleset"},
+		"merges after a force push of the bot past a newer ruleset": {edit: bmForcePush(bmDependabot, "2035-01-01T00:00:00Z"), want: "merged", call: merge},
+		"holds a force push of a person past a newer ruleset":       {edit: bmForcePush(botMergeUser{"omkhar", 1}, "2035-01-01T00:00:00Z"), want: "or than its last force push by the bot"},
+		"holds a force push of the bot before a newer ruleset":      {edit: bmForcePush(bmDependabot, "2033-06-01T00:00:00Z"), want: "or than its last force push by the bot"},
+		"holds a force push of the bot just after the ruleset":      {edit: bmForcePush(bmDependabot, "2034-01-01T00:05:00Z"), want: "or than its last force push by the bot"},
+		"holds a force push of the App on a Dependabot branch":      {edit: bmForcePush(bmApp, "2035-01-01T00:00:00Z"), want: "or than its last force push by the bot"},
+		"holds a force push with no actor": {edit: func(h *bmHub) {
+			bmForcePush(bmDependabot, "2035-01-01T00:00:00Z")(h)
+			delete(h.events[len(h.events)-1], "actor")
+		}, want: "or than its last force push by the bot"},
+		"holds a force push of the bot in a long event list": {edit: func(h *bmHub) {
+			bmForcePush(bmDependabot, "2035-01-01T00:00:00Z")(h)
+			h.events = append(h.events, make([]map[string]any, 99)...)
+		}, want: "or than its last force push by the bot"},
+		"waits out the cool-off of a young release": {edit: func(h *bmHub) { h.released = bmNow.Add(-time.Hour) },
+			want: "waiting: the cool-off of go example.com/a v1.1.0 ends at 2026-06-07T23:00:00Z"},
+		"waits when the module proxy fails":                  {edit: func(h *bmHub) { h.proxy = http.StatusNotFound }, want: "waiting: the release time of go example.com/a v1.1.0 cannot be read: HTTP 404"},
+		"waits when the release time is missing":             {edit: func(h *bmHub) { h.released = time.Time{} }, want: "cannot be read: no release time"},
+		"checks a bumped module of a require block":          {files: map[string]string{"go.mod": strings.Replace(bmGoMod, "b v1.0.0", "b v1.2.0", 1)}, edit: func(h *bmHub) { h.released = bmNow.Add(-time.Hour) }, want: "waiting: the cool-off of go example.com/b v1.2.0"},
 		"holds a ruleset not enforced":                       {edit: func(h *bmHub) { h.rulesets[bmSet]["enforcement"] = "evaluate" }, want: "no pinned, active ruleset older than the PR"},
 		"holds a ruleset a writer bypasses":                  {edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{1, "Team"}} }, want: "no pinned, active ruleset older than the PR"},
 		"merges past the bypass of Dependabot":               {edit: func(h *bmHub) { h.rulesets[bmSet]["bypass_actors"] = []botMergeActor{{29110, "Integration"}} }, want: "merged", call: merge},

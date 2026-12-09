@@ -49,7 +49,8 @@ func botMergeNPMFile(path string) (string, bool) {
 // is no line format: the manifest moves only its direct pins, and up; the
 // lockfile matches it, and each new or moved package is a registry tarball
 // with a sha512, no install script, and no older version than before.
-func (b BotMerge) npmScope(dir, base, head string) (string, error) {
+// It adds each new or moved package to releases.
+func (b BotMerge) npmScope(dir, base, head string, releases *[]botMergeRelease) (string, error) {
 	read := func(rev, file string) (map[string]any, string, error) {
 		out, err := b.run("show", "--end-of-options", rev+":"+dir+"/"+file)
 		if err != nil {
@@ -111,31 +112,34 @@ func (b BotMerge) npmScope(dir, base, head string) (string, error) {
 		if path == "" || reflect.DeepEqual(oldPackages[path], entry) {
 			continue
 		}
-		if hold := npmEntry(dir, path, entry, oldPackages[path]); hold != "" {
+		name, version, hold := npmEntry(dir, path, entry, oldPackages[path])
+		if hold != "" {
 			return hold, nil
 		}
+		*releases = append(*releases, botMergeRelease{"npm", name, version})
 	}
 	return "", nil
 }
 
-// npmEntry checks one new or changed lockfile package.
-func npmEntry(dir, path string, raw, oldRaw any) string {
+// npmEntry checks one new or changed lockfile package, and returns its name
+// and version.
+func npmEntry(dir, path string, raw, oldRaw any) (name, version, hold string) {
 	where := fmt.Sprintf("%s/package-lock.json: %q", dir, path)
 	entry, ok := raw.(map[string]any)
 	cut := strings.LastIndex(path, "node_modules/")
 	if !ok || cut < 0 || !botMergeNPMPathRE.MatchString(path[:cut+len("node_modules/")]) || botMergeNPMPathRE.FindString(path) != path[:cut+len("node_modules/")] {
-		return where + " is not a node_modules package"
+		return "", "", where + " is not a node_modules package"
 	}
-	name := path[cut+len("node_modules/"):]
+	name = path[cut+len("node_modules/"):]
 	if !botMergeNPMNameRE.MatchString(name) {
-		return where + " is not a registry package name"
+		return "", "", where + " is not a registry package name"
 	}
 	for key := range entry {
 		if !slices.Contains(botMergeNPMEntryKeys, key) {
-			return fmt.Sprintf("%s has %q, which needs a person", where, key)
+			return "", "", fmt.Sprintf("%s has %q, which needs a person", where, key)
 		}
 	}
-	version, _ := entry["version"].(string)
+	version, _ = entry["version"].(string)
 	resolved, _ := entry["resolved"].(string)
 	integrity, _ := entry["integrity"].(string)
 	_, base, _ := strings.Cut(name, "/")
@@ -144,18 +148,18 @@ func npmEntry(dir, path string, raw, oldRaw any) string {
 	}
 	switch {
 	case !botMergeNPMVersionRE.MatchString(version):
-		return fmt.Sprintf("%s has version %q, not an exact release", where, version)
+		return "", "", fmt.Sprintf("%s has version %q, not an exact release", where, version)
 	case resolved != "https://registry.npmjs.org/"+name+"/-/"+base+"-"+version+".tgz":
-		return fmt.Sprintf("%s resolves to %q, not its npm registry tarball", where, resolved)
+		return "", "", fmt.Sprintf("%s resolves to %q, not its npm registry tarball", where, resolved)
 	case !botMergeNPMIntegrityRE.MatchString(integrity):
-		return where + " has no sha512 integrity"
+		return "", "", where + " has no sha512 integrity"
 	}
 	if old, ok := oldRaw.(map[string]any); ok {
 		if from, _ := old["version"].(string); !versionTripleAtLeast(version, from) {
-			return fmt.Sprintf("%s goes from %s to %s, not to a newer release", where, from, version)
+			return "", "", fmt.Sprintf("%s goes from %s to %s, not to a newer release", where, from, version)
 		}
 	}
-	return ""
+	return name, version, ""
 }
 
 // npmSameExcept holds a document whose fields other than key changed.

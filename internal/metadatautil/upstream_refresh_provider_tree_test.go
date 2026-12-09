@@ -215,7 +215,7 @@ func TestProviderRefreshTree(t *testing.T) {
 			maps.Copy(start, tc.start)
 			r, base := newBMRepo(t, start)
 			head := r.commit(base, tc.change)
-			hold, err := (BotMerge{Root: r.root}).scope("provider", base, head)
+			hold, _, err := (BotMerge{Root: r.root}).scope("provider", base, head)
 			if err != nil || (tc.want == "") != (hold == "") || !strings.Contains(hold, tc.want) {
 				t.Fatalf("scope() = (%q, %v), want a hold with %q", hold, err, tc.want)
 			}
