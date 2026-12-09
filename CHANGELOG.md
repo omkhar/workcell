@@ -5,7 +5,59 @@ This project uses a simple Keep a Changelog format.
 
 The GitHub Releases page contains old details that are not in this file.
 
-## Unreleased
+## v1.0.5 - 2026-12-09
+
+The `v1.0.3` and `v1.0.4` tags did not produce a published release. This
+release replaces them and has all changes of the `v1.0.3` and `v1.0.4`
+sections. Workcell preserves the failed tags.
+
+### Fixed
+
+- The assembly job of the Release workflow now installs cosign and puts it in
+  `/usr/local/bin` before it verifies the pinned upstreams again.
+  `scripts/verify-upstream-codex-release.sh` needs cosign on its trusted PATH.
+  The job had no cosign, and the `v1.0.4` Release run stopped there. A test now
+  fails if a release job runs that script before it installs cosign
+  (`internal/host/release/output_verification_workflow_test.go`).
+
+## v1.0.4 - 2026-12-09
+
+The `v1.0.4` attempt did not produce a published release. The Release run
+stopped in the assembly job, before the signing job or a publish job started.
+It replaced the `v1.0.3` tag, which has no release.
+
+### Fixed
+
+- The `Validate repository` step of the Release preflight now runs
+  `scripts/ci/run-validate-in-validator.sh`, the lane that CI uses. The step
+  had its own container command with no passwd record for the validator UID.
+  The tests that run `ssh-keygen` or look up the user failed there, and the
+  `v1.0.3` Release run stopped in preflight. The `v1.0.3` tag has no release.
+- The Rust coverage step of the Release preflight now uses the `llvm-tools` of
+  the Rust toolchain. The validator image had only the Debian LLVM 19 tools,
+  which cannot read the profiles that Rust 1.100.1 writes
+  (`scripts/verify-coverage.sh`, `tools/validator/Dockerfile`).
+- `scripts/verify-release-outputs.sh` now expects the signature names that the
+  signing job and the publisher use, such as
+  `workcell-build-inputs.sigstore.json`. It expected
+  `workcell-build-inputs.json.sigstore.json` and thus refused five of the nine
+  signature files. The test fixture now must equal the asset list of the
+  publisher (`internal/testkit/release_outputs_verify_test.go`).
+- The Release workflow now copies each platform image into the release layout
+  with `oras cp --platform` from the image index of the build. It then
+  compares the result with the preflight manifest digest. ORAS 1.3.3 refused the old
+  source, the digest of the nested platform manifest: `the descriptor is not
+  a manifest`. A local run of the same commands with ORAS 1.3.3 shows the
+  failure before and the same index digest after.
+- The Release workflow now removes the empty `ingest` directory that ORAS
+  leaves in the release layout before it makes the handoff archive. The
+  signing job accepts only `oci-layout`, `index.json` and `blobs` in that
+  archive, and thus refused it.
+
+## v1.0.3 - 2026-12-08
+
+The `v1.0.3` attempt did not produce a published release. The Release run
+stopped in preflight, before a build job or a publish job started.
 
 ### Added
 
@@ -157,6 +209,9 @@ The GitHub Releases page contains old details that are not in this file.
   34, 35 and 36. Pinned-input checks refuse an override that is not an exact
   version. They also refuse an override below a range in the lock. The
   `minimatch` advisory floor is now 11.0.8
+  (`internal/metadatautil/pinnedinputs_node.go`).
+- The markdownlint lock now has `minimatch` 11.0.10, which closes Dependabot
+  alert 37. The `minimatch` advisory floor is now 11.0.10
   (`internal/metadatautil/pinnedinputs_node.go`).
 - The provider argument policy of the runtime is now Go code
   (`internal/providerpolicy`). The entrypoint and the provider wrapper run it
@@ -319,6 +374,13 @@ The fixes are below.
   absolute or has a `..` component. Such a path no longer makes a mask remove
   or replace a host path outside the workspace
   (`internal/testkit/security_boundary_test.go`).
+- Workcell now refuses the Vault CLI token file (`~/.vault-token`) as a
+  credential source. `workcell auth set --source` stops with an error and
+  copies nothing, and an injection policy that names the file is not valid
+  (`internal/host/authstate/authstate_test.go`).
+  `policy/forbidden-host-paths.toml` lists the path, and
+  `scripts/verify-invariants.sh` now requires that file and the conflict-free
+  subset in `AGENTS.md` to name the same entries.
 - The host `git status`, `git add`, `git switch`, `git fetch` and `git push`
   that `publish-pr` runs on a workspace no longer start a second git in a
   nested repository. Thus a program that the Git config of a nested repository
@@ -417,6 +479,12 @@ The fixes are below.
 - The provider pin updater no longer moves a pin back to an older release when
   the cool-off window grows. It keeps the current pin and reports the older
   candidate as held (`current-newer-than-cooled-candidate`).
+
+### Known issues
+
+- On macOS, each `workcell` command prints
+  `/bin/getent: No such file or directory` on stderr, because macOS has no
+  `getent` program. The command continues, and its stdout does not change.
 
 ## v1.0.2 - 2026-08-05
 

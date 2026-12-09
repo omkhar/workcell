@@ -740,7 +740,7 @@ func decodeReleaseAssets(record listedRelease) ([]githubReleaseAsset, error) {
 
 func validateExistingDraftAssets(tag string, assets []githubReleaseAsset) error {
 	expected := make(map[string]struct{}, maxReleaseAssetCount)
-	for _, name := range expectedWorkcellAssetNames(tag) {
+	for _, name := range ExpectedWorkcellAssetNames(tag) {
 		expected[name] = struct{}{}
 	}
 	seenNames := make(map[string]struct{}, len(assets))

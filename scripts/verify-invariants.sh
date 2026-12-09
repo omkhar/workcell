@@ -4619,7 +4619,9 @@ if ! "${ROOT_DIR}/scripts/workcell" gc --workspace "${BARRIER_VERIFY_ROOT}/missi
   exit 1
 fi
 
-PREMERGE_HARNESS_ROOT="${BARRIER_VERIFY_ROOT}/premerge-harness"
+# pre-merge.sh finds its tree with cd -P, so its log lines hold the physical
+# path: macOS reaches the default TMPDIR through the /var symlink.
+PREMERGE_HARNESS_ROOT="$(cd "${BARRIER_VERIFY_ROOT}" && pwd -P)/premerge-harness"
 PREMERGE_FAKEBIN="${PREMERGE_HARNESS_ROOT}/fakebin"
 PREMERGE_LOG="${PREMERGE_HARNESS_ROOT}/premerge.log"
 PREMERGE_DISPATCH_LOG="${PREMERGE_HARNESS_ROOT}/dispatch.log"

@@ -20,6 +20,15 @@ require_tool() {
 
 resolve_llvm_tool() {
   local tool_name="$1"
+  local rust_tool=""
+
+  # rustc writes profiles in the format of its own LLVM, so the llvm-tools of
+  # the toolchain come before any other LLVM on the machine.
+  rust_tool="$(rustc --print sysroot 2>/dev/null)/lib/rustlib/$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')/bin/${tool_name}"
+  if [[ -x "${rust_tool}" ]]; then
+    printf '%s\n' "${rust_tool}"
+    return 0
+  fi
 
   if command -v "${tool_name}" >/dev/null 2>&1; then
     command -v "${tool_name}"

@@ -330,7 +330,8 @@ const preMergeRelPath = "scripts/pre-merge.sh"
 // caller×required loop, mirroring the shell `grep -Fq --` probes that ran
 // against ${ROOT_DIR}/scripts/ci/run-validate-in-validator.sh,
 // run-docs-in-validator.sh, and run-mutation-in-validator.sh.  (jobValidateRelPath
-// and releaseWorkflowRelPath cover the remaining two callers.)
+// is the fourth caller.  The release workflow was the fifth until its Validate
+// repository step began to call run-validate-in-validator.sh.)
 const runValidateInValidatorRelPath = "scripts/ci/run-validate-in-validator.sh"
 const runDocsInValidatorRelPath = "scripts/ci/run-docs-in-validator.sh"
 const runMutationInValidatorRelPath = "scripts/ci/run-mutation-in-validator.sh"
@@ -3705,7 +3706,7 @@ func CheckValidatorDispatchLoops(rootDir string) error {
 }
 
 // callerRequiredContractsCallers lists, in the shell outer for-loop's order, the
-// five caller files that must each launch validator work under an explicit
+// four caller files that must each launch validator work under an explicit
 // caller UID/GID with isolated writable state.  The shell iterated
 // `for caller in "${ROOT_DIR}/<path>" ...`, so each caller's value was the
 // ABSOLUTE ${ROOT_DIR}/<relPath>; the repo-relative path here is both the
@@ -3715,7 +3716,6 @@ var callerRequiredContractsCallers = []string{
 	runDocsInValidatorRelPath,
 	runMutationInValidatorRelPath,
 	jobValidateRelPath,
-	releaseWorkflowRelPath,
 }
 
 // callerRequiredContractsNeedles lists, in the shell inner for-loop's order, the
@@ -3736,7 +3736,7 @@ var callerRequiredContractsNeedles = []string{
 	`mkdir -p "${HOME}" "${XDG_CACHE_HOME}" "${GOCACHE}" "${GOMODCACHE}" "${CARGO_TARGET_DIR}" "${TMPDIR}"`,
 }
 
-// callerRequiredContractsChecks builds the fifty caller-required invariants for
+// callerRequiredContractsChecks builds the forty caller-required invariants for
 // the repo rooted at rootDir by iterating the caller list (outer) over the
 // required-needle list (inner), exactly mirroring the shell's nested
 // `for caller in ...; do for required in ...; do` order so the first violated
@@ -3764,7 +3764,7 @@ func callerRequiredContractsChecks(rootDir string) []check {
 	return cs
 }
 
-// CheckCallerRequiredContracts runs the fifty caller-required invariants against
+// CheckCallerRequiredContracts runs the forty caller-required invariants against
 // the repo rooted at rootDir, in the shell's original caller-outer/required-inner
 // order.  It returns nil when every invariant holds (the shell's exit 0), or an
 // error whose message equals the shell's stderr for the first violated (caller,

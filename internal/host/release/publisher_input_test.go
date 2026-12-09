@@ -235,8 +235,8 @@ func TestWorkcellAssetManifestV1Inventory(t *testing.T) {
 	if len(want) != maxReleaseAssetCount {
 		t.Fatalf("manifest contains %d assets, want foundation limit %d", len(want), maxReleaseAssetCount)
 	}
-	if got := expectedWorkcellAssetNames(tag); !reflect.DeepEqual(got, want) {
-		t.Fatalf("expectedWorkcellAssetNames() = %#v, want %#v", got, want)
+	if got := ExpectedWorkcellAssetNames(tag); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ExpectedWorkcellAssetNames() = %#v, want %#v", got, want)
 	}
 }
 
@@ -247,7 +247,7 @@ func TestAssetInventoryMatchesBothAuthoritativeWorkflowLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	tag := "v1.0.0-rc.3"
-	want := expectedWorkcellAssetNames(tag)
+	want := ExpectedWorkcellAssetNames(tag)
 	got, err := parseWorkflowAssetInventories(string(data), tag)
 	if err != nil {
 		t.Fatal(err)
@@ -542,7 +542,7 @@ func TestInspectWorkcellAssetsHashesCanonicalRegularFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	closeAssetsAtCleanup(t, assets)
-	wantNames := expectedWorkcellAssetNames(tag)
+	wantNames := ExpectedWorkcellAssetNames(tag)
 	if len(assets) != len(wantNames) {
 		t.Fatalf("inspectWorkcellAssets() returned %d assets, want %d", len(assets), len(wantNames))
 	}
@@ -574,7 +574,7 @@ func TestInspectWorkcellAssetsHashesCanonicalRegularFiles(t *testing.T) {
 func writeWorkcellAssetFixture(t *testing.T, tag string) ([]string, map[string][]byte) {
 	t.Helper()
 	root := t.TempDir()
-	names := expectedWorkcellAssetNames(tag)
+	names := ExpectedWorkcellAssetNames(tag)
 	paths := make([]string, 0, len(names))
 	contents := make(map[string][]byte, len(names))
 	for i, name := range names {
@@ -661,7 +661,7 @@ func parseWorkflowAssetInventories(workflow, tag string) (map[string][]string, e
 	if publisherInventories != 1 {
 		return nil, fmt.Errorf("release workflow contains %d publisher invocations, want exactly one publisher inventory", publisherInventories)
 	}
-	want := expectedWorkcellAssetNames(tag)
+	want := ExpectedWorkcellAssetNames(tag)
 	for _, label := range []string{"artifact", "publisher"} {
 		if !reflect.DeepEqual(inventories[label], want) {
 			return nil, fmt.Errorf("%s release workflow inventory does not match %s: got %q, want %q", label, WorkcellAssetManifestSchemaV1, inventories[label], want)

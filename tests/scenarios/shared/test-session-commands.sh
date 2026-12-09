@@ -3667,7 +3667,10 @@ EOF
     "${HOST_DOCKER_BIN}" run --pull=never -d --name "${CONTAINER_NAME}" "${CLI_SESSION_FIXTURE_IMAGE}" /session-cli-fixture attach >/dev/null
 
     monitor_cmd="${ROOT_DIR}/scripts/workcell session monitor --state-file ${STATE_FILE}"
-    bash -c '"'"'exec -a "$0" sleep 30'"'"' "${monitor_cmd}" &
+    # The launcher accepts a monitor only when its command line ends at the
+    # state file, so the stand-in must have no argument: cat waits on the pipe.
+    # sleep outlives the stand-in, so it must not hold the stderr of this block.
+    sleep 30 </dev/null 2>/dev/null | bash -c '"'"'exec -a "$0" cat'"'"' "${monitor_cmd}" >/dev/null &
     MONITOR_PID="$!"
 
     cat >"${SESSIONS_DIR}/${SESSION_ID}.json" <<EOF_JSON
@@ -3749,7 +3752,10 @@ EOF_JSON
     "${HOST_DOCKER_BIN}" run --pull=never -d --name "${CONTAINER_NAME}" -v "${FIXTURE_DIR}:/fixture" "${CLI_SESSION_FIXTURE_IMAGE}" /session-cli-fixture lifecycle /fixture/stdin.log >/dev/null
 
     monitor_cmd="${ROOT_DIR}/scripts/workcell session monitor --state-file ${STATE_FILE}"
-    bash -c '"'"'exec -a "$0" sleep 30'"'"' "${monitor_cmd}" &
+    # The launcher accepts a monitor only when its command line ends at the
+    # state file, so the stand-in must have no argument: cat waits on the pipe.
+    # sleep outlives the stand-in, so it must not hold the stderr of this block.
+    sleep 30 </dev/null 2>/dev/null | bash -c '"'"'exec -a "$0" cat'"'"' "${monitor_cmd}" >/dev/null &
     MONITOR_PID="$!"
 
     cat >"${SESSIONS_DIR}/${SESSION_ID}.json" <<EOF_JSON

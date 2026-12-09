@@ -567,31 +567,12 @@ jobs:
           driver-opts: image=${{ steps.pins.outputs.buildkit }}
           version: ${{ steps.pins.outputs.buildx }}
 
+      # The shared lane gives the validator uid a passwd record. The tests need
+      # one for ssh-keygen and for the user lookup of the entry guard.
       - name: Validate repository
-        run: |
-          set -euo pipefail
-          validator_uid="$(id -u)"
-          validator_gid="$(id -g)"
-          validator_home="/tmp/workcell-home-${validator_uid}"
-          validator_cache="${validator_home}/.cache"
-          validator_tmp="${validator_home}/.tmp"
-          docker run --rm \
-            --user "${validator_uid}:${validator_gid}" \
-            --entrypoint /bin/bash \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            -e HOME="${validator_home}" \
-            -e XDG_CACHE_HOME="${validator_cache}" \
-            -e GOCACHE="${validator_cache}/go-build" \
-            -e GOMODCACHE="${validator_cache}/go-mod" \
-            -e CARGO_TARGET_DIR="${validator_cache}/cargo-target" \
-            -e TMPDIR="${validator_tmp}" \
-            "workcell-validator:${RELEASE_COMMIT}" \
-            -lc '
-              set -euo pipefail
-              mkdir -p "${HOME}" "${XDG_CACHE_HOME}" "${GOCACHE}" "${GOMODCACHE}" "${CARGO_TARGET_DIR}" "${TMPDIR}"
-              ./scripts/validate-repo.sh
-            '
+        env:
+          WORKCELL_VALIDATOR_IMAGE: workcell-validator:${{ needs.tag-policy.outputs.release_commit }}
+        run: ./scripts/ci/run-validate-in-validator.sh
 
       - name: Verify host launcher invariants
         run: ./scripts/verify-invariants.sh
@@ -1130,8 +1111,14 @@ jobs:
             linux/arm64 "${ARM64_IMAGE_DIGEST}" "${arm64_digest}" "${arm64_config}"
           tar -xf dist/image-amd64/workcell-amd64.oci.tar -C "${amd64_layout}"
           tar -xf dist/image-arm64/workcell-arm64.oci.tar -C "${arm64_layout}"
-          oras cp --recursive --from-oci-layout "${amd64_layout}@${amd64_digest}" --to-oci-layout "${release_layout}:amd64"
-          oras cp --recursive --from-oci-layout "${arm64_layout}@${arm64_digest}" --to-oci-layout "${release_layout}:arm64"
+          # ORAS finds only the image index of the build in index.json of each
+          # layout. It takes a digest of the nested platform manifest as a
+          # plain blob and stops. --platform selects that manifest from the
+          # index, and the test binds the result to the preflight digest.
+          oras cp --recursive --from-oci-layout "${amd64_layout}@${AMD64_IMAGE_DIGEST}" --platform linux/amd64 --to-oci-layout "${release_layout}:amd64"
+          oras cp --recursive --from-oci-layout "${arm64_layout}@${ARM64_IMAGE_DIGEST}" --platform linux/arm64 --to-oci-layout "${release_layout}:arm64"
+          test "$(oras resolve --oci-layout "${release_layout}:amd64")" = "${amd64_digest}"
+          test "$(oras resolve --oci-layout "${release_layout}:arm64")" = "${arm64_digest}"
           oras manifest index create --oci-layout "${release_layout}:${RELEASE_TAG}" amd64 arm64 >/dev/null
           mkdir -p "${bound}"
           cp "dist/preflight-install/${bundle}" "${bound}/${bundle}"
@@ -1301,6 +1288,15 @@ jobs:
           ln -sfn "source-tree/workcell-${RELEASE_TAG}" dist/release-source
           echo "RELEASE_SOURCE_ROOT=dist/release-source" >> "${GITHUB_ENV}"
           ./scripts/generate-build-input-manifest.sh dist/workcell-build-inputs.json
+
+      # verify-upstream-codex-release.sh checks the upstream signature with
+      # cosign. Its trusted PATH has /usr/local/bin, not the installer path.
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: ${{ steps.pins.outputs.cosign }}
+
+      - name: Expose cosign in trusted system path
+        run: sudo install -m 0755 "$(command -v cosign)" /usr/local/bin/cosign
 
       - name: Re-verify pinned upstreams from archived source tree
         env:
@@ -1513,15 +1509,25 @@ jobs:
           AMD64_DIGEST: ${{ needs.preflight-amd64-repro.outputs.image_manifest_digest }}
           ARM64_DIGEST: ${{ needs.preflight-arm64-repro.outputs.image_manifest_digest }}
         run: |
+          # ORAS finds only the image index of the build in index.json of each
+          # layout. It takes a digest of the nested platform manifest as a
+          # plain blob and stops. --platform selects that manifest from the
+          # index, and the test binds the result to the preflight digest.
+          amd64_index="$(jq -r '.image_digest' dist/image-amd64/workcell-amd64-handoff.json)"
+          arm64_index="$(jq -r '.image_digest' dist/image-arm64/workcell-arm64-handoff.json)"
           oras cp --recursive --from-oci-layout \
-            "dist/image-amd64/layout@${AMD64_DIGEST}" \
+            "dist/image-amd64/layout@${amd64_index}" \
+            --platform linux/amd64 \
             --to-oci-layout dist/release-image:amd64
           oras cp --recursive --from-oci-layout \
-            "dist/image-arm64/layout@${ARM64_DIGEST}" \
+            "dist/image-arm64/layout@${arm64_index}" \
+            --platform linux/arm64 \
             --to-oci-layout dist/release-image:arm64
           oras manifest index create --oci-layout \
             "dist/release-image:${RELEASE_TAG}" \
             amd64 arm64 >/dev/null
+          test "$(oras resolve --oci-layout dist/release-image:amd64)" = "${AMD64_DIGEST}"
+          test "$(oras resolve --oci-layout dist/release-image:arm64)" = "${ARM64_DIGEST}"
           manifest_json="$(oras manifest fetch --oci-layout "dist/release-image:${RELEASE_TAG}")"
           image_manifests_json="$(jq -c '.manifests' <<<"${manifest_json}")"
           platform_arches="$(jq -r '[.[].platform.architecture] | @json' <<<"${image_manifests_json}")"
@@ -1535,6 +1541,9 @@ jobs:
 
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
           printf '%s@%s\n' "${IMAGE_NAME}" "${digest}" > dist/workcell-image.digest
+          # ORAS leaves an empty ingest directory in a layout that it writes.
+          # The signing job accepts only oci-layout, index.json and blobs.
+          [[ ! -d dist/release-image/ingest ]] || rmdir dist/release-image/ingest
           tar -cf dist/workcell-release-image.oci.tar -C dist/release-image .
 
       - name: Select independently bound release subjects
