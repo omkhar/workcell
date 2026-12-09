@@ -67,7 +67,45 @@ func TestReleaseWorkflowVerifiesOutputsBeforePublication(t *testing.T) {
 	if strings.Count(workflow, `--workflow-digest "${GITHUB_WORKFLOW_SHA}"`) != 2 {
 		t.Fatal("both release-output checks must bind proofs to the trusted workflow commit")
 	}
-	if strings.Count(workflow, "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532") != 5 {
-		t.Fatalf("Cosign installer count = %d, want signing, independent verification, and pre-publication verification coverage", strings.Count(workflow, "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"))
+	if strings.Count(workflow, "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532") != 6 {
+		t.Fatalf("Cosign installer count = %d, want upstream verification in preflight and assembly, signing, independent verification, and pre-publication verification coverage", strings.Count(workflow, "sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532"))
+	}
+}
+
+// The v1.0.4 Release run stopped in the assembly job: it ran the upstream
+// Codex verifier, which needs cosign on the trusted PATH, and had no cosign.
+func TestReleaseWorkflowJobsThatVerifyCodexInstallCosignFirst(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Uses string `yaml:"uses"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		t.Fatalf("parse release workflow: %v", err)
+	}
+	verifiers := 0
+	for name, job := range document.Jobs {
+		installed, exposed := false, false
+		for _, step := range job.Steps {
+			installed = installed || strings.HasPrefix(step.Uses, "sigstore/cosign-installer@")
+			exposed = exposed || (installed && strings.Contains(step.Run, `"$(command -v cosign)" /usr/local/bin/cosign`))
+			if !strings.Contains(step.Run, "./scripts/verify-upstream-codex-release.sh") {
+				continue
+			}
+			verifiers++
+			if !exposed {
+				t.Errorf("job %s runs verify-upstream-codex-release.sh before it installs cosign in /usr/local/bin", name)
+			}
+		}
+	}
+	if verifiers != 2 {
+		t.Fatalf("jobs that run verify-upstream-codex-release.sh = %d, want preflight and release", verifiers)
 	}
 }
