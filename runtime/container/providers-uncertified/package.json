@@ -5,7 +5,7 @@
   "description": "Pinned npm CLI dependencies of uncertified Workcell adapters for the runtime-uncertified image",
   "license": "Apache-2.0",
   "dependencies": {
-    "@ampcode/cli": "0.0.1796644840-g67469f",
+    "@ampcode/cli": "0.0.1796731248-ga3960d",
     "opencode-ai": "1.19.6"
   }
 }

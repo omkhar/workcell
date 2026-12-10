@@ -342,7 +342,7 @@ ARG CODEX_VERSION=0.174.0
 # architecture. Workcell pins the non-prerelease GitHub release asset and keeps
 # token auth explicit through copilot_github_token instead of host GitHub CLI
 # state.
-ARG COPILOT_VERSION=1.0.121
+ARG COPILOT_VERSION=1.0.122
 ARG CODEX_RELEASE_URL=
 ARG CODEX_CODE_MODE_HOST_RELEASE_URL=
 ARG COPILOT_RELEASE_URL=
@@ -523,11 +523,11 @@ RUN TARGET_ARCH="${TARGETARCH:-}" \
   && case "${TARGET_ARCH}" in \
     arm64) \
       COPILOT_PLATFORM="linux-arm64"; \
-      COPILOT_SHA256="26644de7527063a2d422bd9aa32c6c48f9f5d2df27f1eac9921eab8929c7d383"; \
+      COPILOT_SHA256="64cd036c115c1accb2a4bf5225e2c1656b4afe46554d69004d12ab46b7c45db8"; \
       ;; \
     amd64) \
       COPILOT_PLATFORM="linux-x64"; \
-      COPILOT_SHA256="27a269d41bd5436a1cca1f8763cedc957c52e5cf185999374a9f679114a0f267"; \
+      COPILOT_SHA256="c9ec5266742fda0c9f0bcdf7c68bb5a8cb85780ebbcbf58108f2070fd1f47de6"; \
       ;; \
     *) \
       echo "Unsupported TARGETARCH: ${TARGET_ARCH}" >&2; \
