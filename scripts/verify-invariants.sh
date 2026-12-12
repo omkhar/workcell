@@ -2901,6 +2901,24 @@ EOF
   exit 1
 fi
 
+# The Docker harnesses run login shells. A login shell sources the profile in
+# its HOME, so give them a private empty HOME under the 0700 barrier root, not
+# a shared /tmp that another user could write.
+DOCKER_HARNESS_HOME="${BARRIER_VERIFY_ROOT}/docker-harness-home"
+mkdir -m 0700 "${DOCKER_HARNESS_HOME}" # a failed mkdir stops the run (set -e)
+printf 'touch "%s/docker-harness-profile-marker"\n' "${BARRIER_VERIFY_ROOT}" >"${DOCKER_HARNESS_HOME}/.bash_profile"
+HOME="${DOCKER_HARNESS_HOME}" /bin/bash -lc true
+if [[ ! -e "${BARRIER_VERIFY_ROOT}/docker-harness-profile-marker" ]]; then
+  echo "Expected a login shell to read the profile in the private Docker harness HOME" >&2
+  exit 1
+fi
+rm -f "${DOCKER_HARNESS_HOME}/.bash_profile" "${BARRIER_VERIFY_ROOT}/docker-harness-profile-marker"
+for harness_home_entry in "${DOCKER_HARNESS_HOME}"/* "${DOCKER_HARNESS_HOME}"/.[!.]*; do
+  if [[ -e "${harness_home_entry}" ]]; then
+    echo "Expected an empty Docker harness HOME" >&2
+    exit 1
+  fi
+done
 DOCKER_CONTEXT_SELECTOR_FAKEBIN="${BARRIER_VERIFY_ROOT}/docker-context-selector-bin"
 DOCKER_CONTEXT_SELECTOR_HARNESS="${BARRIER_VERIFY_ROOT}/docker-context-selector-harness.sh"
 mkdir -p "${DOCKER_CONTEXT_SELECTOR_FAKEBIN}"
@@ -2942,7 +2960,7 @@ set -euo pipefail
 
 explicit_context_output="${BARRIER_VERIFY_ROOT}/docker-context-selector-explicit.out"
 if PATH="${DOCKER_CONTEXT_SELECTOR_FAKEBIN}:${PATH}" \
-  HOME=/tmp \
+  HOME="${BARRIER_VERIFY_ROOT}/docker-harness-home" \
   ROOT_DIR="${ROOT_DIR}" \
   BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" \
   /bin/bash -lc '
@@ -2964,7 +2982,7 @@ grep -q "Requested Docker context 'colima' is not healthy" "${explicit_context_o
 
 selected_context="$(
   PATH="${DOCKER_CONTEXT_SELECTOR_FAKEBIN}:${PATH}" \
-  HOME=/tmp \
+  HOME="${BARRIER_VERIFY_ROOT}/docker-harness-home" \
   ROOT_DIR="${ROOT_DIR}" \
   BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" \
   /bin/bash -lc '
@@ -2987,7 +3005,7 @@ fi
 fallback_context="$(
   DOCKER_CONTEXT_SELECTOR_MODE=fallback \
     PATH="${DOCKER_CONTEXT_SELECTOR_FAKEBIN}:${PATH}" \
-    HOME=/tmp \
+    HOME="${BARRIER_VERIFY_ROOT}/docker-harness-home" \
     ROOT_DIR="${ROOT_DIR}" \
     BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" \
     /bin/bash -lc '
@@ -3022,7 +3040,7 @@ mkdir -p "${buildx_root}/refs/default/default"
 printf '{"LocalPath":"/tmp/stale","DockerfilePath":"/tmp/stale/Dockerfile"}\n' >"${buildx_root}/refs/default/default/ref.json"
 printf '{"Key":"default","Name":"","Global":false}\n' >"${buildx_root}/current"
 
-ROOT_DIR="${ROOT_DIR}" BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" HOME=/tmp /bin/bash -lc '
+ROOT_DIR="${ROOT_DIR}" BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" HOME="${BARRIER_VERIFY_ROOT}/docker-harness-home" /bin/bash -lc '
   set -euo pipefail
   source "${ROOT_DIR}/scripts/lib/trusted-docker-client.sh"
   sanitize_workcell_docker_buildx_state "'"${buildx_root}"'"
@@ -3055,7 +3073,7 @@ printf '%s\n' "$PWD"
 EOS
 chmod 0755 "${FAKE_DOCKER_BIN}/docker"
 
-ROOT_DIR="${ROOT_DIR}" FAKE_DOCKER_BIN="${FAKE_DOCKER_BIN}" PATH="${FAKE_DOCKER_BIN}:${PATH}" HOME=/tmp /bin/bash -lc '
+ROOT_DIR="${ROOT_DIR}" FAKE_DOCKER_BIN="${FAKE_DOCKER_BIN}" PATH="${FAKE_DOCKER_BIN}:${PATH}" HOME="${BARRIER_VERIFY_ROOT}/docker-harness-home" /bin/bash -lc '
   set -euo pipefail
   # A login shell rebuilds PATH on macOS; put the fake docker back first.
   PATH="${FAKE_DOCKER_BIN}:${PATH}"
@@ -3078,14 +3096,14 @@ DOCKER_CLIENT_EMPTY_ARGV_HARNESS="${BARRIER_VERIFY_ROOT}/docker-client-empty-arg
 cat >"${DOCKER_CLIENT_EMPTY_ARGV_HARNESS}" <<'EOF'
 set -euo pipefail
 
-ROOT_DIR="${ROOT_DIR}" HOME=/tmp /bin/bash -lc '
+ROOT_DIR="${ROOT_DIR}" HOME="${BARRIER_VERIFY_ROOT}/docker-harness-home" /bin/bash -lc '
   set -euo pipefail
   source "${ROOT_DIR}/scripts/lib/trusted-docker-client.sh"
   run_workcell_docker_client_command
 '
 EOF
 chmod 0755 "${DOCKER_CLIENT_EMPTY_ARGV_HARNESS}"
-ROOT_DIR="${ROOT_DIR}" /bin/bash "${DOCKER_CLIENT_EMPTY_ARGV_HARNESS}"
+ROOT_DIR="${ROOT_DIR}" BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" /bin/bash "${DOCKER_CLIENT_EMPTY_ARGV_HARNESS}"
 
 # Assert the container-smoke chown/tar invariants on scripts/container-smoke.sh:
 # no raw recursive chown on host-managed paths, and no tar-based smoke workspace
