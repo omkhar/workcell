@@ -17,6 +17,17 @@ The GitHub Releases page contains old details that are not in this file.
   opened it must force-push the branch after that change, as
   `@dependabot recreate` does (`internal/metadatautil/bot_merge_test.go`).
 
+### Fixed
+
+- Claude Code now loads the `claude_mcp` file. The provider wrapper passes the
+  mounted file with `--mcp-config` and `--strict-mcp-config`. Claude Code does
+  not read `~/.mcp.json`, so the staged copy had no effect
+  (`internal/testkit/security_boundary_test.go`). The `claude mcp list` command
+  does not show these servers.
+- Workcell rejects a `claude_mcp` file that is not a JSON object with an
+  `mcpServers` object. Claude Code refuses to start with such a file
+  (`internal/injection/render_injection_bundle_test.go`).
+
 ## v1.0.5 - 2026-12-09
 
 The `v1.0.3` and `v1.0.4` tags did not produce a published release. This

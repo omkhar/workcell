@@ -92,7 +92,7 @@ Copilot has no document key. Its managed path disables custom instructions.
 |---|---|---|---|---|---|
 | `claude_auth` | Path or table | No | Claude | None | Auth mirrors in `~/.claude/`, `~/.claude.json`, and `~/.config/claude-code/`. |
 | `claude_api_key` | Path or table | No | Claude | None | Helper-backed Claude API key. |
-| `claude_mcp` | Path or table | No | Claude | None | MCP configuration at `~/.mcp.json`. This is not an auth mode. |
+| `claude_mcp` | Path or table | No | Claude | None | MCP configuration at `~/.mcp.json`. The file must be a JSON object with an `mcpServers` object. Workcell passes it to Claude with `--mcp-config` and `--strict-mcp-config`. This is not an auth mode. |
 | `codex_auth` | Path or table | No | Codex | None | Codex auth at `~/.codex/auth.json`. |
 | `copilot_github_token` | Path or table | No | Copilot | None | Export as `COPILOT_GITHUB_TOKEN` only to the managed child. |
 | `gemini_env` | Path or table | No | Gemini | None | Validated Gemini authentication at `~/.gemini/.env`. See [Gemini environment file](#gemini-environment-file). |

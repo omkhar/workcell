@@ -594,6 +594,32 @@ case "${WORKCELL_AGENT_AUTONOMY}" in
     ;;
 esac
 
+# Claude Code does not read ~/.mcp.json. Pass the staged claude_mcp file from
+# the root-owned mount, so the agent cannot rewrite the session copy. The
+# strict flag ignores every other MCP source. A launch with no staged file
+# keeps the Claude default.
+claude_mcp_args() {
+  local mcp_path=""
+
+  workcell_manifest_active || return 0
+  # The environment names the manifest, and the agent can change it. Accept
+  # only the session manifest that the launcher mounts read-only.
+  [[ "$(workcell_manifest_path)" == "${WORKCELL_SESSION_INJECTION_MANIFEST}" ]] ||
+    workcell_die "Workcell refuses a claude_mcp injection manifest other than the session manifest."
+  # Call jq here, not through workcell_manifest_direct_mount_path: that helper
+  # runs under an OR-list, which hides a jq failure and reads as no entry.
+  mcp_path="$(jq -r '.credentials["claude_mcp"].mount_path // empty' "$(workcell_manifest_path)")" ||
+    workcell_die "Workcell cannot read the claude_mcp entry of the injection manifest."
+  [[ -n "${mcp_path}" ]] || return 0
+  workcell_validate_direct_mount_path "${mcp_path}"
+  case "/${mcp_path}/" in
+    */../*) workcell_die "Workcell refuses a claude_mcp mount path with a .. segment: ${mcp_path}" ;;
+    *) ;;
+  esac
+  [[ -f "${mcp_path}" ]] || workcell_die "Workcell expected the mounted claude_mcp file: ${mcp_path}"
+  MANAGED_CLAUDE_MCP_ARGS=(--mcp-config "${mcp_path}" --strict-mcp-config)
+}
+
 # Managed autonomy flags stay ahead of provider subcommands. User-authored
 # autonomy overrides are denied before exec, so there should be no conflicting
 # later flag left in "$@" to outvote the host-selected mode.
@@ -670,9 +696,12 @@ case "${AGENT_NAME}" in
     exec /usr/local/libexec/workcell/real/codex "${MANAGED_CODEX_PROFILE_ARGS[@]}" "${MANAGED_CODEX_SANDBOX_ARGS[@]}" "${MANAGED_CODEX_APP_SERVER_ARGS[@]}" "${MANAGED_AUTONOMY_ARGS[@]}" "$@"
     ;;
   claude)
+    declare -a MANAGED_CLAUDE_MCP_ARGS=()
+    claude_mcp_args
     workcell_provider_policy_check claude "$@"
     DISABLE_AUTOUPDATER=1 CLAUDE_CONFIG_DIR="${HOME}/.claude" exec /usr/local/libexec/workcell/real/claude \
       "${MANAGED_AUTONOMY_ARGS[@]}" \
+      "${MANAGED_CLAUDE_MCP_ARGS[@]}" \
       "$@"
     ;;
   copilot)

@@ -1479,3 +1479,111 @@ func TestPublicNodeSkipsGlobalSearchPaths(t *testing.T) {
 		t.Fatalf("runtime/container/bin/node does not end with %q", want)
 	}
 }
+
+// TestProviderWrapperPassesStagedClaudeMCPConfig proves that the provider
+// wrapper hands a staged claude_mcp file to Claude Code from the root-owned
+// mount, with the strict flag, and passes nothing when no file is staged.
+// Claude Code does not read ~/.mcp.json, so the copy alone has no effect.
+// The probe runs the claude arm of the real wrapper with exec stubbed, and
+// compares the argument vector token by token.
+func TestProviderWrapperPassesStagedClaudeMCPConfig(t *testing.T) {
+	t.Parallel()
+	// No -u: bash 3.2 on macOS reads an empty array as unbound. The wrapper runs on bash 5.
+	probe := `set -eo pipefail
+workcell_die() { printf 'died: %s\n' "$*" >&2; exit 3; }
+source() {
+  if [[ "$1" == "/usr/local/libexec/workcell/assurance.sh" ]]; then
+    return 0
+  fi
+  builtin source "$@"
+}
+builtin source "${HOME_SCRIPT}"
+eval "$(sed -n '/^claude_mcp_args() {$/,/^}$/p' "${PROBE_SCRIPT}")"
+workcell_validate_direct_mount_path() { :; }
+WORKCELL_SESSION_INJECTION_MANIFEST="${PROBE_SESSION_MANIFEST-${WORKCELL_INJECTION_MANIFEST}}"
+workcell_provider_policy_check() { :; }
+exec() { for arg in "$@"; do printf 'arg=%s\n' "${arg}"; done; }
+HOME=/state/agent-home
+declare -a MANAGED_AUTONOMY_ARGS=(--permission-mode default)
+set -- mcp list
+eval "case claude in
+$(sed -n '/^  claude)$/,/^    ;;$/p' "${PROBE_SCRIPT}")
+esac"
+`
+	cases := []struct {
+		name                  string
+		manifest              string
+		mount, noManifest     bool
+		missingFile, wantDied bool
+		otherManifest, dotDot bool
+		wantRefusal           string
+	}{
+		{name: "no manifest", noManifest: true},
+		{name: "no mount", manifest: `{"version":1,"credentials":{"claude_auth":{"mount_path":"/x"}}}`},
+		{name: "mount", mount: true},
+		{name: "mount file missing", mount: true, missingFile: true, wantDied: true},
+		{name: "credentials not an object", manifest: `{"version":1,"credentials":[]}`, wantRefusal: "Workcell cannot read the claude_mcp entry of the injection manifest."},
+		{name: "other manifest", mount: true, otherManifest: true, wantRefusal: "Workcell refuses a claude_mcp injection manifest other than the session manifest."},
+		{name: "dot dot mount path", mount: true, dotDot: true, wantRefusal: "Workcell refuses a claude_mcp mount path with a .. segment: MOUNT"},
+	}
+	const realClaude = "arg=/usr/local/libexec/workcell/real/claude\n"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			mount := filepath.Join(dir, "claude-mcp.json")
+			body := tc.manifest
+			if body == "" {
+				body = `{"version":1}`
+			}
+			if tc.mount {
+				if !tc.missingFile {
+					if err := os.WriteFile(mount, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if tc.dotDot {
+					mount = filepath.Join(dir, "sub") + "/../claude-mcp.json"
+				}
+				body = fmt.Sprintf(`{"version":1,"credentials":{"claude_mcp":{"mount_path":%q}}}`, mount)
+			}
+			manifest := filepath.Join(dir, "manifest.json")
+			if err := os.WriteFile(manifest, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.noManifest {
+				manifest = ""
+			}
+			env := map[string]string{
+				"HOME_SCRIPT":                 filepath.Join(repoRoot(t), "runtime", "container", "home-control-plane.sh"),
+				"PROBE_SCRIPT":                filepath.Join(repoRoot(t), "runtime", "container", "provider-wrapper.sh"),
+				"WORKCELL_INJECTION_MANIFEST": manifest,
+			}
+			if tc.otherManifest {
+				env["PROBE_SESSION_MANIFEST"] = "/opt/workcell/host-injections/manifest.json"
+			}
+			code, output := runBashProbe(t, probe, env)
+			want, wantCode := realClaude+"arg=--permission-mode\narg=default\narg=mcp\narg=list\n", 0
+			switch {
+			case tc.wantRefusal != "":
+				want, wantCode = "died: "+strings.ReplaceAll(tc.wantRefusal, "MOUNT", mount)+"\n", 3
+			case tc.wantDied:
+				want, wantCode = "died: Workcell expected the mounted claude_mcp file: "+mount+"\n", 3
+			case tc.mount:
+				want = realClaude + "arg=--permission-mode\narg=default\narg=--mcp-config\narg=" + mount +
+					"\narg=--strict-mcp-config\narg=mcp\narg=list\n"
+			}
+			// A refusal can follow a jq diagnostic, so compare the last line only.
+			if tc.wantRefusal != "" {
+				lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
+				if code != wantCode || lines[len(lines)-1] != strings.TrimSuffix(want, "\n") {
+					t.Fatalf("probe = %d %q, want %d and a final line %q", code, output, wantCode, want)
+				}
+				return
+			}
+			if code != wantCode || output != want {
+				t.Fatalf("probe = %d %q, want %d and %q", code, output, wantCode, want)
+			}
+		})
+	}
+}

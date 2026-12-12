@@ -10,6 +10,9 @@ additional protection.
 - `claude_api_key` uses `~/.claude/workcell/api-key-helper.sh`. The helper reads
   the mounted key file. It does not make a second plaintext key copy.
 - `claude_mcp` stages reviewed Claude MCP configuration at `~/.mcp.json`.
+  Claude Code does not read that path. The wrapper passes the mounted file with
+  `--mcp-config` and `--strict-mcp-config`. Claude then loads no other MCP
+  configuration. The `claude mcp list` command does not show these servers.
 - `claude-macos-keychain` is a fail-closed scaffold. Workcell stops until a
   supported export path exists.
 - Shared GitHub CLI (`github_hosts`, `github_config`) and SSH inputs apply
