@@ -1,126 +1,22 @@
+# One grouped pull request per ecosystem a week. The 7-day cool-off is the trusted class (B2, W12). Nothing under `pins/` is Dependabot's: `cmd/bump` owns it, and the
+# `docker` entry covers a Dockerfile only.
 version: 2
 updates:
-  - package-ecosystem: "github-actions"
+  - package-ecosystem: gomod
     directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "09:00"
-      timezone: "America/Toronto"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-    labels:
-      - "dependencies"
-      - "github-actions"
-    groups:
-      github-actions:
-        patterns:
-          - "*"
-
-  - package-ecosystem: "docker"
-    directory: "/runtime/container"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "09:30"
-      timezone: "America/Toronto"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-    labels:
-      - "dependencies"
-      - "docker"
-    groups:
-      runtime-image:
-        patterns:
-          - "*"
-
-  - package-ecosystem: "docker"
-    directory: "/tools/validator"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "09:45"
-      timezone: "America/Toronto"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-    labels:
-      - "dependencies"
-      - "docker"
-    groups:
-      validator-image:
-        patterns:
-          - "*"
-
-  - package-ecosystem: "npm"
-    directory: "/runtime/container/providers"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "10:00"
-      timezone: "America/Toronto"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-    labels:
-      - "dependencies"
-      - "npm"
-    groups:
-      provider-clis:
-        patterns:
-          - "*"
-
-  - package-ecosystem: "npm"
-    directory: "/tools/markdownlint"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "10:15"
-      timezone: "America/Toronto"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-    labels:
-      - "dependencies"
-      - "npm"
-    groups:
-      markdownlint:
-        patterns:
-          - "*"
-
-  # Cargo updates are handled by the reviewed upstream refresh path because the
-  # runtime Rust build is vendored and must remain reproducible with
-  # cargo --locked --offline. Re-enable Dependabot for Cargo only after adding
-  # a repo-owned vendor refresh workflow.
-
-  - package-ecosystem: "gomod"
+    schedule: { interval: weekly, day: monday, time: "06:00" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 2
+    groups: { all: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
     directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "tuesday"
-      time: "10:30"
-      timezone: "America/Toronto"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: "chore"
-    labels:
-      - "dependencies"
-      - "go"
-    groups:
-      go-modules:
-        patterns:
-          - "*"
+    schedule: { interval: weekly, day: monday, time: "06:00" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 2
+    groups: { all: { patterns: ["*"] } }
+  - package-ecosystem: docker
+    directory: "/"
+    schedule: { interval: weekly, day: monday, time: "06:00" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 2
+    groups: { all: { patterns: ["*"] } }

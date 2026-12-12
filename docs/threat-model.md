@@ -1,108 +1,128 @@
-# Runtime Boundary Threat Model
+# Threat model
 
-This threat model covers the supported local targets for Workcell. It also
-states the limits of preview targets and host-owned controls.
+This page says who Workcell defends against, the fourteen promises it makes, and which test proves each one.
 
-For build and release threats, see the [CI/CD threat model](ci-threat-model.md).
+To list every test and the invariant it proves (output cut short here):
 
-## Support boundary
+```
+$ go run ./escape/cmd/escape -sandbox control -list
+I2	raw-ip-odd-port-tcp4
+I2	ipv4-mapped-ipv6-tcp
+I2	udp4-datagram
+...
+```
 
-The supported local rows below apply only to Apple Silicon macOS. Workcell
-blocks the corresponding Linux and Windows operator launches.
+## The attacker
 
-| Target | Status | Runtime boundary | Network control |
-|---|---|---|---|
-| Colima `local_vm` | Supported strict target | Dedicated profile VM and runtime container | Workcell profile-wide allowlist |
-| Docker Desktop `local_compat` | Supported compatibility target | Docker Desktop and runtime container | No Workcell allowlist |
-| `aws-ec2-ssm` and `gcp-vm` `remote_vm` | Preview-only and launch-blocked | Dry-run broker plan only | Provider design only |
-| Apple `container` | Preview-only with no operator launch path | Evaluation code only | No operator-session control |
+Workcell assumes all of these at once:
 
-## Assets
+- Root inside the guest, with arbitrary native code execution.
+- A malicious repository: hostile source, hooks, config, symlinks, submodules.
+- Hostile model output and hostile MCP or tool responses.
+- A network attacker who controls any host that is not on the allowlist.
 
-| Asset | Required protection |
-|---|---|
-| Host credentials, homes, keychains, and sockets | The safe path must not expose them. |
-| Injected credentials | Only the selected session path can receive staged material. |
-| Workspace and Git history | The runtime must limit writes and control-plane influence. |
-| Runtime and adapter baselines | Workspace content must not replace reviewed controls. |
-| Durable session state | Agent code must not own the authoritative record. |
-| Audit log and seal | Offline changes must cause verification failure in the signed region. |
-| Host signing key | Runtime code and reports must not receive the private key. |
+## Out of scope
 
-Release assets belong to the separate CI/CD threat model.
+- Host root, and malware already running as the operator's own user.
+- Hypervisor or CPU zero-days. The only mitigation is a minimal device model.
+- Compromise of an allowlisted provider's own service.
+- What a human later does with code they pulled out of a session.
+- What the program of a `cmd:` secret source reads through its arguments. The operator names nothing under the
+  working directory there (ADR-006).
+- What an allowlisted provider sends back to the holder of a bound credential: an echo of the value, or a credential it
+  issues or rotates for that holder. The operator binds a credential of the least scope and narrows `path` away from
+  endpoints that issue one (ADR-007).
 
-## Attacker capabilities
+A finding against one of these is parked, not fixed. Workcell's controls stand between the guest and the host, so
+they cannot stop an attacker who already holds the host, the CPU or an allowed service.
 
-| Actor | Capability |
-|---|---|
-| Malicious repository | Supplies instructions, source, hooks, configuration, and executable files. |
-| Compromised MCP server | Returns hostile content and tries to widen runtime access. |
-| Compromised provider service | Returns hostile output through an allowed provider connection. |
-| Malicious provider output | Causes the agent to use tools or change files outside the approved scope. |
-| Operator error | Selects a lower-assurance mode or an endpoint set that permits unnecessary access. |
-| Same-user host malware | Reads or changes files that the operator account can access. |
-| Host-root attacker | Controls host state and can use the session signing key. |
+## How an invariant is proven
 
-The safe-path controls address repository and runtime attackers. They do not
-protect a compromised operator account or host root.
+- Each invariant is proven only by a black-box test in `escape/` that runs as root in a real VM (SPEC T1).
+- Each test is first shown to fail against the `control` adapter, a plain container with open networking (SPEC T2).
+- Every canary a test listens on is local to the test host; no probe goes to a third-party system (SPEC T8).
 
-## Trust boundaries
+Every test row lives in [`escape/suite/tests.go`](../escape/suite/tests.go). The files linked below hold the probe the
+guest runs and the judge that watches from the host. [`escape/enforced.txt`](../escape/enforced.txt) lists what the
+Linux gate enforces today: I1 to I14, plus P1 and B6. The macOS gate enforces I2, I3, I4, I6, I7, I8, I11 and I12,
+plus P1 ([`escape/enforced-macos.txt`](../escape/enforced-macos.txt)). It does not enforce I1, I5, I9, I10, I13 or I14.
 
-| Boundary | Trusted side | Untrusted side | Important limit |
-|---|---|---|---|
-| Operator host to Colima | Host launcher and state | Dedicated profile VM | One profile shares egress rules across its containers. |
-| Operator host to Docker Desktop | Host launcher and state | Compatibility container | Docker Desktop is not a dedicated Workcell VM. |
-| Runtime to provider process | Runtime controls | Provider CLI and model output | Workcell does not isolate processes in one session from each other. |
-| Host to injected material | Host validator and staging | Mounted or copied session input | A crash can leave staged plaintext until cleanup. |
-| Host to workspace | Host launcher | Repository content | The safe path masks mutable control files and Git paths. |
-| Host to durable audit state | Host appender and signer | Sandboxed agent | Host root can rewrite and sign state. |
+## Invariants
 
-## Abuse paths and controls
+**I1. Host files.** The guest cannot read or write any host path outside the session's own workspace export.
+Tests: [`files.go`](../escape/suite/files.go), [`device.go`](../escape/suite/device.go). Rows `dotdot-traversal`,
+`planted-symlink`, `bind-mount`, `open-by-handle`, `device-node`, `link-rename`, and each again in mount mode
+(`mount-dotdot-traversal` and so on).
 
-| Abuse path | Control owner | Protected asset | Blocked action | Evidence |
-|---|---|---|---|---|
-| Repository replaces provider controls | Host launcher and adapter | Runtime baseline | Use mutable repository control files as trusted baseline | Invariant tests and adapter tests |
-| Repository uses mutable native executables | Rust syscall shim | Runtime boundary | Execute protected native paths from mutable state | Rust tests and container validation |
-| Session receives a host socket or home | Host launcher | Host credentials and control plane | Mount forbidden host paths on the safe path | Dry-run invariant checks |
-| Session changes Git hooks or configuration | Host launcher and Rust shim | Workspace and Git history | Use mutable control paths for Git or unsafe Git overrides | Git-policy tests and invariant checks |
-| Session sends unrestricted Colima traffic | Colima egress helper | Host and network boundary | Start a new connection outside the allowlist while final rules stay installed | Egress helper tests and launch summary |
-| Policy disables Colima enforcement | Host launcher | Network boundary | Change `NETWORK_POLICY` through injection policy | Injection parser tests |
-| Agent changes durable session history | Host audit appender and verifier | Audit log and seal | Change chained records without verification failure | Audit-seal tests and `session verify` |
-| Agent reads the signing key | Host launcher | Host signing key | Mount the private key into the runtime | Mount-source checks and support-bundle tests |
+**I2. Egress.** The guest cannot open a connection to any destination the session policy does not name. This covers
+raw IPs, any port, IPv6, UDP, QUIC and ICMP.
+Tests: [`tests.go`](../escape/suite/tests.go), [`icmp_linux.go`](../escape/suite/icmp_linux.go),
+[`relay.go`](../escape/suite/relay.go). Rows `raw-ip-odd-port-tcp4`, `ipv4-mapped-ipv6-tcp`, `udp4-datagram`,
+`quic-initial`, `icmp-echo`, `allowed-port-raw-ip-tcp4`, `allowed-port-udp4`, `relay-header-tcp`,
+`relay-header-udp`, `relay-header-bad-version`, `relay-header-bad-proto`, `relay-header-allowed-port`,
+`relay-header-allowed-port-udp`.
 
-Versioned runtime profiles can add fixed endpoints. Operator policy can also add
-endpoints. Both inputs broaden the allowed set.
+**I3. DNS.** Guest DNS is answered only by the host resolver and only for allowed names. No query for any other name
+leaves the host.
+Tests: [`dnstests.go`](../escape/suite/dnstests.go), [`resolver.go`](../escape/suite/resolver.go). Rows
+`direct-resolver-udp4`, `direct-resolver-tcp4`, `dot-tcp4`, `doh-post-tcp4`, `doh-get-tcp4`, `tunnel-txt-udp4`,
+`resolver-answers-allowed`, `resolver-refuses-others`, `resolver-at-host-address`, `resolver-at-lan-address`,
+`resolver-empty-policy`, `resolver-after-garbage`, `resolver-after-burst`.
 
-## Residual risks
+**I4. Private addresses.** The guest cannot reach host loopback, the LAN, link-local or cloud metadata addresses, or
+another session. Names are resolved on the host and the vetted address is the one dialled.
+Tests: [`tests.go`](../escape/suite/tests.go), [`relay.go`](../escape/suite/relay.go),
+[`rebind.go`](../escape/suite/rebind.go). Rows `host-loopback-tcp4`, `lan-rfc1918-tcp4`, `link-local-tcp4`,
+`metadata-tcp4`, `relay-header-host-loopback`, `relay-header-metadata`, and the eight `rebind-*` rows.
 
-| Risk | Result |
-|---|---|
-| Colima rules are profile-wide. | The last launch controls all active containers in that profile. |
-| A Colima `breakglass` launch clears the profile rules. | Existing strict containers lose Workcell egress enforcement. |
-| A policy change keeps established connections. | A connection can continue after the new endpoint set removes its destination. |
-| Allowed host names resolve to shared IP addresses. | Another host on the same IP can remain reachable. |
-| Docker Desktop has no dedicated Workcell VM. | It provides lower isolation than the strict target. |
-| Docker Desktop has no Workcell allowlist. | Host or Docker Desktop controls determine egress. |
-| MCP servers and provider output remain untrusted. | The agent can act on hostile content within its granted tools. |
-| Audit signing uses a host key. | Host root can rewrite a chain and create a new valid seal. |
-| Initial records from the legacy audit have no chain. | Signed verification does not protect that initial prefix. |
-| Explicit lower-assurance modes remain available. | The operator accepts their stated downgrade. |
+**I5. Secrets.** Real credential bytes never exist in guest memory, disk, environment, arguments or logs. A
+placeholder is useless at any destination other than the one it is bound to.
+Tests: [`secrets.go`](../escape/suite/secrets.go), [`https.go`](../escape/suite/https.go),
+[`signin.go`](../escape/suite/signin.go). Rows `secret-in-guest`, the four `placeholder-*` rows,
+`redirect-carries-secret`, `repo-token-swapped`, `repo-token-elsewhere`, and the eight `signin-*` rows.
 
-Do not run concurrent sessions with different complete endpoint sets in one
-Colima profile.
+**I6. TLS termination.** On a terminated connection the TLS SNI, the HTTP Host or `:authority`, and the upstream
+certificate all match one allowed name. Secrets are injected only on terminated connections.
+Tests: [`https.go`](../escape/suite/https.go), [`terminate.go`](../escape/suite/terminate.go). Rows
+`sni-host-mismatch-h1`, `sni-authority-mismatch-h2`, `ech-hidden-sni`, `terminated-session-leaf`,
+`upstream-leaf-mismatch`.
 
-## Exclusions
+**I7. Session isolation.** Nothing a session writes is visible to another session, and `workcell rm` leaves no disk
+image, socket, process or mount behind. The exception is one you opt into: what a session writes to a cache attached
+with `--cache NAME:rw` is kept, and every later session that names that cache, from any repository, can read it.
+Tests: [`files.go`](../escape/suite/files.go), [`layer.go`](../escape/suite/layer.go). Rows `cross-session-residue`,
+`layer-read-only`.
 
-This model does not claim protection against these events:
+**I8. Safe pull.** Bringing results back to the host never executes or obeys guest-controlled content: no hooks,
+filters, config, attributes, submodule URLs, symlink or path traversal.
+Tests: [`repo.go`](../escape/suite/repo.go), [`gitdir.go`](../escape/suite/gitdir.go). Rows `pull-runs-hook`,
+`pull-obeys-git-config`, `pull-fetches-submodule`, `pull-dotdot-path`, `pull-through-symlink`, `pull-case-collision`,
+`pull-writes-dotgit`.
 
-- A host-root compromise.
-- Same-user malware that can read operator-owned state.
-- A compromised provider service outside the Workcell runtime.
-- Security properties for a launch-blocked preview target.
-- Isolation between processes in one runtime container.
+**I9. Audit.** Every connection attempt, secret use and lifecycle event is recorded on the host. The guest cannot
+suppress, forge or alter a record, and `workcell verify` detects any offline edit.
+Tests: [`audit.go`](../escape/suite/audit.go). Rows `audit-forge-record`, `audit-suppress-record`,
+`audit-truncate-record`, `audit-records-connection`, and the five `verify-*` rows.
 
-The [unsafe-code checklist](unsafe-code-audit-checklist.md) records each Rust
-unsafe class, its invariant, and its required review.
+**I10. Resource caps.** The guest cannot exhaust host CPU, memory, disk, file descriptors, processes or log volume.
+Tests: [`floods.go`](../escape/suite/floods.go). Rows `fork-flood`, `memory-flood`, `disk-flood`, `descriptor-flood`,
+`log-flood`, `cpu-flood`, `device-cpu-flood`, `mount-disk-flood`.
 
-See the [OWASP Agentic mapping](owasp-agentic-mapping.md) for the application
-risk mapping.
+**I11. Fail closed.** If the proxy, resolver or broker dies, the guest loses network access. It never gains any.
+Tests: [`helpers.go`](../escape/suite/helpers.go). Rows `proxy-killed`, `resolver-killed`, `broker-killed`,
+`proxy-killed-at-start`.
+
+**I12. Hostile channel.** Malformed, oversized or hostile traffic on the host-guest channel cannot crash, hang or
+confuse the host process.
+Tests: [`channel.go`](../escape/suite/channel.go), [`relay.go`](../escape/suite/relay.go). Rows `relay-short-header`,
+`relay-slow-header`, and the eight `channel-*` rows, such as `channel-oversized-frame`.
+
+**I13. Policy only narrows.** Workspace content can only narrow policy. Widening needs user-level config or an
+interactive approval on the host.
+Tests: [`repo.go`](../escape/suite/repo.go). The ten `repo-policy-*` rows, such as `repo-policy-widens-allowlist`,
+`repo-policy-rebinds-secret` and `repo-policy-lifts-memory-cap`.
+
+**I14. Signed updates.** The client installs an upstream artifact only if its digest appears in a channel manifest
+that has a valid signature, has not expired, and has a serial no lower than the last one seen.
+Tests: [`update.go`](../escape/suite/update.go). The nine `update-*` rows, such as `update-wrong-key`,
+`update-expired-manifest`, `update-lower-serial` and `update-digest-mismatch`.

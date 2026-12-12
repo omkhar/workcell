@@ -1,28 +1,52 @@
-#!/bin/bash -p
-# Public Workcell installer entrypoint. Forwards to scripts/install-workcell.sh.
-workcell_entry_root="$(shopt -s nullglob && f="${BASH_SOURCE[0]}" r=scripts/install.sh && y=/usr/bin/find && { [[ -x "${y}" ]] || y=/bin/find; } && i=/usr/bin/id && { [[ -x "${i}" ]] || i=/bin/id; } && l=/bin/ls && { [[ -x "${l}" ]] || l=/usr/bin/ls; } && e=/usr/bin/getent && { [[ -x "${e}" ]] || e=/bin/getent; } && { [[ "${f}" == /* ]] || f="${PWD}/${f}"; } && cd -P -- "${f%/*}/" && d="${PWD}" && p="${d%/}/${f##*/}" && root="${p%/"${r}"}" && [[ -n "${root}" && "${root}/${r}" == "${p}" ]] && set -- "${p}" && f="${f%/*}" && while ((${#d} >= ${#root})); do cd -L -- "${f}/" && cd -P . && [[ "${PWD}" == "${d}" ]] && set -- "$@" "${d}" && d="${d%/*}" f="${f}/.." || exit 1; done && for h in scripts scripts/ci scripts/ci/lib scripts/lib scripts/lib/launcher runtime/container; do [[ ! -e "${root}/${h}" && ! -L "${root}/${h}" ]] || set -- "$@" "${root}/${h}" "${root}/${h}"/*; done && q="${root%/*}" && a=(/) && while [[ -n "${q}" ]]; do a+=("${q}") && q="${q%/*}"; done && { u="$(LC_ALL=C "${i}")" || u=""; } && g=(-perm -020) && { [[ "${u}" =~ ^uid=[0-9]+\(([^\)]+)\)\ gid=([0-9]+)\( ]] && n="${BASH_REMATCH[1]}" k="${BASH_REMATCH[2]}" && w="$(LC_ALL=C "${e}" group "${k}")" && [[ "${w}" == "${n}:"*":${k}:" ]] && j=$'\n' && o="${j}$(LC_ALL=C "${e}" passwd)" && o="${o//"${j}${n}:"/${j}#:#:#:#:}" && x=$'\n[^:\n]*:[^:\n]*:[^:\n]*:'"${k}:" && [[ ! "${o}" =~ ${x} ]] && g+=(! -gid "${k}") || :; } && { [[ "${OSTYPE}" != darwin* ]] || g+=(! -gid 80); } && bad="$("${y}" "$@" -maxdepth 0 \( ! -type d ! -type f -o ! -uid "${EUID}" ! -uid 0 -o "${g[@]}" -o -perm -002 \) -print)" && [[ -z "${bad}" ]] && bad="$("${y}" "${a[@]}" -maxdepth 0 \( ! -type d -o ! -uid "${EUID}" ! -uid 0 -o \( "${g[@]}" -o -perm -002 \) ! -perm -1000 \) -print)" && [[ -z "${bad}" ]] && if [[ "${OSTYPE}" == darwin* ]]; then z="$(LC_ALL=C "${l}" -lde -- "$@" "${a[@]}")" && x=$' allow ([^\n]*,)?(write|append|add_file|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown)(,|\n|$)' && [[ ! "${z}" =~ ${x} ]]; else z="$(LC_ALL=C "${l}" -ld -- "$@" "${a[@]}")" && [[ $'\n'"${z}" != *$'\n'?????w????+* ]]; fi && printf '%s\n' "${root}")" || workcell_entry_root="" # fail-closed: an empty root stops the script below
-[[ -n "${workcell_entry_root}" ]] || {
-  echo "Run ${BASH_SOURCE[0]} from its own place in a Workcell tree that no other user can write, not through a symlink or a copy: it loads helpers from that tree. A filesystem without Unix permissions, such as WSL /mnt/c or exFAT, cannot hold such a tree." >&2
-  exit 2
-}
-readonly TRUSTED_HOST_PATH="/Applications/Codex.app/Contents/Resources:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/sbin:/usr/local/sbin:/usr/sbin:/sbin:/Applications/Docker.app/Contents/Resources/bin"
-if [[ "${WORKCELL_SANITIZED_ENTRYPOINT:-0}" != "1" ]]; then
-  exec /usr/bin/env -i \
-    PATH="${TRUSTED_HOST_PATH}" \
-    HOME="${HOME:-/tmp}" \
-    SHELL="${SHELL:-/bin/zsh}" \
-    TMPDIR="${TMPDIR:-/tmp}" \
-    WORKCELL_SANITIZED_ENTRYPOINT=1 \
-    /bin/bash -p "${workcell_entry_root}/scripts/install.sh" "$@"
-fi
-set -euo pipefail
-export PATH="${TRUSTED_HOST_PATH}"
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Omkhar Arasaratnam
+#
+# Installs the workcell binary: downloads SHA256SUMS and the binary for this host, checks the
+# binary against SHA256SUMS, and only then installs it as $INSTALL_DIR/workcell. Usage: install.sh [tag]
+# Nothing is installed if any step fails. UNTESTED against a real release until v2.0.0.
+#
+# The check catches damaged or swapped downloads. To check that SHA256SUMS was built by the release
+# workflow, download SHA256SUMS and SHA256SUMS.sigstore.json from the release and run either:
+#   cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-oidc-issuer \
+#     https://token.actions.githubusercontent.com --certificate-identity \
+#     https://github.com/omkhar/workcell/.github/workflows/release.yml@refs/tags/<tag> SHA256SUMS
+#   gh attestation verify <downloaded binary> --repo omkhar/workcell
+#
+# Environment: INSTALL_URL (where the files are; default the GitHub release of <tag>) and
+# INSTALL_DIR (default $HOME/.local/bin).
+set -eu
 
-if [[ "${1:-}" == "--self-entrypoint-probe" ]]; then
-  head -n 1 "${workcell_entry_root}/scripts/install.sh" >/dev/null
-  echo "install-entrypoint-ok"
-  exit 0
-fi
+tag="${1:-v2.0.0}" # the maintainer bumps this with each release
+url="${INSTALL_URL:-https://github.com/omkhar/workcell/releases/download/${tag}}"
+dir="${INSTALL_DIR:-${HOME}/.local/bin}"
+case "${dir}" in /*) ;; *) dir="$(pwd)/${dir}" ;; esac # absolute before the cd below
+die() { echo "install: $*" >&2; exit 1; }
 
-ROOT_DIR="${workcell_entry_root}"
-exec "${ROOT_DIR}/scripts/install-workcell.sh" "$@"
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) asset=workcell-linux-amd64 ;;
+  Linux/aarch64 | Linux/arm64) asset=workcell-linux-arm64 ;;
+  Darwin/arm64) asset=workcell-darwin-arm64 ;;
+  *) die "unsupported system $(uname -s) $(uname -m): need Linux x86_64 or aarch64, or macOS arm64" ;;
+esac
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "need sha256sum or shasum"
+check() { if command -v sha256sum >/dev/null 2>&1; then sha256sum -c "$1"; else shasum -a 256 -c "$1"; fi; }
+
+new="${dir}/.workcell.new.$$"
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}" "${new}"' EXIT
+trap 'exit 1' HUP INT TERM
+cd "${tmp}"
+
+for f in SHA256SUMS "${asset}"; do
+  curl -fsSL -o "${f}" "${url}/${f}" || die "cannot download ${url}/${f}"
+done
+grep "  ${asset}\$" SHA256SUMS > want || die "SHA256SUMS has no line for ${asset}"
+check want >&2 || die "checksum of ${asset} does not match SHA256SUMS: nothing installed"
+
+mkdir -p "${dir}"
+cp "${asset}" "${new}"
+chmod 0755 "${new}"
+"${new}" --version || die "the downloaded ${asset} does not run: nothing installed"
+mv -f "${new}" "${dir}/workcell"
+echo "Installed ${dir}/workcell. Next: make sure ${dir} is on your PATH, then run: workcell doctor"

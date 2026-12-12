@@ -1,127 +1,99 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-Workcell uses a single-maintainer release process. The maintainer applies
-security fixes to `main`. The repository has no long-lived release branches.
-Only the latest release gets security fixes. Workcell does not backport fixes
-to old tags. The maintainer ships a fix in the next release. Install the latest
-verified release to get the fix.
+Workcell has a single maintainer, who applies security fixes to `main`. There are no long-lived release
+branches and no backports. Only the latest release gets security fixes, and a fix ships in the next
+release. Install the latest verified release to get it.
 
 | Version | Security fixes |
 | --- | --- |
-| Latest release | Yes |
+| Latest v2 release | Yes |
 | Any earlier release or pre-release | No. Install the latest release. |
 
-Always verify a release before installation. `scripts/install-release.sh`
-verifies the signed checksum file and the asset digest. It fails closed before
-any bundle code starts. See
-[`docs/install-lifecycle.md`](docs/install-lifecycle.md).
-
-## Signing key
-
-Release tags and commits are GPG-signed by the maintainer. Confirm any key you
-import against this fingerprint before trusting a signature:
-
-```text
-Omkhar Arasaratnam <omkhar@gmail.com>
-ed25519  9055 4248 C4F7 CC08 6BB7  45D0 DA5A 8E9F 536C 42FD
-```
-
-When you obtain the installer from a checkout of a release tag (the verified
-install path in [`docs/getting-started.md`](docs/getting-started.md)), verify
-that tag's signature against this key **before** running any code from it:
-
-```bash
-# import the maintainer key (e.g. from a keyserver) and confirm the fingerprint above, then:
-git tag -v vX.Y.Z
-```
-
-This authenticates the installer source; the release *artifacts* are
-independently verified with keyless cosign signatures (no long-lived signing
-key), documented in [`docs/provenance.md`](docs/provenance.md).
+Until v2.0.0 there is no supported version of v2. v1 is covered by v1's own policy, at
+<https://github.com/omkhar/workcell/blob/main/SECURITY.md>.
 
 ## Reporting
 
-Do not disclose new sandbox escapes, credential leaks, signing bypasses, or
-boundary-preservation bugs in a public issue.
-
-Use [GitHub Private Vulnerability Reporting][pvr] to open a security advisory
-for this repository. If that channel is unavailable, contact the repository
-owner privately through GitHub first.
+Do not disclose a sandbox escape, a credential leak, a signing bypass or an update bypass in a public
+issue. Use [GitHub private vulnerability reporting][pvr] on `omkhar/workcell`, whether the report
+concerns the released product or the code in this repository. If that channel is unavailable, contact
+the repository owner privately through GitHub first.
 
 [pvr]: https://github.com/omkhar/workcell/security/advisories/new
 
 ## Response
 
-We aim to acknowledge reports within **5 business days** and to provide an
-initial assessment within **10 business days**. Critical issues (sandbox
-escapes, secret exposure) will be prioritised. You will be credited in the
-advisory unless you request otherwise.
+The maintainer plans to acknowledge a report within 5 business days and to give an initial assessment
+within 10 business days. Sandbox escapes and secret exposure come first. The reporter is credited in the
+advisory unless they ask otherwise.
 
-## In scope
+## Scope
 
-High-priority reports include:
+A security report is a way for an attacker Workcell defends against to break one of its invariants.
+[`docs/threat-model.md`](docs/threat-model.md) lists both, names the test that proves each invariant,
+and says which invariants the test suite enforces today. In short: the attacker is root inside the
+guest, a malicious repository, hostile model or tool output, or a network attacker off the allowlist.
+The invariants cover host files, egress, DNS, private addresses, credentials, TLS termination, session
+isolation, safe pull, audit, resource caps, failing closed, the host-guest channel, policy that only
+narrows, and signed updates.
 
-- reads of host secrets outside the documented boundary
-- writes outside the intended workspace without explicit `breakglass`
-- unmanaged host socket or credential passthrough
-- silent trust widening through repo content or workflow changes
-- release signing, SBOM, or provenance regressions
+Also in scope: a regression in release signing or provenance, and any way to make the client install a
+provider artifact that the channel manifest does not name. Both are described below.
 
-## Out of scope
+Out of scope, and parked rather than fixed:
 
-The following are not in scope for this policy:
+- Host root, and malware already running as the operator's own user.
+- Hypervisor or CPU zero-days. The only mitigation is a minimal device model.
+- Compromise of an allowlisted provider's own service.
+- What a human later does with code they pulled out of a session.
 
-- social engineering attacks
-- physical access attacks
-- bugs in third-party providers (Codex, Claude, Gemini) that do not
-  involve a Workcell boundary violation
-- issues reproducible only in unsupported configurations (non-macOS host,
-  `breakglass` mode used as intended)
+## Verifying a release
 
-## Container git-config blocklist
+Releases are published at <https://github.com/omkhar/workcell/releases>. Each one carries `SHA256SUMS`
+over every asset, one keyless cosign signature over `SHA256SUMS` as the bundle
+`SHA256SUMS.sigstore.json`, and one build-provenance attestation whose subjects are the same checksums.
+There is no long-lived release signing key.
 
-The set of `git-config` keys that the in-container git wrapper and the
-in-container LD_PRELOAD exec guard refuse to honor (e.g. `core.askpass`,
-`core.hookspath`, `credential.*.helper`, `includeif.*.path`,
-`pager.*`) is the canonical control-plane denylist for git-mediated
-bypasses.  The single source of truth is
-[`policy/git-config-blocklist.toml`](policy/git-config-blocklist.toml);
-`scripts/verify-invariants.sh` enforces parity between the TOML and
-the three enforcement points (`scripts/workcell`,
-`runtime/container/bin/git`, `runtime/container/rust/src/lib.rs`).
-Adding a key requires editing the TOML and updating each enforcer in
-the same PR.
+The installer, `scripts/install.sh`, downloads `SHA256SUMS` and the binary for the host, checks the
+binary against `SHA256SUMS`, and installs nothing if any step fails. That catches a damaged or swapped
+download. To check that the release workflow produced `SHA256SUMS`, download it and
+`SHA256SUMS.sigstore.json` from the release and run:
 
-## Operator incident response
+```
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/omkhar/workcell/.github/workflows/release.yml@refs/tags/<tag> \
+  SHA256SUMS
+gh attestation verify <downloaded binary> --repo omkhar/workcell
+```
 
-If you are an operator responding to a suspected runtime boundary breach — an
-agent escaping the session, host credential exposure, or workspace tampering —
-follow the [operator boundary-incident response runbook](docs/incident-response.md)
-to contain, preserve evidence, collect a redacted support bundle, and escalate
-through the reporting channel above.
+Both commands are untested until v2.0.0, because nothing is released yet.
 
-## CI/CD threat model
+## The update channel
 
-The [CI/CD threat model](docs/ci-threat-model.md) covers the build and release
-pipeline: runner trust tiers, secrets handling and rotation, attestation
-verification assumptions, and the signing-compromise incident response runbook.
+Provider CLIs, the agents that run inside the guest, are not part of a release. The client installs
+them on the host from upstream, by a URL and SHA-256 digest pinned in `pins/`, and the project does not
+redistribute them. [`docs/providers.md`](docs/providers.md) describes `workcell update` as it works
+today, from the pinned URL and digest alone.
+
+Released clients will learn new pins through a signed channel manifest, `channel.json`: a DSSE envelope
+signed with ed25519 over a payload with a serial that never goes down and an expiry 14 days after the
+serial. The client will verify it against a key table built into the binary, so a client learns a new
+key the way it learns everything else, from a verified release. It will install an artifact only if the
+manifest names its digest, and only from a manifest with a valid signature that has not expired and
+whose serial is no lower than the last one seen.
+
+The user stays in control. `workcell update --to <version>` and `workcell update --rollback` work
+today. The `[update]` table of `config.toml`, with `channel = "stable"` or `"hold"` and a `cooloff`
+that may lengthen the project's cool-off and never shorten it, is not read yet.
+
+Not built yet: the manifest format and its verifier exist, with tests. The client's fetch of
+`channel.json`, the daily background check, the self-rollback of a layer that fails to run, and the
+key table, which stays empty until the first release, do not exist yet.
 
 ## Disclosure
 
-We follow a coordinated disclosure model. Please allow a reasonable fix window
-before public disclosure. We will notify you when a fix is ready and work with
-you on timing.
-
-## Past security reviews
-
-Closed-finding evidence and assurance artifacts from past reviews live under
-[docs/security/](docs/security/):
-
-- [2026-08-12 security review](docs/security/security-review-2026-08-12.md)
-- [2026-10 security hardening audit](docs/security/audit-2026-10.md)
-- [2026-04-24 validation summary](docs/security/security-findings-2026-04-24-validation.md)
-- [2026-04-24 PoC matrix](docs/security/security-findings-2026-04-24-poc-matrix.md)
-- [2026-04-24 mutation results](docs/security/security-findings-2026-04-24-mutation-results.md)
-- [2026-04-24 verification CSV](docs/security/security-findings-2026-04-24-verification.csv)
+The maintainer follows coordinated disclosure: a reasonable fix window before public disclosure, notice
+to the reporter when a fix is ready, and agreement with the reporter on timing.
