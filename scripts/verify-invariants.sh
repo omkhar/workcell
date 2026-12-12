@@ -2947,6 +2947,9 @@ if PATH="${DOCKER_CONTEXT_SELECTOR_FAKEBIN}:${PATH}" \
   BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" \
   /bin/bash -lc '
     set -euo pipefail
+    # A login shell rebuilds PATH (macOS path_helper), which drops the fake
+    # docker directory and finds a host docker, for example from Docker Desktop.
+    PATH="${DOCKER_CONTEXT_SELECTOR_FAKEBIN}:${PATH}"
     source "${ROOT_DIR}/scripts/lib/trusted-docker-client.sh"
     export DOCKER_CONTEXT_NAME=colima
     select_workcell_docker_context \
@@ -2966,6 +2969,7 @@ selected_context="$(
   BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" \
   /bin/bash -lc '
     set -euo pipefail
+    PATH="${DOCKER_CONTEXT_SELECTOR_FAKEBIN}:${PATH}"
     source "${ROOT_DIR}/scripts/lib/trusted-docker-client.sh"
     unset DOCKER_CONTEXT_NAME
     select_workcell_docker_context \
@@ -2988,6 +2992,7 @@ fallback_context="$(
     BARRIER_VERIFY_ROOT="${BARRIER_VERIFY_ROOT}" \
     /bin/bash -lc '
       set -euo pipefail
+      PATH="${DOCKER_CONTEXT_SELECTOR_FAKEBIN}:${PATH}"
       source "${ROOT_DIR}/scripts/lib/trusted-docker-client.sh"
       unset DOCKER_CONTEXT_NAME
       select_workcell_docker_context \
@@ -3050,8 +3055,10 @@ printf '%s\n' "$PWD"
 EOS
 chmod 0755 "${FAKE_DOCKER_BIN}/docker"
 
-ROOT_DIR="${ROOT_DIR}" PATH="${FAKE_DOCKER_BIN}:${PATH}" HOME=/tmp /bin/bash -lc '
+ROOT_DIR="${ROOT_DIR}" FAKE_DOCKER_BIN="${FAKE_DOCKER_BIN}" PATH="${FAKE_DOCKER_BIN}:${PATH}" HOME=/tmp /bin/bash -lc '
   set -euo pipefail
+  # A login shell rebuilds PATH on macOS; put the fake docker back first.
+  PATH="${FAKE_DOCKER_BIN}:${PATH}"
   source "${ROOT_DIR}/scripts/lib/trusted-docker-client.sh"
   export HOME="${BARRIER_VERIFY_ROOT}/docker-client-home"
   mkdir -p "${HOME}"
@@ -6911,11 +6918,26 @@ if [[ -d "${REAL_HOME}/Library/Application Support" ]]; then
     echo "Expected sensitive workspace rejection for ${REAL_HOME}/Library/Application Support" >&2
     exit 1
   fi
-  BROWSER_PROFILE_FIXTURE="${REAL_HOME}/Library/Application Support/Google/Chrome/WorkcellVerifyBrowserProfile"
-  mkdir -p "${BROWSER_PROFILE_FIXTURE}"
-  if run_workcell_verify --agent codex --no-default-injection-policy --allow-nongit-workspace --workspace "${BROWSER_PROFILE_FIXTURE}" --dry-run >/dev/null 2>&1; then
-    echo "Expected browser-profile workspace rejection for ${BROWSER_PROFILE_FIXTURE}" >&2
-    exit 1
+  # Probe the browser roots that workspace_is_sensitive denies. macOS can
+  # refuse a write into another app's data folder even for its owner, so use
+  # the first root that accepts a new directory. mkdir without -p fails if the
+  # fixture already exists, so the cleanup removes only what this check made.
+  for browser_root in \
+    "Google/Chrome" "Google/Chrome Beta" "Chromium" "BraveSoftware/Brave-Browser" \
+    "Microsoft Edge" "Firefox" "Arc/User Data" "com.operasoftware.Opera"; do
+    candidate="${REAL_HOME}/Library/Application Support/${browser_root}/WorkcellVerifyBrowserProfile"
+    if [[ -d "${candidate%/*}" ]] && mkdir "${candidate}" 2>/dev/null; then
+      BROWSER_PROFILE_FIXTURE="${candidate}"
+      break
+    fi
+  done
+  if [[ -n "${BROWSER_PROFILE_FIXTURE}" ]]; then
+    if run_workcell_verify --agent codex --no-default-injection-policy --allow-nongit-workspace --workspace "${BROWSER_PROFILE_FIXTURE}" --dry-run >/dev/null 2>&1; then
+      echo "Expected browser-profile workspace rejection for ${BROWSER_PROFILE_FIXTURE}" >&2
+      exit 1
+    fi
+  else
+    echo "SKIPPED browser-profile workspace rejection: no browser root under ${REAL_HOME}/Library/Application Support accepts a new directory." >&2
   fi
 fi
 
