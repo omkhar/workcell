@@ -268,6 +268,8 @@ func (w *workcell) Start(_ context.Context, cfg Config) (string, error) {
 		if table, err = updateTable(dir, *cfg.Update); err == nil {
 			policy = append(policy, table...)
 		}
+	} else if err == nil { // no table: install from the pin rows alone, never from the project's live channel, which the client's built-in key would otherwise make it fetch
+		policy = append(policy, "[update]\nchannel = \"hold\"\n"...)
 	}
 	file := filepath.Join(dir, "config", policyFile) // The session's policy, where `workcell run` reads it with XDG_CONFIG_HOME at the session's config directory: <dir>/config/workcell/config.toml.
 	if err == nil {
