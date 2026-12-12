@@ -11,7 +11,7 @@ jobs:
     env: { LDFLAGS: "-s -w -buildid= -X github.com/omkhar/workcell/v2/internal/version.Version=nightly" }
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
-      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - run: |
           sums="$(mktemp -d)"; for run in a b; do
             out="$(mktemp -d)"; GOCACHE="$(mktemp -d)"; export GOCACHE
@@ -29,7 +29,7 @@ jobs:
     outputs: { targets: "${{ steps.plan.outputs.targets }}", minutes: "${{ steps.plan.outputs.minutes }}" }
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
-      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - id: plan
         run: |
           m="$(tr -d '[:space:]' < escape/fuzz-minutes.txt)"
@@ -48,7 +48,7 @@ jobs:
     permissions: { contents: read }
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
-      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - env: { PKG: "${{ matrix.pkg }}", TARGET: "${{ matrix.target }}", MINUTES: "${{ needs.plan.outputs.minutes }}" }
         run: go test -run '^$' -fuzz "^${TARGET}\$" -fuzztime "${MINUTES}m" "${PKG}"
       - { if: failure(), run: "git ls-files -z --others -- '*/testdata/fuzz/*' | xargs -0 -r tail -v -n +1 --" } # Print each crasher's input.
@@ -60,7 +60,7 @@ jobs:
     outputs: { p7: "${{ github.repository == 'omkhar/workcell' && steps.fresh.outputs.p7 || '' }}" } # Only where bump.yml merges: nothing moves a pin in the loop's repository, so there the lag is printed and no issue is opened (SPEC section 10).
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
-      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm --settle && test -w /dev/kvm
