@@ -1,19 +1,21 @@
 name: CI
 
-# pull_request_target is safe here: the token reads a public repository only, there are no
-# secrets and no environment, and only the maintainer can open a pull request. The definition
-# comes from main, so a pull request cannot rewrite its own checks. H-905 switches the triggers
-# to pull_request on main and push on main. This workflow names no environment, now or later.
+# Runs on every pull request into main and on every push to main. No secret and no environment,
+# so a pull request from a fork runs with a read-only token.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
-    # `edited` covers a changed base, and a title that drops its "try: " prefix.
-    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
 
 permissions: {}
 
-# No concurrency group on purpose; see guard.yml. Versioned runner labels are the pin GitHub
-# offers; no dated image can be selected (W5).
+# W4: a newer push to a pull request cancels its older run; a run on main is never cancelled.
+# Versioned runner labels are the pin GitHub offers; no dated image can be selected (W5).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   gate:
     name: gate
@@ -24,7 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -37,7 +38,7 @@ jobs:
           path: ~/.cache/workcell-escape
           key: workcell-escape-
           restore-keys: workcell-escape-
-      # The last line is the judge; its words tell the loop that its change is not to blame.
+      # The last line says that a missing KVM is the runner's fault, not the change's.
       - name: Make /dev/kvm usable by the runner account
         run: |
           echo "This machine: $(systemd-detect-virt || true), $(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)"
@@ -52,10 +53,10 @@ jobs:
           GATE_REQUIRE_VM: "1"
         run: |
           git fetch --quiet --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-          loop/gate.sh
+          scripts/check.sh
 
   # Hosted arm64 runners expose no /dev/kvm (actions/runner-images issue 14062), so the gate defers
-  # the VM suite to H-704; with KVM this job takes the shape of `gate`. Not in merge's needs.
+  # the VM suite; with KVM this job takes the shape of `gate`. Not a required check.
   gate-arm64:
     name: gate-arm64
     runs-on: ubuntu-24.04-arm
@@ -65,7 +66,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -74,7 +74,7 @@ jobs:
       - name: Gate
         run: |
           git fetch --quiet --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-          loop/gate.sh
+          scripts/check.sh
 
   # Hosted Macs cannot start virtual machines, so the gate defers the VM suite here (H-703).
   gate-macos:
@@ -86,7 +86,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -97,41 +96,4 @@ jobs:
           GATE_MACOS: "1"
         run: |
           git fetch --quiet --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
-          loop/gate.sh
-
-  # Loop only; removed at cutover. The ruleset on main also requires `guard` and an up-to-date
-  # branch, or the merge call is refused. A title that starts with "try: " means nothing merges.
-  merge:
-    name: merge
-    needs: [gate, gate-macos]
-    if: >-
-      startsWith(github.head_ref, 'claude/') &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.repository_owner
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write # Squash-merge the pull request.
-      pull-requests: write # The merge endpoint needs it.
-    steps:
-      - name: Squash-merge
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          for attempt in $(seq 12); do
-            # The title as it is now, not as it was when this run started.
-            title="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq .title)"
-            case "${title}" in
-              [Tt][Rr][Yy]:*) echo "::notice::Titled as an experiment. Not merged."; exit 0 ;;
-            esac
-            if gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${PR}/merge" \
-              -f merge_method=squash -f sha="${SHA}" \
-              -f commit_title="${title} (#${PR})" -f commit_message=""; then
-              exit 0
-            fi
-            echo "attempt ${attempt}: not mergeable yet"
-            sleep 30
-          done
-          echo "::notice::Not merged. GitHub refused: a required check is not green, the branch is behind main, or the change touches a workflow file."
+          scripts/check.sh

@@ -2,7 +2,7 @@
 // Copyright 2026 Omkhar Arasaratnam
 
 // Candidate C92 of S-1008 sweep 4 (I10): a READDIR at an offset far from the handle's position costs the host a walk of the whole listing when the directory is a merged overlayfs one, and is charged as one cheap frame, so a flood of them under the pace takes host cores. Fails until the fix lands.
-// Re-created by the fix unit S-F78 from the record of C92 in loop/state/FINDINGS.md; it lives here, in the suite, from that unit on.
+// Re-created by the fix unit S-F78 from the record of C92 in the security review (docs/security-review.md); it lives here, in the suite, from that unit on.
 
 //go:build linux
 

@@ -1,6 +1,6 @@
 # Benchmarks
 
-This file records measured numbers for the targets P1 to P7 of `loop/SPEC.md` section 1. Each number names the run it came from.
+This file records measured numbers for the performance targets P1 to P7. Each number names the run it came from.
 
 ## Hosted CI gate (U-002b)
 
@@ -19,7 +19,7 @@ The runner was the ubuntu-24.04 image version 20261025.353.1 (Ubuntu 24.04.5 LTS
 
 ## v1 baseline (U-003)
 
-Source: `loop/baseline/ci.tsv`, made by `baseline-ci.sh` from the public GitHub Actions API of the v1 repository, committed 2026-11-01.
+Source: `loop/baseline/ci.tsv` as of commit ff062e8f, made by `baseline-ci.sh` from the public GitHub Actions API of the v1 repository, committed 2026-11-01.
 
 | Workflow | Runs | Median (min) | p90 (min) | Failure rate | Cancel rate |
 |---|---|---|---|---|---|
@@ -128,7 +128,7 @@ Sorted: 235 237 238 267 269 269 274 307 310 312. The p50 is 269 s (4 min 29 s) a
 ### P6 launch hosts
 
 Linux amd64: the `gate` job above (P4). macOS arm64: H-703 (2026-11-09, Mac gate green, 69 of 69 checks) and H-704 (decided 2026-11-09), which narrowed P6 to this wording because the maintainer's M2 Max cannot nest virtual machines.
-Linux arm64: ci.yml job `gate-arm64` (ubuntu-24.04-arm) runs loop/gate.sh, which builds, vets and runs `go test -race -count=1` on every non-spike package; the VM suite is deferred there because the runner has no /dev/kvm. It passed on pull request #174 in 66 s and on each of the ten pull requests in the P5 table (66 to 76 s each).
+Linux arm64: ci.yml job `gate-arm64` (ubuntu-24.04-arm) runs scripts/check.sh, which builds, vets and runs `go test -race -count=1` on every non-spike package; the VM suite is deferred there because the runner has no /dev/kvm. It passed on pull request #174 in 66 s and on each of the ten pull requests in the P5 table (66 to 76 s each).
 Verdict: met.
 
 ### P7 upstream release to users

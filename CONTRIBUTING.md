@@ -1,14 +1,14 @@
-# Contributing to Workcell v2
+# Contributing to Workcell
 
 ## Build and test
 
 You need the Go version that `go.mod` names (`go 1.27.0`). Then run these three
 commands from a shell:
 
-    git clone https://github.com/omkhar/workcell-v2
-    cd workcell-v2
+    git clone https://github.com/omkhar/workcell
+    cd workcell
     go build -o bin/workcell ./cmd/workcell
-    loop/gate.sh
+    scripts/check.sh
 
 The build prints nothing when it works. `bin/` is git-ignored. The gate is the
 test: it checks formatting, file names and size budgets, runs `go vet`, builds,
@@ -23,40 +23,38 @@ and runs the unit tests. Output from a fresh clone, on a machine with no
     GATE PASS in 43s
 
 Hosted CI and a machine with `/dev/kvm` also run the VM suite, the `escape/`
-tests. At cutover `loop/gate.sh` becomes `scripts/check.sh` (SPEC W2), so the
-commands above change then.
+tests. CI runs the same command.
 
 On macOS the gate runs only the tree checks unless `GATE_MACOS=1` is set. That
 path was not run when this file was written.
 
-## What you may change
+## What lands
 
-Only the paths in `loop/free-paths.txt` change without the maintainer's
-signature. Everything else lands only signed. `docs/` is free, but
-`docs/adr/accepted/` is locked. A design decision counts as accepted only when
-its file is in that folder (see the top of `loop/SPEC.md`).
+Every change reaches `main` through a pull request, with signed commits and a
+green `gate`. A design decision counts as accepted only when its file is in
+`docs/adr/accepted/`.
 
 ## How a change is proven
 
 - Prove behaviour by running it.
-- Invariants are proven only by `escape/` tests: black-box, on a real VM (T1).
-  Each one must first fail against the `control` adapter (T2).
-- Unit tests cover pure logic only (T5). A bug fix ships with one regression
-  test at the lowest level that reproduces it (T6).
+- Invariants are proven only by `escape/` tests: black-box, on a real VM.
+  Each one must first fail against the `control` adapter.
+- Unit tests cover pure logic only. A bug fix ships with one regression
+  test at the lowest level that reproduces it.
 - No test reads this repository's own source, scripts, workflows or docs as
-  text and asserts on it (T3).
+  text and asserts on it.
 
 ## Review and sunset
 
-- One review round, then at most one fix round (R1). A finding counts only if
-  it names an invariant or target ID, an in-scope attacker (SPEC section 2) and
-  concrete steps to reproduce (R2).
+- One review round, then at most one fix round. A finding counts only if it
+  names an invariant ID, an in-scope attacker (`docs/threat-model.md`) and
+  concrete steps to reproduce.
 - A new check, rule or option must replace an existing one, or cite a defect
-  that escaped to a user (W15).
+  that escaped to a user.
 
 ## Size budgets
 
-The limits are in `loop/SPEC.md` section 7. The gate enforces them.
+The limits are in section 2 of `scripts/check.sh`, which enforces them.
 
 ## Reporting a weakness
 

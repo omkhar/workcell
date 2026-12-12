@@ -7,7 +7,7 @@
 // a file: source, the [update] ca, SSL_CERT_FILE and the entries of SSL_CERT_DIR. So `workcell pull <home>/tools/bin`
 // is admitted, the guest's getkey replaces the operator's, and the broker runs it on the host at the next session in
 // any other directory, where loadPolicy judges cwd alone. Fails until the fix lands.
-// Written by the redteam of S-1009 and recorded under C93 in loop/state/FINDINGS.md; re-created here by the fix unit
+// Written by the redteam of S-1009 and recorded under C93 in the security review (docs/security-review.md); re-created here by the fix unit
 // S-F79, and lives in the suite from that unit on.
 
 //go:build linux || (darwin && arm64 && cgo)

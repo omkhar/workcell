@@ -41,9 +41,9 @@ type Key struct {
 	NotAfter time.Time
 }
 
-// Keys is the table built into the client: empty until H-905 hands over the project's key (B7),
-// so until then a client installs from the channel only with a key its [update] table names.
-var Keys []Key
+// Keys is the table built into the client (ADR-004). The key made on 2026-12-11, ID
+// 67b03629983d01af..., signs from the `bump` environment of omkhar/workcell; rotate it by 2028-09-12.
+var Keys = []Key{{Public: ed25519.PublicKey{0x75, 0x62, 0x35, 0x0b, 0x76, 0xfb, 0xd0, 0xd3, 0xeb, 0x9f, 0x70, 0x2e, 0x04, 0x93, 0x33, 0x5b, 0xf3, 0x5d, 0xf1, 0x11, 0x91, 0x5d, 0x56, 0xef, 0xd4, 0x6d, 0x57, 0x4e, 0xf1, 0x02, 0x36, 0x1f}, NotAfter: time.Date(2028, 12, 11, 0, 0, 0, 0, time.UTC)}}
 
 // ID is the key ID, the hex SHA-256 of the public half, derived on both sides (W6).
 func (k Key) ID() string { h := sha256.Sum256(k.Public); return hex.EncodeToString(h[:]) }

@@ -1,11 +1,5 @@
 # Security Policy
 
-<!-- The maintainer removes this paragraph with the first v2 release. -->
-This repository is Workcell v2 under construction: a building site that publishes no release, tag or
-download. Nothing here is meant to be installed or relied on yet. If a release appears here, do not use
-it, and report it. `loop/REFERENCE.md` section 9 explains what protects this repository and what does
-not. The rest of this policy describes v2 as it will be released from <https://github.com/omkhar/workcell>.
-
 ## Supported versions
 
 Workcell has a single maintainer, who applies security fixes to `main`. There are no long-lived release

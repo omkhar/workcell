@@ -1,12 +1,14 @@
 name: Release
 
-# Until cutover this runs only on `schedule`, daily, as a dry run: it verifies, builds, signs and
-# attests, then stops before any draft release exists (W9). H-905 switches the triggers to `push`
-# on tags `v*` and `workflow_dispatch` (a manual dry run), makes the schedule weekly, and gives the
-# `publish` job `environment: release`. No environment and no secret is named before then.
+# A pushed tag `v*` publishes. A manual run or the weekly schedule is a dry run: it verifies, builds,
+# signs and attests, then stops before any draft release exists (W9). Only a tag push enters the
+# environment `release`, so a dry run waits for no approval.
 on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
   schedule:
-    - cron: '17 6 * * *'
+    - cron: '17 6 * * 1'
 
 permissions: {}
 
@@ -99,6 +101,7 @@ jobs:
   publish:
     needs: [sign]
     runs-on: ubuntu-24.04
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
     timeout-minutes: 10
     permissions:
       contents: write # Create the draft release, then publish it.

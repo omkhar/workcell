@@ -4,6 +4,4 @@
 *.swp
 *.swo
 *~
-CLAUDE-SECURITY-*/
 .claude/settings.local.json
-loop/private/

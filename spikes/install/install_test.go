@@ -60,18 +60,14 @@ func moduleRoot(t *testing.T) string {
 	}
 }
 
-// script finds proposed/scripts/install.sh, so that a waiting proposal is what is tested, else
-// scripts/install.sh (once the maintainer has adopted the proposal and removed it from proposed/).
+// script is the install script under test.
 func script(t *testing.T) string {
 	t.Helper()
-	root := moduleRoot(t)
-	for _, p := range []string{"proposed/scripts/install.sh", "scripts/install.sh"} {
-		if _, err := os.Stat(filepath.Join(root, p)); err == nil {
-			return filepath.Join(root, p)
-		}
+	p := filepath.Join(moduleRoot(t), "scripts/install.sh")
+	if _, err := os.Stat(p); err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("neither scripts/install.sh nor proposed/scripts/install.sh exists")
-	return ""
+	return p
 }
 
 // hostAsset is the release asset the script picks on this host.

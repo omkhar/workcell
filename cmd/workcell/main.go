@@ -6,7 +6,10 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/omkhar/workcell/v2/internal/version"
 )
@@ -36,6 +39,6 @@ func main() {
 	if len(os.Args) >= 2 && verbs[os.Args[1]] != nil {
 		os.Exit(verbs[os.Args[1]](os.Args[2:]))
 	}
-	fmt.Fprintln(os.Stderr, "workcell v2 is under construction; see loop/state/PLAN.md")
+	fmt.Fprintln(os.Stderr, "usage: workcell --version | workcell COMMAND [ARGS]; commands:", strings.Join(slices.Sorted(maps.Keys(verbs)), ", "))
 	os.Exit(2)
 }

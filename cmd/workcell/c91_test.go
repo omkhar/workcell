@@ -2,7 +2,7 @@
 // Copyright 2026 Omkhar Arasaratnam
 
 // Candidate C91 of S-1008 sweep 4 (I8): the pull refuses the name .git and what shares its inode, so a repository whose .git is a symbolic link to, or a gitfile naming, a git directory kept in the work tree under another name (git init --separate-git-dir ./gitdir) has that directory written by the guest: its hooks and config are obeyed at the operator's next git command. Fails until the fix lands.
-// Re-created by S-F77 from the record of C91 in loop/state/FINDINGS.md; it lives here, in the suite, from that unit on.
+// Re-created by S-F77 from the record of C91 in the security review (docs/security-review.md); it lives here, in the suite, from that unit on.
 
 //go:build linux || (darwin && arm64 && cgo)
 

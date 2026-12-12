@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 if [ -z "${BASH_VERSION:-}" ] || shopt -oq posix; then exec bash "$0" "$@"; fi # started with sh or zsh? carry on in bash
-# The only definition of "green". Developers, the loop and CI all run this file.
+# The only definition of "green". Developers and CI both run this file.
 # Order matters. The whole file is parsed before it starts. Sections 1 and 2 read the tree and keep
 # what section 3 needs in variables. Section 3 compiles and lints first, then runs the VM suite, then
 # the tests. So no code under test can rewrite a check, a list or the suite before it is used.
-# On a Mac nothing from the repository is executed unless GATE_MACOS=1. Where ~/loopkit exists, which
-# marks the maintainer's own account, nothing from the repository is executed on any system.
+# On a Mac nothing from the repository is executed unless GATE_MACOS=1.
 set -euo pipefail
 
 main() {
@@ -43,7 +42,7 @@ main() {
     [ -z "$entry" ] || git cat-file blob "$base:$1"
   }
 
-  # --- 1. Ratchets: what the base enforces, this tree enforces too (SPEC T7) ---
+  # --- 1. Ratchets: what the base enforces, this tree enforces too -------------
   os="$(uname -s)" || fail "uname failed"
   base="$(git rev-parse --verify --quiet "${GATE_BASE:-refs/remotes/origin/main}^{commit}")" ||
     fail "cannot find ${GATE_BASE:-refs/remotes/origin/main} to compare with"
@@ -88,7 +87,7 @@ main() {
     esac
   done
 
-  # --- 2. Tree checks and size budgets (SPEC section 7) ---------------------
+  # --- 2. Tree checks and size budgets ---------------------------------------
   all="$(git ls-files -co --exclude-standard)" || fail "git ls-files failed"
   gone="$(git ls-files -d)" || fail "git ls-files failed" # deleted here, not yet in the index
   all="$(missing "$all" "$gone")" || fail "cannot list the files"
@@ -102,7 +101,7 @@ main() {
   ')" || fail "cannot search the list of files"
   [ -z "$hidden" ] || fail "these files hide code from the checks or the budgets: $hidden"
 
-  files="$(printf '%s\n' "$all" | match -v '^(loop/|_legacy/|spikes/|proposed/|\.claude/)')" || fail "cannot list the files"
+  files="$(printf '%s\n' "$all" | match -v '^(_legacy/|spikes/)')" || fail "cannot list the files"
   pick() { printf '%s\n' "$files" | match "$1" | match -v "${2:-^$}"; } # pick <include> [exclude]
   text() { pick "$@" | xargs cat; }
   lines() { text "$@" | wc -l | tr -d ' '; }
@@ -130,13 +129,11 @@ main() {
   # --- 3. Execute -----------------------------------------------------------
   if [ "$os" = Darwin ] && [ "${GATE_MACOS:-0}" != 1 ]; then
     budget "direct dependencies" 15 match -c '^[[:space:]]+[^ ]+ v[0-9][^ ]*$' go.mod # a rough count: go may not run
-    echo "GATE NOTE: this is a Mac, so nothing was executed. Code runs in hosted CI and, on a Mac, only in the second account"
+    echo "GATE NOTE: this is a Mac, so nothing was executed. Set GATE_MACOS=1 to run the rest here"
     echo "GATE PASS (tree checks only) in $((SECONDS - start))s"
     exit 0
   fi
-  # Loop only: H-905 removes this check. From here on go is called, and after it code from the repository.
-  [ ! -e "${HOME:-/}/loopkit" ] || fail "this account holds your kit and your key." \
-    'Code from the repository runs only in the second account (START-HERE.md, "What lives where")'
+  # From here on go is called, and after it code from the repository.
   # 3a. What only go can tell. It reads, compiles and lints. Nothing from the repository runs yet.
   type -P go >/dev/null || fail "go is not installed, or not on PATH"
   goroot="$(go env GOROOT)" || fail "go env GOROOT"
@@ -147,7 +144,7 @@ main() {
   direct() { go list -m -f '{{if not (or .Main .Indirect)}}{{.Path}}{{end}}' all | match -c .; }
   budget "direct dependencies" 15 direct
   pkgs="$(go list ./...)" || fail "go list ./..." # every package that vet, build and the tests will see
-  ours="$(printf '%s\n' "$pkgs" | match -v "^$module/(loop|escape|spikes|proposed)(/|\$)")" || fail "cannot list the packages"
+  ours="$(printf '%s\n' "$pkgs" | match -v "^$module/(escape|spikes)(/|\$)")" || fail "cannot list the packages"
   linked="$(printf '%s\n' "$ours" | xargs go list -deps | match "^$module(/|\$)")" || fail "go list -deps"
   smuggled="$(missing "$linked" "$ours")" || fail "cannot compare the packages"
   [ -z "$smuggled" ] || fail "product code imports what the checks or the product budget do not cover: $smuggled"

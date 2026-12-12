@@ -1,7 +1,6 @@
 # Threat model
 
-This page says who Workcell defends against, the fourteen promises it makes, and which test proves each one. The full
-rules are in [`loop/SPEC.md`](../loop/SPEC.md), sections 2, 3 and 6.
+This page says who Workcell defends against, the fourteen promises it makes, and which test proves each one.
 
 To list every test and the invariant it proves (output cut short here):
 

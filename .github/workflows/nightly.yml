@@ -1,7 +1,7 @@
 name: Nightly
-# Until cutover this runs only on `schedule`; H-905 switches the triggers to `schedule` and `workflow_dispatch`. Never a
+# Runs on `schedule`, or by hand. Never a
 # required check, and no other workflow needs it (W8): a red run opens or updates one issue, and a missed P7 another. No environment, no secret, ever.
-on: { schedule: [{ cron: '47 4 * * *' }] }
+on: { schedule: [{ cron: '47 4 * * *' }], workflow_dispatch: {} }
 permissions: {}
 jobs:
   repro: # Builds the Linux artifacts twice, each time into a new directory with a new build cache.

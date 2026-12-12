@@ -1,19 +1,18 @@
 name: Bump
 
-# Until cutover this runs only on `schedule`, and only plans: `go run ./cmd/bump -dry-run` prints the plan
-# and posts and writes nothing. H-905 switches the triggers to `schedule` and a `push` to `main` that changes
-# `pins/`, and runs the propose and merge steps without `-dry-run` under the token of the GitHub App that H-829
-# creates in omkhar/workcell with the environment `bump` (B14: contents and pull-request write only).
-# The `channel` job here signs with a throwaway key and publishes nothing. H-905 switches it on for real: the
-# real signing key comes from the `bump` environment, the signed `channel.json` goes to the orphan `channel`
-# branch that Pages serves, and it runs after each merge that changes `pins/`. The App's token merges the
-# bumps, because an event caused by a workflow's own token starts no run.
-# This file names no environment and reads no secret, now.
+# Daily, and after each merge that changes `pins/`. `plan` reads and writes nothing. `propose` merges green bump
+# pull requests and opens new ones under the token of the GitHub App of environment `bump` (B14), because an event
+# caused by a workflow's own token starts no run. `channel` signs channel.json with the key of `bump` and commits
+# it, through the API so GitHub signs the commit, to the orphan branch `channel` that Pages serves (ADR-004).
 on:
   schedule:
     - cron: '23 5 * * *'
+  push:
+    branches: [main]
+    paths: ['pins/**']
 
 permissions: {}
+concurrency: { group: bump, cancel-in-progress: false } # one publish at a time: each commit names the last one
 jobs:
   # Reads upstream listings and this repository's pull requests and check runs; writes nothing.
   plan:
@@ -25,17 +24,43 @@ jobs:
       - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
       - env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: go run ./cmd/bump -dry-run
-  # Signs channel.json from pins/ with a key made here and thrown away, checks it, and uploads and pushes nothing.
-  channel:
+  propose:
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    environment: bump
     permissions: { contents: read }
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
       - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
-      - run: |
-          dir=$(mktemp -d)
-          openssl genpkey -algorithm ed25519 -out "$dir/key.pem"
-          go run ./cmd/bump -channel "$dir/channel.json" "$dir/key.pem"
-          go test ./internal/channel/... ./cmd/bump/...
+      - run: go build -o "${RUNNER_TEMP}/bump" ./cmd/bump # before the token exists
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BUMP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUMP_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-checks: read
+          permission-issues: write # an upstream that fails to verify gets an issue
+      - env: { GITHUB_TOKEN: "${{ steps.app.outputs.token }}" }
+        run: '"${RUNNER_TEMP}/bump"'
+  # The only job that writes this repository with its own token (W11).
+  channel:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: bump
+    permissions: { contents: write }
+    steps:
+      - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
+      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - run: go build -o "${RUNNER_TEMP}/bump" ./cmd/bump # before the key is on disk
+      - env: { KEY: "${{ secrets.CHANNEL_SIGNING_KEY }}", GH_TOKEN: "${{ github.token }}" }
+        run: |
+          dir="$(mktemp -d)"; (umask 077; printf '%s\n' "${KEY}" > "${dir}/key.pem")
+          "${RUNNER_TEMP}/bump" -channel "${dir}/channel.json" "${dir}/key.pem"; rm -f "${dir}/key.pem"
+          r="repos/${GITHUB_REPOSITORY}/contents/channel.json"; last=()
+          sha="$(gh api "${r}?ref=channel" --jq .sha 2>/dev/null)" && last=(-f "sha=${sha}") # none on the first publish
+          gh api -X PUT "${r}" -f branch=channel "${last[@]}" -f message="channel.json from ${GITHUB_SHA::12}" \
+            -f content="$(base64 -w0 "${dir}/channel.json")" --jq .commit.html_url
