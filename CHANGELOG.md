@@ -24,6 +24,9 @@ The GitHub Releases page contains old details that are not in this file.
   not read `~/.mcp.json`, so the staged copy had no effect
   (`internal/testkit/security_boundary_test.go`). The `claude mcp list` command
   does not show these servers.
+- Workcell rejects a `claude_mcp` file that is not a JSON object with an
+  `mcpServers` object. Claude Code refuses to start with such a file
+  (`internal/injection/render_injection_bundle_test.go`).
 
 ## v1.0.5 - 2026-12-09
 

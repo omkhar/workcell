@@ -1022,3 +1022,40 @@ func writePolicyMetadataOverride(t *testing.T, path string, sourcePathSize int64
 	}
 	writeText(t, path, `{"policy_entrypoint":"policy.toml","policy_sources":[{"path":"`+strings.Repeat("p", int(sourcePathSize))+`","sha256":"sha256:original"}]}`, 0o600)
 }
+
+// TestRenderCredentialsValidatesClaudeMCP shows that a staged claude_mcp file
+// must be a JSON object with an mcpServers object. The provider wrapper passes
+// the file to every Claude launch, so any other shape would stop each one.
+func TestRenderCredentialsValidatesClaudeMCP(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, body, wantErr string
+	}{
+		{name: "empty servers", body: `{"mcpServers":{}}`},
+		{name: "one server", body: `{"mcpServers":{"x":{"command":"echo"}}}`},
+		{name: "empty object", body: `{}`, wantErr: "credentials.claude_mcp must contain a JSON object field: mcpServers"},
+		{name: "not JSON", body: `mcpServers: {}`, wantErr: "credentials.claude_mcp must contain valid JSON"},
+		{name: "not an object", body: `[]`, wantErr: "credentials.claude_mcp must contain a JSON object"},
+		{name: "servers is a list", body: `{"mcpServers":[]}`, wantErr: "credentials.claude_mcp must contain a JSON object field: mcpServers"},
+		{name: "servers is null", body: `{"mcpServers":null}`, wantErr: "credentials.claude_mcp must contain a JSON object field: mcpServers"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeText(t, filepath.Join(root, "claude-mcp.json"), tc.body+"\n", 0o600)
+			_, err := renderCredentials(map[string]any{
+				"credentials": map[string]any{"claude_mcp": "claude-mcp.json"},
+			}, Path(root), "claude", "strict")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("renderCredentials error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("renderCredentials error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}

@@ -240,6 +240,10 @@ func renderCredentialsWithBudget(
 			if _, err := validateJSONObjFile(source, "credentials.gemini_oauth"); err != nil {
 				return nil, err
 			}
+		case "claude_mcp":
+			if err := validateClaudeMCPFile(source, "credentials.claude_mcp"); err != nil {
+				return nil, err
+			}
 		case "gcloud_adc":
 			if err := validateGcloudADCFile(source, "credentials.gcloud_adc"); err != nil {
 				return nil, err
@@ -439,6 +443,21 @@ func validateJSONObjFile(source Path, label string) (map[string]any, error) {
 		return nil, fmt.Errorf("%s must contain a JSON object: %s", label, source)
 	}
 	return object, nil
+}
+
+// validateClaudeMCPFile requires the shape that Claude Code accepts for
+// --mcp-config: a JSON object whose mcpServers field is an object. The
+// provider wrapper passes the file on every Claude launch, so a file of
+// another shape would stop each launch.
+func validateClaudeMCPFile(source Path, label string) error {
+	parsed, err := validateJSONObjFile(source, label)
+	if err != nil {
+		return err
+	}
+	if _, ok := parsed["mcpServers"].(map[string]any); !ok {
+		return fmt.Errorf("%s must contain a JSON object field: mcpServers", label)
+	}
+	return nil
 }
 
 func validateGcloudADCFile(source Path, label string) error {
