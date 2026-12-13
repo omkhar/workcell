@@ -151,8 +151,8 @@ func (t Tool) Run(ctx context.Context) error {
 		}
 		for _, pr := range prs {
 			if class, ok := t.GitHub.class(pr); ok && !open[class] {
-				open[class] = true
-				if err := t.merge(ctx, pr.Number, time.Time{}); err != nil {
+				closed, err := t.merge(ctx, pr.Number, time.Time{})
+				if open[class] = !closed; err != nil {
 					return err
 				}
 			}
@@ -165,7 +165,7 @@ func (t Tool) Run(ctx context.Context) error {
 		case len(changes[class]) > 0 && t.DryRun:
 			fmt.Fprintln(t.Out, "would open pull request:", class)
 		case len(changes[class]) > 0:
-			if err := t.propose(ctx, class, changes[class]); err != nil {
+			if _, err := t.propose(ctx, class, changes[class]); err != nil {
 				return err
 			}
 		}
@@ -201,10 +201,8 @@ func (t Tool) Newest(ctx context.Context) error {
 		if newest == "verify-failed" {
 			failed = append(failed, p.Name)
 		}
-		if newest == "eligible" && p.Class == pins.Guest && !t.DryRun {
-			if os.WriteFile(filepath.Join(t.Pins, p.Name+".json"), Row(n.New), 0o644) != nil {
-				return Stopped("write pins")
-			}
+		if newest == "eligible" && p.Class == pins.Guest && !t.DryRun && os.WriteFile(filepath.Join(t.Pins, p.Name+".json"), Row(n.New), 0o644) != nil {
+			return Stopped("write pins")
 		}
 	}
 	if failed != nil {
