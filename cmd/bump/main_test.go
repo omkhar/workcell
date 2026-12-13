@@ -150,6 +150,7 @@ const (
 	files7   = "GET /repos/o/r/pulls/7/files?per_page=100"
 	checks5  = "GET /repos/o/r/commits/" + "abababababababababababababababababababab" + "/check-runs?per_page=100" // the head of every pull request
 	merge5   = "PUT /repos/o/r/pulls/5/merge"
+	compare  = "GET /repos/o/r/compare/main...abababababababababababababababababababab?per_page=1" // the head of every pull request against main
 	rowPatch = `[{"filename":"pins/tool.json","status":"modified","patch":"@@ -16 +16 @@\n-  \"Version\": \"1.2.0\",\n+  \"Version\": \"1.3.0\","}]`
 )
 
@@ -225,6 +226,10 @@ func TestRun(t *testing.T) {
 					t.Errorf("merge body %s", b)
 				}
 			}},
+		// Main takes only a head up to date with it (a strict required check): a green head behind it is closed, so a merge never fails at 405 and stops every later run.
+		{name: "guest open and green, behind main: closed, a fresh guest pull request opened", code: 0, edit: open("guest", map[string]reply{compare: {body: `{"behind_by":2}`}}), out: []string{"closed: 5", "opened pull request: guest 7"}, writes: slices.Concat([]call{w("PATCH", "/repos/o/r/pulls/5")}, openGuestPR, openTrustedPR)},
+		{name: "dry run: would close the green pull request behind main", dry: true, code: 0, edit: open("guest", map[string]reply{compare: {body: `{"behind_by":2}`}}), out: []string{"would close: 5", "would open pull request: guest"}},
+		{name: "the compare with main fails: stopped, no merge", code: 1, edit: open("guest", map[string]reply{compare: {status: 500}})},
 		{name: "dry run: would merge the green pull request", dry: true, code: 0, edit: open("guest", nil), out: []string{"would merge: 5", "already open: guest"}},
 		{name: "a changed path outside pins is refused, never merged", code: 2, edit: open("guest", map[string]reply{"GET /repos/o/r/pulls/5": {body: pullJSON(5, "bump/guest-20261119", "o/r", false, 2)}, files5: {body: `[{"filename":"pins/tool.json","status":"modified","patch":"@@ -1 +1 @@\n+x"},{"filename":".github/workflows/ci.yml","status":"modified","patch":"@@ -1 +1 @@\n+x"}]`}})},
 		{name: "page two of the changed files leaves pins: refused", code: 2, edit: open("guest", map[string]reply{"GET /repos/o/r/pulls/5": {body: pullJSON(5, "bump/guest-20261119", "o/r", false, 2)},
@@ -322,7 +327,7 @@ func TestRun(t *testing.T) {
 func baseFixture() fixture {
 	f := fixture{pins: []pins.Pin{pin("kit", pins.Trusted, "2.0.0"), pin("tool", pins.Guest, "1.2.0")},
 		extra: map[string]string{}, upstream: map[string]string{"/osv": `{"vulns":[]}`},
-		routes: map[string]reply{listPRs: {body: "[]"}, dayPRs("guest", now): {body: "[]"}, dayPRs("trusted", now): {body: "[]"}, "GET /repos/o/r/git/ref/heads/main": {body: `{"object":{"sha":"` + head + `"}}`}, "GET /repos/o/r/issues?state=open&per_page=100": {body: "[]"}}}
+		routes: map[string]reply{listPRs: {body: "[]"}, dayPRs("guest", now): {body: "[]"}, dayPRs("trusted", now): {body: "[]"}, "GET /repos/o/r/git/ref/heads/main": {body: `{"object":{"sha":"` + head + `"}}`}, "GET /repos/o/r/issues?state=open&per_page=100": {body: "[]"}, compare: {body: `{"behind_by":0}`}}}
 	release(&f, "kit", "2.1.0", now.Add(-19*24*time.Hour), false)
 	release(&f, "tool", "1.3.0", now.Add(-120*time.Hour), false)
 	return f
