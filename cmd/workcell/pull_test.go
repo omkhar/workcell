@@ -28,7 +28,7 @@ func TestManifestAdd(t *testing.T) {
 		{"dotdot", small, []guest.Entry{file("../written", 1)}, `".." component`}, {"dot", small, []guest.Entry{file("a/./b", 1)}, `"." component`},
 		{"empty component", small, []guest.Entry{file("a//b", 1)}, "empty component"}, {"trailing slash", small, []guest.Entry{dir("a/")}, "empty component"},
 		{"NUL", small, []guest.Entry{file("a\x00b", 1)}, "NUL"}, {"not UTF-8", small, []guest.Entry{file("a\xffb", 1)}, "UTF-8"},
-		{".git", small, []guest.Entry{dir(".git")}, ".git component"}, {".git under case folding", small, []guest.Entry{file("a/.GIT/hooks/pre-commit", 1)}, ".git component"},
+		{".git", small, []guest.Entry{dir(".git")}, ".git component"}, {".git under case folding", small, []guest.Entry{file("a/.GIT/hooks/pre-commit", 1)}, ".git component"}, {".hg", small, []guest.Entry{dir(".hg")}, ".hg component"}, {".hg under case folding", small, []guest.Entry{file("a/.Hg/hgrc", 1)}, ".hg component"}, {".hgignore is no .hg", small, []guest.Entry{file(".hgignore", 1)}, ""},
 		{"case collision", small, []guest.Entry{file("Readme", 1), file("readme", 1)}, "case folding"},
 		{"case collision by Kelvin sign", small, []guest.Entry{file("k", 1), file("K", 1)}, "case folding"},
 		{"the same path twice", small, []guest.Entry{dir("a"), file("a", 1)}, "case folding"}, {"link without a target", small, []guest.Entry{link("l", "")}, "target"},
