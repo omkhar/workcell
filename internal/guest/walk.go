@@ -15,8 +15,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Walk describes what lies under the directory open as root, which it closes: one Entry per member, in name order, every directory before what it holds. It goes by directory descriptors and reports a symlink as the link it is, never following one; it leaves out sockets, FIFOs and devices, and anything named .git or .hg in any case. The init walks the guest's workspace with it and the host walks its own directory with it, so both see a tree by the same rules; it describes, and enforces nothing (A1).
+// Walk describes what lies under the directory open as root, which it closes: one Entry per member, in name order, every directory before what it holds. It goes by directory descriptors and reports a symlink as the link it is, never following one; it leaves out sockets, FIFOs and devices, and anything Control names. The init walks the guest's workspace with it and the host walks its own directory with it, so both see a tree by the same rules; it describes, and enforces nothing (A1).
 func Walk(root int, visit func(Entry) error) error { return walk(root, "", visit) }
+
+// Controls are the directories a version-control tool keeps in a working tree and obeys: git's first, then Mercurial's, Sapling's, Jujutsu's, Breezy's, Darcs's, Pijul's, Subversion's and CVS's. What is written into one can run on the host the next time its tool does: a hook, an alias, a configured command. Mercurial is proved to; the rest are refused on what their manuals say, or because nothing a guest made belongs there.
+var Controls = []string{".git", ".hg", ".sl", ".jj", ".bzr", "_darcs", ".pijul", ".svn", "CVS"}
+
+// Control reports whether name is one of Controls in any case, as a filesystem that folds case would take it.
+func Control(name string) bool {
+	return slices.ContainsFunc(Controls, func(c string) bool { return strings.EqualFold(name, c) })
+}
 
 func walk(fd int, rel string, visit func(Entry) error) error {
 	d := os.NewFile(uintptr(fd), cmp.Or(rel, "."))
@@ -27,7 +35,7 @@ func walk(fd int, rel string, visit func(Entry) error) error {
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		if strings.EqualFold(name, ".git") || strings.EqualFold(name, ".hg") {
+		if Control(name) {
 			continue
 		}
 		p := name
