@@ -52,7 +52,7 @@ func (m *manifest) add(e guest.Entry) error {
 	return nil
 }
 
-// checkPath refuses a path that could name anything but one entry beneath the directory the tree goes into: absolute, empty, holding NUL, not UTF-8, or with a component that is empty, ".", "..", or ".git" or ".hg" in any case: Mercurial obeys the hgrc in its .hg as git obeys what is in its .git.
+// checkPath refuses a path that could name anything but one entry beneath the directory the tree goes into: absolute, empty, holding NUL, not UTF-8, or with a component that is empty, ".", "..", or one of guest.Controls in any case: a version-control tool obeys what is in its directory.
 func checkPath(p string) error {
 	switch {
 	case p == "":
@@ -72,7 +72,7 @@ func checkPath(p string) error {
 			return errors.New("an empty component")
 		case c == "." || c == "..":
 			return fmt.Errorf("a %q component", c)
-		case strings.EqualFold(c, ".git"), strings.EqualFold(c, ".hg"):
+		case guest.Control(c):
 			return fmt.Errorf("a %s component", strings.ToLower(c))
 		}
 	}

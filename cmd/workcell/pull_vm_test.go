@@ -162,7 +162,9 @@ func TestWrite(t *testing.T) {
 					t.Errorf("gitdir/config holds %q", got)
 				}
 			}},
-		{"the directory a .hg link names is not made", func(t *testing.T, dest string) { must(0, os.Symlink("d", filepath.Join(dest, ".hg"))) }, []guest.Entry{dirEntry("d"), fileEntry("d/hgrc", 1, false)}, "x", "names", nil}, {"a stream shorter than the manifest", nil, []guest.Entry{fileEntry("f", 5, false)}, "abc", "unexpected EOF", nil},
+		{"the directory a .hg link names is not made", func(t *testing.T, dest string) { must(0, os.Symlink("d", filepath.Join(dest, ".hg"))) }, []guest.Entry{dirEntry("d"), fileEntry("d/hgrc", 1, false)}, "x", "names", nil},
+		{"the directory a _darcs link names is not made", func(t *testing.T, dest string) { must(0, os.Symlink("d", filepath.Join(dest, "_darcs"))) }, []guest.Entry{dirEntry("d"), fileEntry("d/prefs", 1, false)}, "x", "names", nil},
+		{"a stream shorter than the manifest", nil, []guest.Entry{fileEntry("f", 5, false)}, "abc", "unexpected EOF", nil},
 		{"a directory entry whose parent is missing", nil, []guest.Entry{fileEntry("a/b", 1, false)}, "x", "open its directory", nil},
 	}
 	for _, tc := range tests {
@@ -189,7 +191,7 @@ func TestWrite(t *testing.T) {
 }
 
 func TestCompare(t *testing.T) {
-	// The host has: a dir d with d/same and d/gone, a file changed, an executable script, a link l -> old, a .git with a hook, a .hg with an hgrc, and a FIFO.
+	// The host has: a dir d with d/same and d/gone, a file changed, an executable script, a link l -> old, a .git with a hook, a .hg with an hgrc, a .jj and a CVS, and a FIFO.
 	tests := []struct {
 		name    string
 		entries []guest.Entry
@@ -205,7 +207,7 @@ func TestCompare(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			host := t.TempDir()
-			for p, b := range map[string]string{"d/same": "same", "d/gone": "gone", "changed": "old", ".git/hooks/pre-commit": "#!/bin/sh\n", ".hg/hgrc": "[hooks]\n"} {
+			for p, b := range map[string]string{"d/same": "same", "d/gone": "gone", "changed": "old", ".git/hooks/pre-commit": "#!/bin/sh\n", ".hg/hgrc": "[hooks]\n", ".jj/repo/config.toml": "", "CVS/Root": ""} {
 				must(0, os.MkdirAll(filepath.Dir(filepath.Join(host, p)), 0o755))
 				must(0, os.WriteFile(filepath.Join(host, p), []byte(b), 0o644))
 			}
