@@ -292,18 +292,15 @@ func (g *gits) walk(parent int, name, dir string) error {
 	}
 	d := os.NewFile(uintptr(fd), dir)
 	defer d.Close()
-	var git unix.Stat_t // zero, of no kind, where there is no .git
+	git, hg := unix.Stat_t{}, id(fd, ".hg", unix.AT_SYMLINK_NOFOLLOW) // git: zero, of no kind, where there is no .git. Mercurial obeys the hgrc in its .hg as git obeys a hook, so the .hg is known like a .git, and what it names as a link with it; it has no gitfile
 	unix.Fstatat(fd, ".git", &git, unix.AT_SYMLINK_NOFOLLOW)
-	g.known[[2]uint64{uint64(git.Dev), git.Ino}] = git.Ino != 0 // the zero identity, of no .git, is never known
+	g.known[[2]uint64{uint64(git.Dev), git.Ino}], g.known[hg], g.paths = git.Ino != 0, hg[1] != 0, append(g.paths, []string{dir + "/.hg"}[:min(1, hg[1])]...) // the zero identity, of no .git or .hg, is never known, and a .hg that is not there adds no path
 	if kind := uint32(git.Mode) & unix.S_IFMT; kind == unix.S_IFLNK {
 		g.paths = append(g.paths, dir+"/.git")
 	} else if kind == unix.S_IFREG {
 		if path, _ := strings.CutPrefix(text(fd, ".git", unix.O_NOFOLLOW), "gitdir: "); path != "" { // a gitfile that names nothing names nothing here either
 			g.paths = append(g.paths, map[bool]string{true: path, false: dir + "/" + path}[path[0] == '/'])
 		}
-	}
-	if hg := id(fd, ".hg", unix.AT_SYMLINK_NOFOLLOW); hg != ([2]uint64{}) { // Mercurial obeys the hgrc in its .hg as git obeys a hook: the .hg is known like a .git, and what it names as a link with it; it has no gitfile
-		g.known[hg], g.paths = true, append(g.paths, dir+"/.hg")
 	}
 	if headref(fd, "HEAD") { // a git directory already, which the operator made (bare), or half of one with a commondir or a link, which an entry elsewhere could complete (halves); one whose objects or refs are plainly missing is completed only by an entry in it, which made judges there. A commondir that cannot be read yet, a link to a file to come, leaves the directory itself as the half, for its store to be read again at each look
 		if c := store(fd, "."); has(fd, c, 0) {
