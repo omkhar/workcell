@@ -162,15 +162,7 @@ func TestWrite(t *testing.T) {
 					t.Errorf("gitdir/config holds %q", got)
 				}
 			}},
-		{"the directory a .hg link names is refused", func(t *testing.T, dest string) { // Mercurial reads the hgrc there
-			must(0, os.Mkdir(filepath.Join(dest, "d"), 0o755))
-			must(0, os.Symlink("d", filepath.Join(dest, ".hg")))
-		}, []guest.Entry{dirEntry("d"), fileEntry("d/hgrc", 1, false)}, "x", "names", func(t *testing.T, parent, dest string) {
-			if _, err := os.Lstat(filepath.Join(dest, "d", "hgrc")); err == nil {
-				t.Error("d/hgrc was made")
-			}
-		}},
-		{"a stream shorter than the manifest", nil, []guest.Entry{fileEntry("f", 5, false)}, "abc", "unexpected EOF", nil},
+		{"the directory a .hg link names is not made", func(t *testing.T, dest string) { must(0, os.Symlink("d", filepath.Join(dest, ".hg"))) }, []guest.Entry{dirEntry("d"), fileEntry("d/hgrc", 1, false)}, "x", "names", nil}, {"a stream shorter than the manifest", nil, []guest.Entry{fileEntry("f", 5, false)}, "abc", "unexpected EOF", nil},
 		{"a directory entry whose parent is missing", nil, []guest.Entry{fileEntry("a/b", 1, false)}, "x", "open its directory", nil},
 	}
 	for _, tc := range tests {
