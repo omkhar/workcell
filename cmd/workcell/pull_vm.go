@@ -302,6 +302,9 @@ func (g *gits) walk(parent int, name, dir string) error {
 			g.paths = append(g.paths, map[bool]string{true: path, false: dir + "/" + path}[path[0] == '/'])
 		}
 	}
+	if hg := id(fd, ".hg", unix.AT_SYMLINK_NOFOLLOW); hg != ([2]uint64{}) { // Mercurial obeys the hgrc in its .hg as git obeys a hook: the .hg is known like a .git, and what it names as a link with it; it has no gitfile
+		g.known[hg], g.paths = true, append(g.paths, dir+"/.hg")
+	}
 	if headref(fd, "HEAD") { // a git directory already, which the operator made (bare), or half of one with a commondir or a link, which an entry elsewhere could complete (halves); one whose objects or refs are plainly missing is completed only by an entry in it, which made judges there. A commondir that cannot be read yet, a link to a file to come, leaves the directory itself as the half, for its store to be read again at each look
 		if c := store(fd, "."); has(fd, c, 0) {
 			g.bare[id(fd, ".", 0)] = true
@@ -382,7 +385,7 @@ func (g *gits) changed(root int, all bool) bool {
 
 // put writes one entry: no component of its path may be in g.known, and after the make the .git of its directory may not be what was made (C44), nor may what any .git names have changed (changed), by the entry being it or a link on its way.
 func put(root int, e guest.Entry, data source, g *gits) error {
-	refused := errors.New("a component is a .git or what a .git names, or the entry would make or redirect one, or make or complete a git directory (HEAD beside objects and refs, or a commondir)")
+	refused := errors.New("a component is a .git or a .hg or what one names, or the entry would make or redirect one, or make or complete a git directory (HEAD beside objects and refs, or a commondir)")
 	pfd, err := dirBeneath(root, ".")
 	name, rest, deeper := strings.Cut(e.Path, "/")
 	for ; err == nil && deeper && !g.known[id(pfd, name, unix.AT_SYMLINK_NOFOLLOW)]; name, rest, deeper = strings.Cut(rest, "/") {
@@ -416,7 +419,7 @@ func put(root int, e guest.Entry, data source, g *gits) error {
 	default:
 		fd, err = createBeneath(pfd, name, mode)
 	}
-	if err == nil && (id(pfd, ".git", unix.AT_SYMLINK_NOFOLLOW) == id(pfd, name, unix.AT_SYMLINK_NOFOLLOW) || g.changed(root, bent) || fd < 0 && g.made(root, pfd, name, true)) { // no .git was here and this name has just made one (C44), or what a .git names has changed, this name being it or a link on its way, or a directory or link made or completed a git directory (C101): take it away again
+	if err == nil && (id(pfd, ".git", unix.AT_SYMLINK_NOFOLLOW) == id(pfd, name, unix.AT_SYMLINK_NOFOLLOW) || id(pfd, ".hg", unix.AT_SYMLINK_NOFOLLOW) == id(pfd, name, unix.AT_SYMLINK_NOFOLLOW) || g.changed(root, bent) || fd < 0 && g.made(root, pfd, name, true)) { // no .git was here and this name has just made one (C44), or what a .git names has changed, this name being it or a link on its way, or a directory or link made or completed a git directory (C101): take it away again
 		unix.Close(fd) // -1 unless a file was made
 		unix.Unlinkat(pfd, name, rm)
 		return refused
