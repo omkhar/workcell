@@ -17,38 +17,38 @@
     "Bundles": null,
     "Members": null
   },
-  "Version": "v1.0.126",
+  "Version": "v1.0.127",
   "Artifacts": {
     "amd64": {
-      "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.126/copilot-linux-x64.tar.gz",
-      "SHA256": "cccd33be5ef9ccdeb6a3257079a8f8f83b62c9d567079cb77d0084bf1d66ea9a",
+      "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.127/copilot-linux-x64.tar.gz",
+      "SHA256": "45b89ba5c4ccb245998b6fd389598772dbf2bb74438de1100602bac64dd1b797",
       "Integrity": "",
       "Bundle": ""
     },
     "arm64": {
-      "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.126/copilot-linux-arm64.tar.gz",
-      "SHA256": "ac1b84c394cec8e747dd6c6128d4ef9ee03b4fd2b3ab637c563f6666e42c67e7",
+      "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.127/copilot-linux-arm64.tar.gz",
+      "SHA256": "ea3888daf6943926314b7ea8f95bfd7eea0a71b2d584390d75c5673ce328936a",
       "Integrity": "",
       "Bundle": ""
     }
   },
   "Timestamps": [
-    "2026-12-11T17:38:53Z",
-    "2026-12-14T17:03:48Z"
+    "2026-12-14T17:03:49Z",
+    "2026-12-15T12:56:05Z"
   ],
-  "Released": "2026-12-17T05:29:04Z",
+  "Released": "2026-12-18T05:27:42Z",
   "Previous": {
-    "Version": "v1.0.125",
+    "Version": "v1.0.126",
     "Artifacts": {
       "amd64": {
-        "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.125/copilot-linux-x64.tar.gz",
-        "SHA256": "46e3bfbc9d783da4c7013a49cd99528a3f02aa5496ba4e7bfce6397d3f2740e5",
+        "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.126/copilot-linux-x64.tar.gz",
+        "SHA256": "cccd33be5ef9ccdeb6a3257079a8f8f83b62c9d567079cb77d0084bf1d66ea9a",
         "Integrity": "",
         "Bundle": ""
       },
       "arm64": {
-        "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.125/copilot-linux-arm64.tar.gz",
-        "SHA256": "8d5dd92fcebe4c68a49683710bd212fc156a791efdf2087cb07c901bc2385781",
+        "URL": "https://github.com/github/copilot-cli/releases/download/v1.0.126/copilot-linux-arm64.tar.gz",
+        "SHA256": "ac1b84c394cec8e747dd6c6128d4ef9ee03b4fd2b3ab637c563f6666e42c67e7",
         "Integrity": "",
         "Bundle": ""
       }
