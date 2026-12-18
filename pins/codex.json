@@ -24,40 +24,40 @@
       "arm64": "codex-aarch64-unknown-linux-musl"
     }
   },
-  "Version": "v0.177.4",
+  "Version": "v0.178.0",
   "Artifacts": {
     "amd64": {
-      "URL": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.tar.gz",
-      "SHA256": "ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c",
+      "URL": "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-x86_64-unknown-linux-musl.tar.gz",
+      "SHA256": "0509630fd2a65c6dd96b3bb6fdd7e3922c78899b324be86748f6fc3535b8705f",
       "Integrity": "",
-      "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.sigstore"
+      "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-x86_64-unknown-linux-musl.sigstore"
     },
     "arm64": {
-      "URL": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-aarch64-unknown-linux-musl.tar.gz",
-      "SHA256": "191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff",
+      "URL": "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-aarch64-unknown-linux-musl.tar.gz",
+      "SHA256": "bb12c2b70cfbdddf9a3026799980a02657e91bf295a94a1490b54f760b869dea",
       "Integrity": "",
-      "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-aarch64-unknown-linux-musl.sigstore"
+      "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.178.0/codex-aarch64-unknown-linux-musl.sigstore"
     }
   },
   "Timestamps": [
-    "2026-12-12T19:41:07Z",
-    "2026-12-12T21:59:07Z"
+    "2026-12-15T19:59:29Z",
+    "2026-12-15T22:13:51Z"
   ],
-  "Released": "2026-12-15T05:34:45Z",
+  "Released": "2026-12-18T05:27:42Z",
   "Previous": {
-    "Version": "v0.177.3",
+    "Version": "v0.177.4",
     "Artifacts": {
       "amd64": {
-        "URL": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-x86_64-unknown-linux-musl.tar.gz",
-        "SHA256": "bd983f2a0525cef736287e86eccc741b51867252eea891ecc2967ad6c83e191a",
+        "URL": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.tar.gz",
+        "SHA256": "ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c",
         "Integrity": "",
-        "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-x86_64-unknown-linux-musl.sigstore"
+        "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-x86_64-unknown-linux-musl.sigstore"
       },
       "arm64": {
-        "URL": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-aarch64-unknown-linux-musl.tar.gz",
-        "SHA256": "88db59695c8cf9637ae9ac9978e037d969d11c1d862f7e26847af44803746080",
+        "URL": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-aarch64-unknown-linux-musl.tar.gz",
+        "SHA256": "191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff",
         "Integrity": "",
-        "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-aarch64-unknown-linux-musl.sigstore"
+        "Bundle": "https://github.com/openai/codex/releases/download/rust-v0.177.4/codex-aarch64-unknown-linux-musl.sigstore"
       }
     }
   },
