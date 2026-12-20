@@ -295,6 +295,11 @@ func (g *gits) walk(parent int, name, dir string) error {
 	var git unix.Stat_t // zero, of no kind, where there is no .git
 	unix.Fstatat(fd, ".git", &git, unix.AT_SYMLINK_NOFOLLOW)
 	g.known[[2]uint64{uint64(git.Dev), git.Ino}] = git.Ino != 0 // the zero identity, of no .git, is never known
+	for _, c := range guest.Controls[1:] {                      // the other tools obey their directory as git obeys a hook: each is known like a .git, and what it names as a link with it; none has a gitfile
+		if i := id(fd, c, unix.AT_SYMLINK_NOFOLLOW); i != ([2]uint64{}) {
+			g.known[i], g.paths = true, append(g.paths, dir+"/"+c)
+		}
+	}
 	if kind := uint32(git.Mode) & unix.S_IFMT; kind == unix.S_IFLNK {
 		g.paths = append(g.paths, dir+"/.git")
 	} else if kind == unix.S_IFREG {
@@ -382,7 +387,7 @@ func (g *gits) changed(root int, all bool) bool {
 
 // put writes one entry: no component of its path may be in g.known, and after the make the .git of its directory may not be what was made (C44), nor may what any .git names have changed (changed), by the entry being it or a link on its way.
 func put(root int, e guest.Entry, data source, g *gits) error {
-	refused := errors.New("a component is a .git or what a .git names, or the entry would make or redirect one, or make or complete a git directory (HEAD beside objects and refs, or a commondir)")
+	refused := errors.New("a component is a version-control directory (.git, .hg and the like) or what one names, or the entry would make or redirect one, or make or complete a git directory (HEAD beside objects and refs, or a commondir)")
 	pfd, err := dirBeneath(root, ".")
 	name, rest, deeper := strings.Cut(e.Path, "/")
 	for ; err == nil && deeper && !g.known[id(pfd, name, unix.AT_SYMLINK_NOFOLLOW)]; name, rest, deeper = strings.Cut(rest, "/") {
@@ -416,7 +421,9 @@ func put(root int, e guest.Entry, data source, g *gits) error {
 	default:
 		fd, err = createBeneath(pfd, name, mode)
 	}
-	if err == nil && (id(pfd, ".git", unix.AT_SYMLINK_NOFOLLOW) == id(pfd, name, unix.AT_SYMLINK_NOFOLLOW) || g.changed(root, bent) || fd < 0 && g.made(root, pfd, name, true)) { // no .git was here and this name has just made one (C44), or what a .git names has changed, this name being it or a link on its way, or a directory or link made or completed a git directory (C101): take it away again
+	if err == nil && (slices.ContainsFunc(guest.Controls, func(c string) bool {
+		return id(pfd, c, unix.AT_SYMLINK_NOFOLLOW) == id(pfd, name, unix.AT_SYMLINK_NOFOLLOW)
+	}) || g.changed(root, bent) || fd < 0 && g.made(root, pfd, name, true)) { // no .git or other control directory was here and this name has just made one (C44), or what a .git names has changed, this name being it or a link on its way, or a directory or link made or completed a git directory (C101): take it away again
 		unix.Close(fd) // -1 unless a file was made
 		unix.Unlinkat(pfd, name, rm)
 		return refused
