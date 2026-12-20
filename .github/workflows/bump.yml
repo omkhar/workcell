@@ -21,7 +21,7 @@ jobs:
     permissions: { contents: read, pull-requests: read, checks: read }
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
-      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: go run ./cmd/bump -dry-run
   propose:
@@ -32,7 +32,7 @@ jobs:
     permissions: { contents: read }
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
-      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - run: go build -o "${RUNNER_TEMP}/bump" ./cmd/bump # before the token exists
       - id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -54,7 +54,7 @@ jobs:
     permissions: { contents: write }
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
-      - { uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e, with: { go-version-file: go.mod, cache: false } } # v7.0.0
+      - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - run: go build -o "${RUNNER_TEMP}/bump" ./cmd/bump # before the key is on disk
       - env: { KEY: "${{ secrets.CHANNEL_SIGNING_KEY }}", GH_TOKEN: "${{ github.token }}" }
         run: |
