@@ -17,37 +17,37 @@
     "Bundles": null,
     "Members": null
   },
-  "Version": "2.1.346",
+  "Version": "2.1.353",
   "Artifacts": {
     "amd64": {
-      "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.346/linux-x64/claude",
-      "SHA256": "b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06",
+      "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.353/linux-x64/claude",
+      "SHA256": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
       "Integrity": "",
       "Bundle": ""
     },
     "arm64": {
-      "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.346/linux-arm64/claude",
-      "SHA256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb",
+      "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.353/linux-arm64/claude",
+      "SHA256": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c",
       "Integrity": "",
       "Bundle": ""
     }
   },
   "Timestamps": [
-    "2026-12-11T14:23:10Z"
+    "2026-12-18T06:45:32Z"
   ],
-  "Released": "2026-12-14T05:36:23Z",
+  "Released": "2026-12-21T05:31:25Z",
   "Previous": {
-    "Version": "2.1.318",
+    "Version": "2.1.346",
     "Artifacts": {
       "amd64": {
-        "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.318/linux-x64/claude",
-        "SHA256": "708c77b204db30086ff6f1ed34577bda03e1be74ced80557cbf7b54249ebf0bd",
+        "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.346/linux-x64/claude",
+        "SHA256": "b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06",
         "Integrity": "",
         "Bundle": ""
       },
       "arm64": {
-        "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.318/linux-arm64/claude",
-        "SHA256": "53a0d7e219d7b0804ecba5dbc002745e89f786cc946d2de85a6470d5b2d1fb06",
+        "URL": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.346/linux-arm64/claude",
+        "SHA256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb",
         "Integrity": "",
         "Bundle": ""
       }
