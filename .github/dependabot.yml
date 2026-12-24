@@ -1,5 +1,4 @@
-# One grouped pull request per ecosystem a week. The 7-day cool-off is the trusted class (B2, W12). Nothing under `pins/` is Dependabot's: `cmd/bump` owns it, and the
-# `docker` entry covers a Dockerfile only.
+# One grouped pull request per ecosystem a week. The 7-day cool-off is the trusted class (B2, W12). Nothing under `pins/` is Dependabot's: `cmd/bump` owns it.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -9,12 +8,6 @@ updates:
     open-pull-requests-limit: 2
     groups: { all: { patterns: ["*"] } }
   - package-ecosystem: github-actions
-    directory: "/"
-    schedule: { interval: weekly, day: monday, time: "06:00" }
-    cooldown: { default-days: 7 }
-    open-pull-requests-limit: 2
-    groups: { all: { patterns: ["*"] } }
-  - package-ecosystem: docker
     directory: "/"
     schedule: { interval: weekly, day: monday, time: "06:00" }
     cooldown: { default-days: 7 }
