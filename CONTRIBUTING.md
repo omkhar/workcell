@@ -46,7 +46,7 @@ green `gate`. A design decision counts as accepted only when its file is in
 
 ## Review and sunset
 
-- One review round, then at most one fix round. A finding counts only if it
+- Review and fix until two rounds in a row find nothing. A finding counts only if it
   names an invariant ID, an in-scope attacker (`docs/threat-model.md`) and
   concrete steps to reproduce.
 - A new check, rule or option must replace an existing one, or cite a defect
