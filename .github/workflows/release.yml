@@ -11,6 +11,7 @@ on:
     - cron: '17 6 * * 1'
 
 permissions: {}
+concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: false } # never stop a release halfway
 
 env:
   COSIGN_RELEASE: v3.1.4 # The one place this version is written (W6).
@@ -20,9 +21,10 @@ jobs:
   # W7: the release reuses CI's verdict on this tree. A squash merge gives main a commit with no
   # check run of its own, so the merged pull request's head counts when its git tree is the same.
   verify:
+    name: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: { contents: read, checks: read, pull-requests: read }
+    permissions: { contents: read, checks: read, pull-requests: read } # The checkout, CI's verdict and the merged pull request.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -44,6 +46,7 @@ jobs:
 
   # The darwin binary needs cgo and Apple's frameworks, so it is built on a Mac (A6).
   build:
+    name: build
     needs: [verify]
     strategy: { matrix: { os: [ubuntu-24.04, macos-15] } }
     runs-on: ${{ matrix.os }}
@@ -73,13 +76,14 @@ jobs:
 
   # W10 and W11: one attestation whose subjects are the checksums, one keyless signature over them.
   sign:
+    name: sign
     needs: [build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       id-token: write # Keyless signing and the attestation.
-      attestations: write
+      attestations: write # Store the attestation.
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: build-*, merge-multiple: true, path: dist }
@@ -99,6 +103,7 @@ jobs:
   # Verifies what `sign` produced as a user would, then drafts and publishes. A dry run stops
   # before the draft, because `settings.sh check` counts a draft as a release.
   publish:
+    name: publish
     needs: [sign]
     runs-on: ubuntu-24.04
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
