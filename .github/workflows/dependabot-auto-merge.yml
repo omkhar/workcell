@@ -10,14 +10,15 @@ concurrency: { group: "${{ github.workflow }}-${{ github.event.pull_request.numb
 jobs:
   dependabot:
     name: Auto-Merge Dependabot PRs
-    if: >-
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - id: secrets
         name: Check App secrets
+        # On the step, not the job: the bump tool merges only when no check run is skipped.
+        if: >-
+          github.event.pull_request.user.login == 'dependabot[bot]' &&
+          github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
         env: { ID: "${{ secrets.AUTOMERGE_APP_CLIENT_ID }}", KEY: "${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}" }
         run: |
           if [ -n "${ID}" ] && [ -n "${KEY}" ]; then echo "present=true" >> "${GITHUB_OUTPUT}"
