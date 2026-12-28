@@ -3,8 +3,10 @@ name: Nightly
 # required check, and no other workflow needs it (W8): a red run opens or updates one issue, and a missed P7 another. No environment, no secret, ever.
 on: { schedule: [{ cron: '47 4 * * *' }], workflow_dispatch: {} }
 permissions: {}
+concurrency: { group: nightly, cancel-in-progress: false }
 jobs:
   repro: # Builds the Linux artifacts twice, each time into a new directory with a new build cache.
+    name: repro
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions: { contents: read }
@@ -23,6 +25,7 @@ jobs:
             (cd "${out}" && sha256sum -- *) | tee "${sums}/${run}"
           done; diff -u "${sums}/a" "${sums}/b" && echo reproducible
   plan: # One fuzz job per target, listed at run time. Packages ported from v1 are fuzzed on the Mac only (S14).
+    name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: { contents: read }
@@ -41,6 +44,7 @@ jobs:
             done | jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {pkg: .[0], target: .[1]})')"
           echo "minutes=${m}" >> "${GITHUB_OUTPUT}"; echo "targets=${t}" >> "${GITHUB_OUTPUT}"; echo "${m} minutes: ${t}"
   fuzz:
+    name: fuzz
     needs: [plan]
     strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.plan.outputs.targets) }}" } }
     runs-on: ubuntu-24.04
@@ -53,6 +57,7 @@ jobs:
         run: go test -run '^$' -fuzz "^${TARGET}\$" -fuzztime "${MINUTES}m" "${PKG}"
       - { if: failure(), run: "git ls-files -z --others -- '*/testdata/fuzz/*' | xargs -0 -r tail -v -n +1 --" } # Print each crasher's input.
   upstream: # P2 first, on the pinned rows: install to first session. B12: the freshness report, whose missed P7 has its own issue; then B11: the B6 smoke rows on the newest stable release, whatever its age, which -newest wrote over the guest rows.
+    name: upstream
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions: { contents: read }
@@ -70,6 +75,7 @@ jobs:
       - { id: fresh, if: "${{ !cancelled() }}", run: 's=0; set -o pipefail; go run ./cmd/bump -newest | tee "${RUNNER_TEMP}/fresh" || s=$?; ! grep -q "^P7 missed:" "${RUNNER_TEMP}/fresh" || echo p7=missed >> "${GITHUB_OUTPUT}"; exit "${s}"' } # A missed P7 exits 0 and gets its own issue; a failed verification fails the step (B5).
       - { if: "${{ !cancelled() }}", run: go run ./escape/cmd/escape -sandbox workcell -only B6 } # The smoke runs whatever the report said.
   issue:
+    name: issue
     needs: [repro, plan, fuzz, upstream]
     if: failure() || needs.upstream.outputs.p7 == 'missed'
     runs-on: ubuntu-24.04

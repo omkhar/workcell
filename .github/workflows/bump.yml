@@ -16,15 +16,17 @@ concurrency: { group: bump, cancel-in-progress: false } # one publish at a time:
 jobs:
   # Reads upstream listings and this repository's pull requests and check runs; writes nothing.
   plan:
+    name: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    permissions: { contents: read, pull-requests: read, checks: read }
+    permissions: { contents: read, pull-requests: read, checks: read } # The checkout, open bumps and their check runs.
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
       - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0
       - env: { GITHUB_TOKEN: "${{ github.token }}" }
         run: go run ./cmd/bump -dry-run
   propose:
+    name: propose
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -47,11 +49,12 @@ jobs:
         run: '"${RUNNER_TEMP}/bump"'
   # The only job that writes this repository with its own token (W11).
   channel:
+    name: channel
     needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: bump
-    permissions: { contents: write }
+    permissions: { contents: write } # Commit channel.json to the branch `channel`.
     steps:
       - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } } # v7.0.1
       - { uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5, with: { go-version-file: go.mod, cache: false } } # v7.1.0

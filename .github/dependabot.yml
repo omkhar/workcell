@@ -1,15 +1,15 @@
-# One grouped pull request per ecosystem a week. The 7-day cool-off is the trusted class (B2, W12). Nothing under `pins/` is Dependabot's: `cmd/bump` owns it.
+# At most one grouped pull request per ecosystem a day. The 7-day cool-off is the trusted class (B2, W12). Nothing under `pins/` is Dependabot's: `cmd/bump` owns it.
 version: 2
 updates:
   - package-ecosystem: gomod
     directory: "/"
-    schedule: { interval: weekly, day: monday, time: "06:00" }
+    schedule: { interval: daily, time: "06:00" }
     cooldown: { default-days: 7 }
     open-pull-requests-limit: 2
     groups: { all: { patterns: ["*"] } }
   - package-ecosystem: github-actions
     directory: "/"
-    schedule: { interval: weekly, day: monday, time: "06:00" }
+    schedule: { interval: daily, time: "06:00" }
     cooldown: { default-days: 7 }
     open-pull-requests-limit: 2
     groups: { all: { patterns: ["*"] } }
